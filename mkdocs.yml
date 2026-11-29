@@ -67,6 +67,17 @@ markdown_extensions:
 
 nav:
   - Home: README.md
+  - "Start Here (Beginner Path)":
+      - "Orientation: Zero to Engineer": foundation/index.md
+      - "Diagnostic Entry Assessment": foundation/diagnostic-entry-assessment.md
+      - "Stage 0: Digital & Computer Literacy": foundation/stage-00-digital-computer-literacy.md
+      - "Stage 1: Computing Foundations": foundation/stage-01-computing-foundations.md
+      - "Stage 2: OS & Linux Entry": foundation/stage-02-os-and-linux-entry.md
+      - "Stage 3: Computational Thinking & Programming": foundation/stage-03-computational-thinking-and-programming.md
+      - "Stage 4: Networking Foundations": foundation/stage-04-networking-foundations.md
+      - "Stages 5–9: Engineering Bridge & Mastery": foundation/stage-05-to-09-bridge-and-mastery.md
+      - "Progressive Labs (Levels 1–10)": foundation/progressive-labs-levels-1-to-10.md
+      - "Progressive Technical Glossary": foundation/progressive-glossary.md
   - Curriculum Architecture:
       - Vision & Scope: curriculum/vision.md
       - Learning Methodology: curriculum/learning-methodology.md

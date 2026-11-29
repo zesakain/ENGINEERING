@@ -1,6 +1,18 @@
 # Systems Engineering Academy (SEA)
 
-A comprehensive, principle-driven technical curriculum and knowledge system for developing independent **Systems Engineers**—from computer architecture and Linux kernel internals to network engineering, packet processing, core infrastructure services, automation, security, observability, and distributed systems.
+A comprehensive, principle-driven technical curriculum and knowledge system for developing independent **Systems Engineers**—from **absolute beginner** (never opened a terminal) through computer architecture, Linux kernel internals, networking, packet processing, core infrastructure services, automation, security, observability, distributed systems, and the integrated **LKS 2026** capstone.
+
+---
+
+## New Here? Start With the Beginner Pathway
+
+If you have never used Linux, never opened a terminal, or want to verify your fundamentals first:
+
+- [**Start Here: Zero to Independent Systems Engineer**](foundation/index.md) — Complete Stage 0–9 progression map
+- [**Diagnostic Entry Assessment**](foundation/diagnostic-entry-assessment.md) — Find out which stage to start from
+- [**Progressive Technical Glossary**](foundation/progressive-glossary.md) — Plain-language + precise technical definitions
+- [**Progressive Labs (Levels 1–10)**](foundation/progressive-labs-levels-1-to-10.md) — From observing your current computer to multi-VM infrastructure
+- [**LKS 2026: Linear Engineering Learning Path**](lks-2026/index.md) — Integrated Proxmox VE enterprise network capstone (Milestones M00–M17)
 
 ---
 

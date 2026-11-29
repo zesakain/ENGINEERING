@@ -4,10 +4,66 @@ The **Systems Engineering Academy (SEA)** curriculum is organized as a **Directe
 
 ---
 
+## 0. Pre-Foundation & Beginner Pathway (Stages 0–4 → Stages 5–9)
+
+Before entering **Domains A–M (Stages 5–9)**, absolute beginners progress through **Pre-Foundation & Stages 0–4** in [`foundation/`](../foundation/index.md), which build the exact mental models required by each domain's entry-point subjects:
+
+```mermaid
+flowchart TD
+    PF["Pre-Foundation: Orientation & Diagnostic Entry"] --> S0["Stage 0: Digital & Computer Literacy"]
+    S0 --> S1["Stage 1: Computing Foundations"]
+    S1 --> S2["Stage 2: OS & Linux Entry"]
+    S2 --> S3["Stage 3: Computational Thinking & Programming"]
+    S3 --> S4["Stage 4: Networking Foundations"]
+
+    S0 --> B1_E["B1: Linux Architecture & Shell"]
+    S1 --> A1_E["A1: Computer Architecture"]
+    S1 --> D1_E["D1: Physical & Ethernet"]
+    S1 --> D2_E["D2: IP & Subnetting (Binary)"]
+    S1 --> F3_E["F3: Cryptography Foundations"]
+    S2 --> A2_E["A2: Operating Systems"]
+    S2 --> B1_E
+    S2 --> B2_E["B2: Kernel Interfaces & Processes"]
+    S2 --> C1_E["C1: Provisioning & Users"]
+    S2 --> E2_E["E2: nftables & iptables"]
+    S2 --> F5_E["F5: LDAP & Identity"]
+    S2 --> G1_E["G1: Bash & Text Processing"]
+    S3 --> A3_E["A3: C & ELF"]
+    S3 --> F3_E
+    S3 --> G1_E
+    S3 --> G2_E["G2: Ansible & Config Mgmt"]
+    S4 --> C1_E
+    S4 --> D1_E
+    S4 --> D2_E
+    S4 --> E1_E["E1: Netfilter & Conntrack"]
+    S4 --> F1_E["F1: DNS & BIND9"]
+    S4 --> F7_E["F7: Web, Nginx & HAProxy"]
+
+    A1_E & B1_E & C1_E & D1_E & E1_E & F1_E & G1_E --> Bridge["Stages 5–9: Domains A–M & Configuration Mastery"]
+    Bridge --> LKS["Final LKS 2026 Challenge (Capstone)"]
+```
+
+---
+
 ## 1. Master Cross-Domain Dependency Graph
 
 ```mermaid
 flowchart TD
+    subgraph Foundation["Pre-Foundation & Stages 0–4 (Beginner Pathway)"]
+        S0["Stage 0: Digital Literacy"] --> S1["Stage 1: Computing Foundations"]
+        S1 --> S2["Stage 2: OS & Linux Entry"]
+        S2 --> S3["Stage 3: Computational Thinking & Programming"]
+        S3 --> S4["Stage 4: Networking Foundations"]
+    end
+
+    S1 --> A1
+    S0 --> B1
+    S2 --> B1
+    S3 --> A3
+    S4 --> D1
+    S4 --> F1
+    S3 --> G1
+
     A1["A1: Number Systems, Logic & Computer Architecture"] --> A2["A2: Operating System Concepts & Memory/IO"]
     A2 --> A3["A3: C Fundamentals, Compilation & ELF"]
     A2 --> B1["B1: Linux Architecture, Shell & File Descriptors"]
