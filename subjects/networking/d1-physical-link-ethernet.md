@@ -39,22 +39,15 @@ Before IEEE 802.3 Ethernet achieved dominance, competing Layer 2 technologies in
 - **1990s:** Transition from shared hubs (half-duplex, CSMA/CD) to **microsegmented full-duplex switches**, eliminating collisions and enabling wire-speed forwarding via ASICs.
 - **1990–2001:** **Spanning Tree Protocol (IEEE 802.1D)** solved Layer 2 switching loops; **Rapid STP (802.1w)** reduced convergence from 30–50 seconds to sub-second/few-second timescales.
 
-### Canonical Vocabulary
-| Term | Expansion / Definition |
-| :--- | :--- |
-| **OSI** | Open Systems Interconnection (7-layer reference model) |
-| **PDU** | Protocol Data Unit (L1: Bit, L2: Frame, L3: Packet, L4: Segment/Datagram) |
-| **NIC** | Network Interface Card (implements L1 PHY + L2 MAC) |
-| **PHY** | Physical Layer transceiver (handles electrical/optical signaling) |
-| **MAC** | Media Access Control (L2 sublayer + 48-bit hardware address) |
-| **OUI** | Organizationally Unique Identifier (upper 24 bits of a MAC address, assigned by IEEE) |
-| **SFD** | Start Frame Delimiter (`0xAB` / `10101011` ending the Ethernet preamble) |
-| **FCS** | Frame Check Sequence (32-bit CRC trailer for error detection) |
-| **ARP** | Address Resolution Protocol (RFC 826; maps IPv4 $\to$ MAC) |
-| **NDP** | Neighbor Discovery Protocol (RFC 4861; IPv6 replacement for ARP, using ICMPv6) |
-| **BPDU** | Bridge Protocol Data Unit (control frame exchanged by switches running STP) |
-| **MTU** | Maximum Transmission Unit (max L3 payload size in bytes; 1500 for standard Ethernet) |
-| **PMTUD** | Path MTU Discovery (mechanism to find the smallest MTU along an end-to-end path) |
+### Layer 2 Physical Architecture and Frame Mechanics
+
+Rather than memorizing isolated acronyms, investigate how electrical impulses become structured, error-checked frames on a physical link:
+- **Protocol Data Units (`PDU`) Across Layers**: Layer 1 carries raw physical bits; Layer 2 encapsulates those bits into an Ethernet **frame**; Layer 3 encapsulates an IP **packet**; Layer 4 encapsulates a TCP **segment** or UDP **datagram**.
+- **The Physical Interface (`NIC` & `PHY`)**: The Network Interface Card combines a Media Access Control (`MAC`) silicon controller with a Physical Layer (`PHY`) transceiver. The PHY translates voltage levels, optical wavelengths, or RF pulses into digital symbol streams, passing them across an internal MII/GMII bus.
+- **Hardware Addressing and Identity (`MAC` & `OUI`)**: Every Ethernet device possesses a 48-bit Media Access Control (`MAC`) address. The upper 24 bits represent the Organizationally Unique Identifier (`OUI`) assigned by the IEEE to hardware manufacturers, while the lower 24 bits identify the specific network interface.
+- **Ethernet Frame Boundaries (`SFD`, `FCS`, `MTU`)**: A frame begins with a 7-byte preamble and a 1-byte Start Frame Delimiter (`SFD`, `0xAB`), synchronizing receiver clocks. The payload spans up to the Maximum Transmission Unit (`MTU`, standard 1500 bytes). Every frame terminates with a 4-byte Frame Check Sequence (`FCS`), calculated using a 32-bit Cyclic Redundancy Check (CRC-32) in hardware to instantly drop corrupted bits before software processing.
+- **Neighbor Resolution (`ARP` & `NDP`)**: Routers and operating systems cannot deliver IP packets across a local wire without knowing the destination hardware address. In IPv4, Address Resolution Protocol (`ARP`, RFC 826) broadcasts requests to resolve IP to MAC addresses. In IPv6, Neighbor Discovery Protocol (`NDP`, RFC 4861) executes this cleanly via ICMPv6 multicast solicitations.
+- **Switched Topologies and Loop Prevention (`BPDU`, `PMTUD`)**: When redundant physical cables connect switches, broadcast frames multiply exponentially in a fatal broadcast storm. Switches exchange Bridge Protocol Data Units (`BPDU`) running the Spanning Tree Protocol to deactivate redundant paths until failure occurs. Path MTU Discovery (`PMTUD`) probes intermediate links to discover the lowest bottleneck MTU across a routed path.
 
 ---
 

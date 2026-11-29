@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/networking/d3-transport-sockets-analysis.md
-  source_hash: 08531bcab60b
+  source_hash: b6ae6246e471
   status: translated
 ---
 
@@ -39,17 +39,15 @@ Lapisan 3 (IP) menyediakan pengiriman paket host-ke-host tanpa koneksi dan upaya
 - **1988–Sekarang (TCP Congestion Control):** Algoritme Tahoe/Reno Van Jacobson menyelamatkan Internet dari kemacetan kemacetan; Linux kemudian mengadopsi **CUBIC** (RFC 8312/9438, default sejak 2.6.19) dan **BBR** (Bottleneck Bandwidth dan RTT, Google, kernel 4.9+).
 - **1992–1993 (`libpcap` / BPF):** Lawrence Berkeley National Laboratory membuat **BSD Packet Filter (BPF)** dan `tcpdump`, yang memungkinkan pemfilteran paket dalam kernel tanpa penyalinan.
 
-### Kosakata Kanonik
-| Istilah | Definisi |
-| :--- | :--- |
-| **5-Tupel** | `(Protocol, Src IP, Src Port, Dst IP, Dst Port)` secara unik mengidentifikasi aliran |
-| **SMS** | Ukuran Segmen Maksimum (muatan TCP maks dalam byte; biasanya `MTU - 40` IPv4 / `MTU - 60` IPv6) |
-| ** TIDAK ** | Nomor Urutan Awal (diacak secara kriptografis pada `SYN` untuk mencegah spoofing) |
-| **Karung** | Pengakuan Selektif (RFC 2018; memungkinkan pengakuan blok diterima yang tidak bersebelahan) |
-| **cwnd / rwnd** | Jendela Kemacetan (batas sisi jaringan) / Jendela Penerimaan (batas buffer penerima) |
-| **2MSL / TIME_WAIT** | Seumur Hidup Segmen Maksimum Dua Kali (60 detik diperbaiki di Linux) mencegah segmen duplikat yang tertunda merusak koneksi baru |
-| **sk_buff (`skb`)** | Struktur buffer paket inti kernel Linux melewati driver NIC dan tumpukan protokol |
-| **BPF** | Berkeley Packet Filter (VM bytecode dalam kernel yang digunakan oleh filter penangkapan `tcpdump`) |
+### Mesin Status Lapisan 4 dan Identifikasi Aliran
+
+Daripada melafalkan tabel akronim, periksalah bagaimana kernel Linux mengorkestrasi aliran data yang andal dan inspeksi paket di Lapisan 4:
+- **Disambiguasi Aliran melalui 5-Tuple**: Kernel melacak setiap percakapan transport melalui lima koordinat yang tidak dapat diubah: `(Protocol, Src IP, Src Port, Dst IP, Dst Port)`. Tupel ini melakukan hashing langsung ke dalam tabel pencarian soket kernel.
+- **Ukuran Segmen (`MSS`)**: Maximum Segment Size (`MSS`) mendikte blok data aplikasi berkesinambungan terbesar yang dapat dibawa oleh sebuah segmen TCP, dihitung secara dinamis sebagai `MTU - 40` byte link (untuk IPv4) atau `MTU - 60` byte (untuk IPv6).
+- **Perlindungan Urutan (`ISN` & `SACK`)**: Selama jabat tangan 3 arah (`SYN`), kernel menghasilkan Initial Sequence Number (`ISN`) yang diacak secara kriptografis untuk menetralkan pembajakan koneksi. Jika paket hilang dalam perjalanan, Selective Acknowledgment (`SACK`, RFC 2018) memungkinkan penerima mengakui blok-blok yang diterima secara tidak berurutan, mencegah pengiriman ulang yang boros untuk data yang sudah diterima.
+- **Jendela Transmisi Dinamis (`cwnd` & `rwnd`)**: Throughput TCP diatur oleh nilai minimum dari dua batasan independen: Congestion Window yang dihitung pengirim (`cwnd`, mencerminkan bandwidth jaringan yang tersedia) dan Receive Window yang diiklankan penerima (`rwnd`, mencerminkan ruang buffer soket yang tersedia).
+- **Terminasi Anggun dan Paket Tertunda (`TIME_WAIT` & `2MSL`)**: Ketika titik akhir lokal memulai penutupan aktif (`FIN`), ia bertahan dalam status `TIME_WAIT` selama Twice Maximum Segment Lifetime (`2MSL`, 60 detik di Linux), menjamin bahwa paket duplikat yang tertunda di jaringan menghilang sebelum soket baru menggunakan kembali 5-tuple yang sama.
+- **Pipeline Paket Kernel (`sk_buff` & `BPF`)**: Di Linux, paket direpresentasikan oleh `struct sk_buff` (`skb`). Saat menjalankan diagnostik jaringan melalui `tcpdump`, kernel mengompilasi ekspresi filter penangkapan menjadi bytecode Berkeley Packet Filter (`BPF`) terisolasi, mengevaluasi header paket langsung di dalam driver sebelum menyalin memori ke ruang pengguna.
 
 ---
 

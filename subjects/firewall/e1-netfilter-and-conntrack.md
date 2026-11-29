@@ -44,7 +44,7 @@ Linux packet filtering evolved across four distinct architectural generations, e
 | **3rd** | Linux 2.4 (2001) | **Netfilter + `iptables`** | Rusty Russell separated packet-interception hooks (Netfilter) from policy engines (`iptables`) and introduced stateful connection tracking (`ip_conntrack`, later `nf_conntrack`). |
 | **4th** | Linux 3.13+ (2014) | **Netfilter + `nftables`** | Replaced `iptables`'s linear $O(N)$ rule traversal and non-atomic blob replacement with an in-kernel register-based bytecode VM (`nf_tables`), unified `inet` family, native sets/maps, and atomic Netlink transactions. |
 
-### 2.2 Canonical Vocabulary
+### 2.2 Core Packet Inspection Mechanics
 
 - **Netfilter**: The in-kernel hook infrastructure (`net/netfilter/`) that lets kernel subsystems register callbacks at fixed points in packet traversal. Netfilter is *not* `iptables` or `nftables`; it is the underlying hook plumbing they both attach to.
 - **`sk_buff` (`skb`)**: *Socket Buffer*, the fundamental kernel data structure (`struct sk_buff` in `include/linux/skbuff.h`) representing a single packet and its metadata (ingress interface, protocol, `skb->mark`, `skb->_nfct` conntrack pointer) as it moves through the stack.

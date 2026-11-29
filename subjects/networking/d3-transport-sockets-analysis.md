@@ -32,17 +32,15 @@ Layer 3 (IP) provides best-effort, connectionless, host-to-host packet delivery:
 - **1988–Present (TCP Congestion Control):** Van Jacobson's Tahoe/Reno algorithms saved the Internet from congestion collapse; Linux later adopted **CUBIC** (RFC 8312/9438, default since 2.6.19) and **BBR** (Bottleneck Bandwidth and RTT, Google, kernel 4.9+).
 - **1992–1993 (`libpcap` / BPF):** Lawrence Berkeley National Laboratory created **BSD Packet Filter (BPF)** and `tcpdump`, enabling zero-copy in-kernel packet filtering.
 
-### Canonical Vocabulary
-| Term | Definition |
-| :--- | :--- |
-| **5-Tuple** | `(Protocol, Src IP, Src Port, Dst IP, Dst Port)` uniquely identifying a flow |
-| **MSS** | Maximum Segment Size (max TCP payload in bytes; typically `MTU - 40` IPv4 / `MTU - 60` IPv6) |
-| **ISN** | Initial Sequence Number (cryptographically randomized at `SYN` to prevent spoofing) |
-| **SACK** | Selective Acknowledgment (RFC 2018; allows acknowledging non-contiguous received blocks) |
-| **cwnd / rwnd** | Congestion Window (network-side limit) / Receive Window (receiver buffer limit) |
-| **2MSL / TIME_WAIT** | Twice Maximum Segment Lifetime (60 s fixed on Linux) preventing delayed duplicate segments from corrupting new connections |
-| **sk_buff (`skb`)** | Linux kernel's core packet buffer structure passed across NIC drivers and protocol stacks |
-| **BPF** | Berkeley Packet Filter (in-kernel bytecode VM used by `tcpdump` capture filters) |
+### Layer 4 State Machines and Flow Identification
+
+Rather than reciting an acronym table, examine how the Linux kernel orchestrates reliable data streams and packet inspection across Layer 4:
+- **Flow Disambiguation via the 5-Tuple**: The kernel tracks every transport conversation through five immutable coordinates: `(Protocol, Src IP, Src Port, Dst IP, Dst Port)`. This tuple hashes directly into the kernel's socket lookup tables.
+- **Segment Sizing (`MSS`)**: The Maximum Segment Size (`MSS`) dictates the largest contiguous block of application data a TCP segment can carry, dynamically calculated as link `MTU - 40` bytes (for IPv4) or `MTU - 60` bytes (for IPv6).
+- **Sequence Protection (`ISN` & `SACK`)**: During the 3-way handshake (`SYN`), the kernel generates a cryptographically randomized Initial Sequence Number (`ISN`) to neutralize connection hijacking. If packets drop in transit, Selective Acknowledgment (`SACK`, RFC 2018) allows the receiver to acknowledge non-contiguous received blocks, preventing wasteful retransmission of already received data.
+- **Dynamic Transmission Windows (`cwnd` & `rwnd`)**: TCP throughput is governed by the minimum of two independent limits: the sender-calculated Congestion Window (`cwnd`, reflecting available network bandwidth) and the receiver-advertised Receive Window (`rwnd`, reflecting available socket buffer space).
+- **Graceful Termination and Stray Packets (`TIME_WAIT` & `2MSL`)**: When a local endpoint initiates an active close (`FIN`), it lingers in the `TIME_WAIT` state for Twice Maximum Segment Lifetime (`2MSL`, 60 seconds on Linux), guaranteeing delayed in-flight duplicate packets dissipate before a new socket reuses the same 5-tuple.
+- **Kernel Packet Pipelines (`sk_buff` & `BPF`)**: In Linux, packets are represented by `struct sk_buff` (`skb`). When running network diagnostics via `tcpdump`, the kernel compiles capture filter expressions into sandboxed Berkeley Packet Filter (`BPF`) bytecode, evaluating packet headers directly inside the driver before copying memory to userspace.
 
 ---
 

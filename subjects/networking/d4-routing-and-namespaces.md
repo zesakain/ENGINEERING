@@ -32,17 +32,15 @@ A host with multiple network interfaces—or a Linux router forwarding traffic b
 - **Linux 2.6.20+ (`fib_trie`):** Replaced hash-based routing caches (removed completely in Linux 3.6 due to hash-flooding DoS) with an **LC-Trie (Level-Compressed Trie)** for fast, predictable LPM lookups.
 - **Linux 2.6.24 (`CLONE_NEWNET`):** Introduced **Network Namespaces**, enabling container networking and `ip netns`.
 
-### Canonical Vocabulary
-| Term | Definition |
-| :--- | :--- |
-| **FIB** | Forwarding Information Base (kernel routing table structure, `fib_trie`) |
-| **LPM** | Longest-Prefix Match (most specific `/N` mask wins; `/32` beats `/24` beats `/0`) |
-| **Metric** | Tie-breaker integer for identical prefixes (lowest metric wins) |
-| **PBR** | Policy-Based Routing (selecting routing tables via `ip rule` criteria) |
-| **RPDB** | Routing Policy Database (ordered list of `ip rule` entries evaluated top-down) |
-| **`rp_filter`** | Reverse Path Filtering (RFC 3704 ingress anti-spoofing check; `0`=off, `1`=strict, `2`=loose) |
-| **`netns`** | Linux Network Namespace (isolated kernel network stack instance) |
-| **`veth`** | Virtual Ethernet pair (bidirectional in-kernel pipe connecting two namespaces/bridges) |
+### Routing Mechanics and Namespace Isolation
+
+Rather than memorizing isolated acronyms, investigate how the Linux kernel routes transit traffic and isolates network stacks:
+- **Forwarding Decision Engine (`FIB` & `LPM`)**: The kernel organizes IP routes inside the Forwarding Information Base (`FIB`) using a Level-Compressed Trie (`fib_trie`). When forwarding packets, the kernel applies Longest-Prefix Match (`LPM`), where a specific `/32` host route beats a `/24` subnet route, which in turn beats the default `/0` gateway.
+- **Route Tie-Breaking (`Metric`)**: When multiple routes offer identical prefix lengths to the same destination, the kernel selects the route with the lowest numerical administrative metric.
+- **Policy-Based Routing (`PBR` & `RPDB`)**: Linux does not force all traffic through a single monolithic routing table. The Routing Policy Database (`RPDB`) evaluates rules top-down by priority number (`ip rule`), dispatching packets to custom routing tables based on source IP, incoming interface, or firewall mark (`fwmark`).
+- **Ingress Spoofing Defense (`rp_filter`)**: RFC 3704 Reverse Path Filtering validates whether a packet arriving on an interface matches the route the kernel would use to send a reply back. Setting `rp_filter=1` enforces strict reverse-path checks, while `rp_filter=2` allows loose checks for asymmetric routing topologies.
+- **Network Virtualization (`netns`)**: Using `CLONE_NEWNET`, the Linux kernel can instantiate isolated network namespaces (`netns`). Each namespace owns its own private loopback interface, routing tables, firewall rulesets, and socket tables.
+- **Inter-Namespace Wiring (`veth`)**: Virtual Ethernet pairs (`veth`) act as a bi-directional software patch cable. Packets transmitted into one peer appear instantly at the opposite peer in another namespace or software bridge.
 
 ---
 

@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/networking/d4-routing-and-namespaces.md
-  source_hash: 39161c83a16d
+  source_hash: 1534d20fe83e
   status: translated
 ---
 
@@ -39,17 +39,15 @@ Sebuah host dengan beberapa antarmuka jaringan—atau router Linux yang menerusk
 - **Linux 2.6.20+ (`fib_trie`):** Mengganti cache perutean berbasis hash (dihapus sepenuhnya di Linux 3.6 karena DoS yang membanjiri hash) dengan **LC-Trie (Level-Compressed Trie)** untuk pencarian LPM yang cepat dan dapat diprediksi.
 - **Linux 2.6.24 (`CLONE_NEWNET`):** Memperkenalkan **Network Namespaces**, mengaktifkan jaringan container dan `ip netns`.
 
-### Kosakata Kanonik
-| Istilah | Definisi |
-| :--- | :--- |
-| **FIB** | Basis Informasi Penerusan (struktur tabel perutean kernel, `fib_trie`) |
-| **LPM** | Pertandingan Awalan Terpanjang (mask `/N` paling spesifik menang; `/32` mengalahkan `/24` mengalahkan `/0`) |
-| **Metrik** | Bilangan bulat pemecah ikatan untuk awalan identik (kemenangan metrik terendah) |
-| **PBR** | Perutean Berbasis Kebijakan (memilih tabel perutean melalui kriteria `ip rule`) |
-| **RPDB** | Database Kebijakan Perutean (daftar entri `ip rule` yang diurutkan dievaluasi dari atas ke bawah) |
-| **`rp_filter`** | Penyaringan Jalur Terbalik (pemeriksaan anti-spoofing masuknya RFC 3704; `0`=nonaktif, `1`=ketat, `2`=longgar) |
-| **`netns`** | Linux Network Namespace (contoh tumpukan jaringan kernel terisolasi) |
-| **`veth`** | Pasangan Ethernet virtual (pipa dalam kernel dua arah yang menghubungkan dua namespace/jembatan) |
+### Mekanisme Perutean dan Isolasi Namespace
+
+Daripada menghafal akronim yang terisolasi, selidikilah bagaimana kernel Linux merutekan lalu lintas transit dan mengisolasi tumpukan jaringan:
+- **Mesin Keputusan Penerusan (`FIB` & `LPM`)**: Kernel mengatur rute IP di dalam Forwarding Information Base (`FIB`) menggunakan Level-Compressed Trie (`fib_trie`). Saat meneruskan paket, kernel menerapkan Longest-Prefix Match (`LPM`), di mana rute host `/32` yang spesifik mengalahkan rute subnet `/24`, yang pada gilirannya mengalahkan gateway default `/0`.
+- **Pemecah Ikatan Rute (`Metric`)**: Ketika beberapa rute menawarkan panjang awalan yang identik ke tujuan yang sama, kernel memilih rute dengan metrik administratif numerik terendah.
+- **Perutean Berbasis Kebijakan (`PBR` & `RPDB`)**: Linux tidak memaksa semua lalu lintas melalui satu tabel perutean monolitik. Routing Policy Database (`RPDB`) mengevaluasi aturan dari atas ke bawah berdasarkan nomor prioritas (`ip rule`), mengirimkan paket ke tabel perutean kustom berdasarkan IP sumber, antarmuka masuk, atau tanda firewall (`fwmark`).
+- **Pertahanan Anti-Spoofing Masuk (`rp_filter`)**: RFC 3704 Reverse Path Filtering memvalidasi apakah paket yang tiba pada suatu antarmuka cocok dengan rute yang akan digunakan kernel untuk mengirim balasan kembali. Menyetel `rp_filter=1` menerapkan pemeriksaan jalur balik yang ketat, sedangkan `rp_filter=2` memungkinkan pemeriksaan longgar untuk topologi perutean asimetris.
+- **Virtualisasi Jaringan (`netns`)**: Menggunakan `CLONE_NEWNET`, kernel Linux dapat membuat instance namespace jaringan terisolasi (`netns`). Setiap namespace memiliki antarmuka loopback privat, tabel perutean, aturan firewall, dan tabel soketnya sendiri.
+- **Pengkabelan Antar-Namespace (`veth`)**: Pasangan Virtual Ethernet (`veth`) bertindak sebagai kabel patch perangkat lunak dua arah. Paket yang dikirimkan ke satu ujung akan muncul seketika di ujung pasangannya di namespace lain atau jembatan perangkat lunak.
 
 ---
 

@@ -32,19 +32,15 @@ Layer 2 Ethernet provides delivery only within a single broadcast domain. If eve
 - **1993–1997 (RFC 1541 $\to$ RFC 2131):** **DHCP** evolved from BOOTP to dynamically lease IPv4 addresses and options.
 - **1998 (RFC 2460) $\to$ 2017 (RFC 8200):** **IPv6** introduced a fixed 40-byte header, removed router fragmentation and header checksums, and mandated **ICMPv6 (RFC 4443)** and **SLAAC (RFC 4862)**.
 
-### Canonical Vocabulary
-| Term | Definition |
-| :--- | :--- |
-| **CIDR** | Classless Inter-Domain Routing (`A.B.C.D/N` prefix notation) |
-| **VLSM** | Variable Length Subnet Masking (carving a prefix into unequal-sized subnets) |
-| **TTL / Hop Limit** | 8-bit counter decremented by 1 at each L3 router; packet dropped at `0` |
-| **GUA** | Global Unicast Address (IPv6 `2000::/3`, globally routable) |
-| **ULA** | Unique Local Address (IPv6 `fc00::/7`, specifically `fd00::/8`, private/non-routed) |
-| **LLA** | Link-Local Address (IPv6 `fe80::/10`, mandatory on every IPv6 interface, non-routable) |
-| **EUI-64** | 64-bit Extended Unique Identifier derived by inserting `ff:fe` into a 48-bit MAC |
-| **DHCP** | Dynamic Host Configuration Protocol (UDP 67/68 for IPv4; UDP 546/547 for IPv6) |
-| **SLAAC** | Stateless Address Autoconfiguration (IPv6 hosts self-assign via Router Advertisements) |
-| **ICMP / ICMPv6** | Internet Control Message Protocol (IPv4 Protocol `1`; IPv6 Next Header `58`) |
+### Layer 3 Addressing Mechanics and Protocol Principles
+
+Rather than treating IP addressing as an isolated glossary, trace how packets navigate logical networks through mathematical masking and control protocols:
+- **Classless Inter-Domain Routing (`CIDR`) & Subnetting**: Bitwise `AND` masking between a 32-bit IPv4 address and a prefix length (`/N`) cleanly separates the hierarchical network prefix from the local host identifier. Variable Length Subnet Masking (`VLSM`) enables organizations to divide a parent prefix into unequal child subnets matching precise host counts without wasting address space.
+- **Loop Prevention via Packet Lifespans (`TTL` & Hop Limit)**: Because network topologies can suffer transient routing loops, every IP header contains a counter—Time to Live (`TTL`) in IPv4, Hop Limit in IPv6. Every router decrementing this field drops the packet and emits an ICMP Time Exceeded message when it reaches `0`, guaranteeing packets never circulate indefinitely.
+- **IPv6 Scope Architecture (`GUA`, `ULA`, `LLA`)**: IPv6 structures its 128-bit space into explicit scopes: Global Unicast Addresses (`GUA`, `2000::/3`) routable across the public Internet; Unique Local Addresses (`ULA`, `fd00::/8`) for private enterprise routing; and Link-Local Addresses (`LLA`, `fe80::/10`), which are kernel-mandatory on every IPv6 interface for local link communication.
+- **Interface Identifiers and `EUI-64`**: An IPv6 `/64` host interface can self-generate its host portion by inserting the fixed 16-bit pattern `ff:fe` into the middle of its 48-bit MAC address and flipping the universal/local bit (`EUI-64`), or by generating randomized stable privacy addresses (RFC 7217).
+- **Automated Address Assignment (`DHCP` & `SLAAC`)**: Hosts acquire network configuration either statefully through Dynamic Host Configuration Protocol (`DHCP` / `DHCPv6`) or statelessly through Stateless Address Autoconfiguration (`SLAAC`, RFC 4862), where routers periodically broadcast ICMPv6 Router Advertisements announcing local network prefixes.
+- **Network Control and Feedback (`ICMP` & `ICMPv6`)**: Fundamental diagnostic signaling (echo request/reply), error reporting (destination unreachable, packet too big for PMTUD), and layer 2 neighbor discovery run inside `ICMP` (IPv4 protocol 1) and `ICMPv6` (IPv6 next header 58). Blocking ICMP blindly breaks path MTU discovery and neighbor resolution.
 
 ---
 

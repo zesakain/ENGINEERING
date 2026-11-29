@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/networking/d1-physical-link-ethernet.md
-  source_hash: 8551ab9f6b12
+  source_hash: 3e6b25d83940
   status: translated
 ---
 
@@ -46,22 +46,15 @@ Sebelum IEEE 802.3 Ethernet mencapai dominasi, teknologi Lapisan 2 yang bersaing
 - **1990an:** Transisi dari hub bersama (half-duplex, CSMA/CD) ke **saklar dupleks penuh mikrosegmentasi**, menghilangkan tabrakan dan memungkinkan penerusan kecepatan kabel melalui ASIC.
 - **1990–2001:** **Spanning Tree Protocol (IEEE 802.1D)** menyelesaikan loop peralihan Lapisan 2; **Rapid STP (802.1w)** mengurangi konvergensi dari rentang waktu 30–50 detik menjadi sub-detik/beberapa detik.
 
-### Kosakata Kanonik
-| Istilah | Ekspansi / Definisi |
-| :--- | :--- |
-| **OSI** | Interkoneksi Sistem Terbuka (model referensi 7 lapis) |
-| **PDU** | Unit Data Protokol (L1: Bit, L2: Frame, L3: Paket, L4: Segmen/Datagram) |
-| **NIC** | Kartu Antarmuka Jaringan (mengimplementasikan L1 PHY + L2 MAC) |
-| **PHY** | Transceiver Lapisan Fisik (menangani sinyal listrik/optik) |
-| **MAC** | Kontrol Akses Media (sublapisan L2 + alamat perangkat keras 48-bit) |
-| **OUI** | Pengidentifikasi Unik Organisasi (24 bit teratas dari alamat MAC, ditetapkan oleh IEEE) |
-| **SFD** | Mulai Pembatas Bingkai (`0xAB` / `10101011` mengakhiri pembukaan Ethernet) |
-| **FCS** | Urutan Pemeriksaan Bingkai (trailer CRC 32-bit untuk deteksi kesalahan) |
-| **ARP** | Protokol Resolusi Alamat (RFC 826; memetakan IPv4 $\to$ MAC) |
-| **NDP** | Neighbor Discovery Protocol (RFC 4861; pengganti IPv6 untuk ARP, menggunakan ICMPv6) |
-| **BPDU** | Unit Data Protokol Jembatan (bingkai kontrol dipertukarkan dengan sakelar yang menjalankan STP) |
-| **MTU** | Unit Transmisi Maksimum (ukuran muatan L3 maks dalam byte; 1500 untuk Ethernet standar) |
-| **PMTUD** | Path MTU Discovery (mekanisme untuk menemukan MTU terkecil sepanjang jalur end-to-end) |
+### Arsitektur Fisik Lapisan 2 dan Mekanisme Bingkai
+
+Daripada menghafal akronim yang terisolasi, selidikilah bagaimana impuls listrik menjadi frame yang terstruktur dan diperiksa kesalahannya pada tautan fisik:
+- **Unit Data Protokol (`PDU`) Lintas Lapisan**: Lapisan 1 membawa bit fisik mentah; Lapisan 2 merangkum bit-bit tersebut menjadi **frame** Ethernet; Lapisan 3 merangkum sebuah **packet** IP; Lapisan 4 merangkum sebuah **segment** TCP atau **datagram** UDP.
+- **Antarmuka Fisik (`NIC` & `PHY`)**: Kartu Antarmuka Jaringan (NIC) menggabungkan pengontrol silikon Media Access Control (`MAC`) dengan transceiver Lapisan Fisik (`PHY`). PHY menerjemahkan tingkat voltase, panjang gelombang optik, atau pulsa RF menjadi aliran simbol digital yang dilewatkan melalui bus internal MII/GMII.
+- **Pengalamatan Perangkat Keras dan Identitas (`MAC` & `OUI`)**: Setiap perangkat Ethernet memiliki alamat Media Access Control (`MAC`) 48-bit. 24 bit teratas mewakili Organizationally Unique Identifier (`OUI`) yang ditetapkan oleh IEEE kepada produsen perangkat keras, sedangkan 24 bit terbawah mengidentifikasi antarmuka jaringan tertentu.
+- **Batasan Frame Ethernet (`SFD`, `FCS`, `MTU`)**: Sebuah frame dimulai dengan pembukaan (preamble) 7-byte dan Start Frame Delimiter 1-byte (`SFD`, `0xAB`), menyinkronkan jam penerima. Muatan membentang hingga Maximum Transmission Unit (`MTU`, standar 1500 byte). Setiap frame diakhiri dengan 4-byte Frame Check Sequence (`FCS`), yang dihitung menggunakan Cyclic Redundancy Check 32-bit (CRC-32) di perangkat keras untuk langsung membuang bit yang rusak sebelum pemrosesan perangkat lunak.
+- **Resolusi Tetangga (`ARP` & `NDP`)**: Router dan sistem operasi tidak dapat mengirimkan paket IP melintasi kabel lokal tanpa mengetahui alamat perangkat keras tujuan. Di IPv4, Address Resolution Protocol (`ARP`, RFC 826) menyiarkan permintaan (broadcast) untuk menyelesaikan alamat IP ke MAC. Di IPv6, Neighbor Discovery Protocol (`NDP`, RFC 4861) mengeksekusi ini secara bersih melalui permintaan multicast ICMPv6.
+- **Topologi Beralih dan Pencegahan Loop (`BPDU`, `PMTUD`)**: Ketika kabel fisik redundan menghubungkan sakelar (switch), frame broadcast berlipat ganda secara eksponensial dalam badai broadcast yang fatal. Sakelar bertukar Bridge Protocol Data Units (`BPDU`) yang menjalankan Spanning Tree Protocol untuk menonaktifkan jalur redundan hingga terjadi kegagalan link. Path MTU Discovery (`PMTUD`) menyelidiki tautan perantara untuk menemukan bottleneck MTU terendah di sepanjang jalur yang dirutekan.
 
 ---
 

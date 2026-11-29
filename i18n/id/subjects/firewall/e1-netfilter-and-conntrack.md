@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/firewall/e1-netfilter-and-conntrack.md
-  source_hash: 66b9e2783722
+  source_hash: 228af23abd81
   status: translated
 ---
 
@@ -48,10 +48,10 @@ Pemfilteran paket Linux berevolusi dalam empat generasi arsitektur berbeda, masi
 | :--- | :--- | :--- | :--- |
 | **1** | Linux 1.1 (1994) | `ipfwadm` | Diporting dari BSD `ipfw`; pemfilteran khusus IPv4 tanpa kewarganegaraan dengan semantik tanda yang canggung. |
 | **kedua** | Linux 2.2 (1999) | `ipchains` | Memperkenalkan rantai `input`, `output`, dan `forward`, namun tetap tanpa kewarganegaraan dan melibatkan NAT/menyamar dengan aturan pemfilteran. |
-| **ketiga** | Linux 2.4 (2001) | **Filter Bersih + `iptables`** | Rusty Russell memisahkan kait intersepsi paket (Netfilter) dari mesin kebijakan (`iptables`) dan memperkenalkan pelacakan koneksi stateful (`ip_conntrack`, kemudian `nf_conntrack`). |
-| **4** | Linux 3.13+ (2014) | **Filter Bersih + `nftables`** | Mengganti traversal aturan $O(N)$ linier `iptables` dan penggantian blob non-atom dengan VM bytecode berbasis register dalam kernel (`nf_tables`), keluarga `inet` terpadu, set/peta asli, dan transaksi Netlink atom. |
+| **ketiga** | Linux 2.4 (2001) | **Netfilter + `iptables`** | Rusty Russell memisahkan kait intersepsi paket (Netfilter) dari mesin kebijakan (`iptables`) dan memperkenalkan pelacakan koneksi stateful (`ip_conntrack`, kemudian `nf_conntrack`). |
+| **4** | Linux 3.13+ (2014) | **Netfilter + `nftables`** | Mengganti traversal aturan $O(N)$ linier `iptables` dan penggantian blob non-atom dengan VM bytecode berbasis register dalam kernel (`nf_tables`), keluarga `inet` terpadu, set/peta asli, dan transaksi Netlink atom. |
 
-### 2.2 Kosakata Kanonik
+### 2.2 Mekanisme Inti Inspeksi Paket
 
 - **Netfilter**: Infrastruktur hook dalam kernel (`net/netfilter/`) yang memungkinkan subsistem kernel mendaftarkan callback pada titik tetap dalam traversal paket. Netfilter *bukan* `iptables` atau `nftables`; itu adalah pipa pengait yang mendasari keduanya.
 - **`sk_buff` (`skb`)**: *Socket Buffer*, struktur data kernel dasar (`struct sk_buff` di `include/linux/skbuff.h`) mewakili satu paket dan metadatanya (antarmuka ingress, protokol, `skb->mark`, penunjuk conntrack `skb->_nfct`) saat bergerak melalui tumpukan.

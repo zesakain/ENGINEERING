@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/networking/d2-ip-addressing-subnetting.md
-  source_hash: 1975096b35ef
+  source_hash: 34be55f20d98
   status: translated
 ---
 
@@ -39,19 +39,15 @@ Layer 2 Ethernet menyediakan pengiriman hanya dalam satu domain siaran. Jika set
 - **1993–1997 (RFC 1541 $\to$ RFC 2131):** **DHCP** berevolusi dari BOOTP menjadi sewa alamat dan opsi IPv4 secara dinamis.
 - **1998 (RFC 2460) $\to$ 2017 (RFC 8200):** **IPv6** memperkenalkan header tetap 40-byte, menghapus fragmentasi router dan checksum header, dan mengamanatkan **ICMPv6 (RFC 4443)** dan **SLAAC (RFC 4862)**.
 
-### Kosakata Kanonik
-| Istilah | Definisi |
-| :--- | :--- |
-| **CIDR** | Perutean Antar-Domain Tanpa Kelas (notasi awalan `A.B.C.D/N`) |
-| **VLSM** | Variable length Subnet Masking (mengukir awalan menjadi subnet yang berukuran tidak sama) |
-| **Batas TTL / Hop** | Penghitung 8-bit dikurangi 1 di setiap router L3; paket dijatuhkan di `0` |
-| **GUA** | Alamat Unicast Global (IPv6 `2000::/3`, dapat dirutekan secara global) |
-| **ULA** | Alamat Lokal Unik (IPv6 `fc00::/7`, khususnya `fd00::/8`, pribadi/tidak dirutekan) |
-| **LLA** | Alamat Link-Lokal (IPv6 `fe80::/10`, wajib di setiap antarmuka IPv6, tidak dapat dirutekan) |
-| **EUI-64** | Pengidentifikasi Unik Diperluas 64-bit diperoleh dengan memasukkan `ff:fe` ke dalam MAC 48-bit |
-| **DHCP** | Protokol Konfigurasi Host Dinamis (UDP 67/68 untuk IPv4; UDP 546/547 untuk IPv6) |
-| **SLAAC** | Konfigurasi Otomatis Alamat Tanpa Status (host IPv6 menetapkan sendiri melalui Iklan Router) |
-| **ICMP / ICMPv6** | Protokol Pesan Kontrol Internet (Protokol IPv4 `1`; IPv6 Header Berikutnya `58`) |
+### Mekanisme Pengalamatan Lapisan 3 dan Prinsip Protokol
+
+Daripada memperlakukan pengalamatan IP sebagai glosarium terisolasi, telusuri bagaimana paket menavigasi jaringan logis melalui masking matematis dan protokol kontrol:
+- **Perutean Antar-Domain Tanpa Kelas (`CIDR`) & Subnetting**: Masking bitwise `AND` antara alamat IPv4 32-bit dan panjang awalan (`/N`) memisahkan secara bersih awalan jaringan hierarkis dari pengenal host lokal. Variable Length Subnet Masking (`VLSM`) memungkinkan organisasi membagi awalan induk menjadi subnet-subnet anak berukuran tidak sama yang cocok dengan jumlah host yang tepat tanpa membuang ruang alamat.
+- **Pencegahan Loop melalui Rentang Hidup Paket (`TTL` & Hop Limit)**: Karena topologi jaringan dapat mengalami loop perutean sementara, setiap header IP berisi penghitung—Time to Live (`TTL`) di IPv4, Hop Limit di IPv6. Setiap router yang mengurangi bidang ini akan membuang paket dan memancarkan pesan ICMP Time Exceeded ketika mencapai `0`, menjamin paket tidak pernah bersirkulasi tanpa henti.
+- **Arsitektur Cakupan IPv6 (`GUA`, `ULA`, `LLA`)**: IPv6 menyusun ruang 128-bitnya ke dalam cakupan eksplisit: Alamat Unicast Global (`GUA`, `2000::/3`) yang dapat dirutekan di seluruh Internet publik; Alamat Lokal Unik (`ULA`, `fd00::/8`) untuk perutean perusahaan swasta; dan Alamat Link-Lokal (`LLA`, `fe80::/10`), yang wajib secara kernel pada setiap antarmuka IPv6 untuk komunikasi link lokal.
+- **Pengidentifikasi Antarmuka dan `EUI-64`**: Antarmuka host IPv6 `/64` dapat menghasilkan bagian hostnya sendiri dengan memasukkan pola 16-bit tetap `ff:fe` ke tengah alamat MAC 48-bitnya dan membalik bit universal/lokal (`EUI-64`), atau dengan menghasilkan alamat privasi stabil yang diacak (RFC 7217).
+- **Penetapan Alamat Otomatis (`DHCP` & `SLAAC`)**: Host memperoleh konfigurasi jaringan baik secara stateful melalui Dynamic Host Configuration Protocol (`DHCP` / `DHCPv6`) atau secara stateless melalui Stateless Address Autoconfiguration (`SLAAC`, RFC 4862), di mana router secara berkala menyiarkan Iklan Router ICMPv6 yang mengumumkan awalan jaringan lokal.
+- **Kontrol dan Umpan Balik Jaringan (`ICMP` & `ICMPv6`)**: Pensinyalan diagnostik fundamental (echo request/reply), pelaporan kesalahan (tujuan tidak dapat dijangkau, paket terlalu besar untuk PMTUD), dan penemuan tetangga lapisan 2 berjalan di dalam `ICMP` (protokol IPv4 1) dan `ICMPv6` (header berikutnya IPv6 58). Memblokir ICMP secara membabi buta akan merusak penemuan MTU jalur dan resolusi tetangga.
 
 ---
 

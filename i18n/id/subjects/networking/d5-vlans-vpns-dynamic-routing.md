@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/networking/d5-vlans-vpns-dynamic-routing.md
-  source_hash: 4667bdc7ad66
+  source_hash: c9e729c33568
   status: translated
 ---
 
@@ -43,17 +43,14 @@ Jaringan perusahaan, pusat data, dan cloud tidak dapat diskalakan menggunakan do
 - **2014 (RFC 7348):** **VXLAN** memecahkan batas 4094-VLAN di pusat data multi-penyewa menggunakan VNI 24-bit (16,7 juta segmen) melalui UDP.
 - **2015–2020 (WireGuard, Linux 5.6):** **WireGuard** Jason Donenfeld menggantikan mesin status IPsec/OpenVPN yang kompleks dengan modul kernel ~4.000 baris menggunakan kriptografi tetap modern dan **Perutean Cryptokey**.
 
-### Kosakata Kanonik
-| Istilah | Definisi |
-| :--- | :--- |
-| **VID / PVID** | VLAN Identifier (12-bit, `1–4094`) / Port VLAN ID (tanpa tag/VLAN asli pada port) |
-| **Batang vs. Akses** | Port akses membawa 1 VLAN yang tidak diberi tag; Port trunk membawa beberapa VLAN yang diberi tag |
-| **LACP** | Protokol Kontrol Agregasi Tautan (IEEE 802.3ad/802.1AX; menukar LACPDU) |
-| **BAIK** | Enkapsulasi Perutean Generik (Protokol IP `47`, terowongan L3-in-L3 tanpa kewarganegaraan) |
-| **VXLAN / VTEP** | LAN Virtual yang Dapat Diperluas (port UDP `4789`, MAC-in-UDP) / Titik Akhir Terowongan VXLAN |
-| **XFRM** | Kerangka kerja transformasi IPsec kernel Linux (menangani enkripsi/dekripsi ESP dalam kernel) |
-| **AS/ASN** | Sistem / Nomor Otonom (pengidentifikasi 16-bit atau 32-bit untuk domain administratif BGP) |
-| **LSA/LSDB** | Iklan Link-State / Database (dibanjiri oleh router OSPF untuk membangun peta topologi yang identik) |
+### Lapisan Tautan Tingkat Lanjut, Hamparan, dan Mekanisme Perutean
+
+Daripada menghafal akronim yang terisolasi, selidikilah bagaimana infrastruktur perusahaan diskalakan melampaui domain broadcast fisik tunggal:
+- **Segmentasi VLAN (`VID`, `PVID`, Trunk vs. Access)**: IEEE 802.1Q memasukkan tag 4-byte ke dalam header Ethernet yang berisi Pengenal VLAN 12-bit (`VID`, `1–4094`). Port akses melepaskan tag ini pada saat egress, melayani jaringan asli tanpa tag (`PVID`), sedangkan port trunk mempertahankan tag di seluruh switch untuk memultipleks ratusan domain broadcast yang terisolasi melalui satu kabel tunggal.
+- **Kendali Agregasi Tautan (`LACP`)**: IEEE 802.3ad/802.1AX secara dinamis menggabungkan beberapa tautan Ethernet fisik menjadi satu antarmuka logis terpadu (`bond0`). Switch dan host bertukar Link Aggregation Control Protocol Data Units (`LACPDU`) untuk memverifikasi pemasangan kabel dua arah dan menyeimbangkan aliran melalui kebijakan hash (`layer3+4`).
+- **Hamparan Terenkapsulasi (`GRE`, `VXLAN`, `VTEP`)**: Generic Routing Encapsulation (`GRE`, protokol IP 47) mengenkapsulasi protokol Lapisan 3 arbitrer di dalam datagram IP. Di pusat data cloud, Virtual Extensible LAN (`VXLAN`, port UDP 4789) mengenkapsulasi frame Ethernet Lapisan 2 di dalam paket UDP melintasi VXLAN Tunnel Endpoints (`VTEP`), memperluas batas segmen dari 4.094 menjadi 16,7 juta menggunakan Pengenal Jaringan Virtual 24-bit (VNI).
+- **Terowongan Kriptografi Kernel (`WireGuard` & `XFRM`)**: WireGuard menggantikan kode IPsec lawas yang luas dengan ~4.000 baris kode kernel terverifikasi yang memanfaatkan primitif modern ChaCha20-Poly1305 dan Curve25519, mengikat kunci publik kriptografi langsung ke rute IP (`AllowedIPs`). Kernel Linux juga mempertahankan kerangka kerja `XFRM` untuk mengubah paket mentah menjadi paket terenkripsi IPsec Encapsulating Security Payload (ESP).
+- **Konvergensi Perutean Dinamis (`OSPF` & `BGP`)**: Di dalam kampus perusahaan, Open Shortest Path First (`OSPF`) membanjiri Link-State Advertisements (`LSA`) sehingga semua router menyusun Link-State Database (`LSDB`) yang identik, mengeksekusi algoritma SPF Dijkstra untuk berkonvergensi di sekitar kegagalan tautan dalam hitungan milidetik. Di batas tepi, Border Gateway Protocol (`BGP`, port TCP 179) mengoordinasikan vektor jalur di seluruh Sistem Otonom global (`AS` / `ASN`).
 
 ---
 

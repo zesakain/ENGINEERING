@@ -36,17 +36,14 @@ Enterprise, datacenter, and cloud networks cannot scale using flat Layer 2 broad
 - **2014 (RFC 7348):** **VXLAN** solved the 4094-VLAN limit in multi-tenant datacenters using 24-bit VNIs (16.7 million segments) over UDP.
 - **2015–2020 (WireGuard, Linux 5.6):** Jason Donenfeld's **WireGuard** replaced complex IPsec/OpenVPN state machines with a ~4,000-line kernel module using modern fixed cryptography and **Cryptokey Routing**.
 
-### Canonical Vocabulary
-| Term | Definition |
-| :--- | :--- |
-| **VID / PVID** | VLAN Identifier (12-bit, `1–4094`) / Port VLAN ID (untagged/native VLAN on a port) |
-| **Trunk vs. Access** | Access port carries 1 untagged VLAN; Trunk port carries multiple tagged VLANs |
-| **LACP** | Link Aggregation Control Protocol (IEEE 802.3ad/802.1AX; exchanges LACPDUs) |
-| **GRE** | Generic Routing Encapsulation (IP Protocol `47`, stateless L3-in-L3 tunnel) |
-| **VXLAN / VTEP** | Virtual Extensible LAN (UDP port `4789`, MAC-in-UDP) / VXLAN Tunnel Endpoint |
-| **XFRM** | Linux kernel's IPsec transform framework (handles ESP encryption/decryption in-kernel) |
-| **AS / ASN** | Autonomous System / Number (16-bit or 32-bit identifier for BGP administrative domain) |
-| **LSA / LSDB** | Link-State Advertisement / Database (flooded by OSPF routers to build identical topology maps) |
+### Advanced Link Layer, Overlay, and Routing Mechanics
+
+Rather than memorizing isolated acronyms, investigate how enterprise infrastructure scales beyond single physical broadcast domains:
+- **VLAN Segmentation (`VID`, `PVID`, Trunk vs. Access)**: IEEE 802.1Q inserts a 4-byte tag into Ethernet headers containing a 12-bit VLAN Identifier (`VID`, `1–4094`). An access port strips this tag on egress, serving an untagged native network (`PVID`), while a trunk port preserves tags across switches to multiplex hundreds of isolated broadcast domains over a single cable.
+- **Link Aggregation Control (`LACP`)**: IEEE 802.3ad/802.1AX dynamically bundles physical Ethernet links into a unified logical interface (`bond0`). Switches and hosts exchange Link Aggregation Control Protocol Data Units (`LACPDU`) to verify bidirectional cabling and balance flows via hash policies (`layer3+4`).
+- **Encapsulated Overlays (`GRE`, `VXLAN`, `VTEP`)**: Generic Routing Encapsulation (`GRE`, IP protocol 47) encapsulates arbitrary Layer 3 protocols inside IP datagrams. In cloud datacenters, Virtual Extensible LAN (`VXLAN`, UDP port 4789) encapsulates Layer 2 Ethernet frames inside UDP packets across VXLAN Tunnel Endpoints (`VTEP`), expanding segment limits from 4,094 to 16.7 million using a 24-bit Virtual Network Identifier (VNI).
+- **Kernel Cryptographic Tunnels (`WireGuard` & `XFRM`)**: WireGuard replaces sprawling legacy IPsec code with ~4,000 lines of verified kernel code utilizing modern ChaCha20-Poly1305 and Curve25519 primitives, binding cryptographic public keys directly to IP routes (`AllowedIPs`). The Linux kernel also maintains the `XFRM` framework to transform raw packets into encrypted IPsec Encapsulating Security Payload (ESP) packets.
+- **Dynamic Routing Convergence (`OSPF` & `BGP`)**: Within an enterprise campus, Open Shortest Path First (`OSPF`) floods Link-State Advertisements (`LSA`) so all routers compile an identical Link-State Database (`LSDB`), executing Dijkstra's SPF algorithm to converge around link failures in milliseconds. At edge boundaries, Border Gateway Protocol (`BGP`, TCP port 179) coordinates path vectors across global Autonomous Systems (`AS` / `ASN`).
 
 ---
 
