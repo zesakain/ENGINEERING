@@ -6,6 +6,8 @@ If you have **never used Linux**, **never opened a terminal**, or feel intimidat
 
 You do not need a computer science degree. You do not need to memorize mysterious commands. Every single symbol, keystroke, concept, and tool will be explained in plain language first, connected to how real machines actually work, and practiced step by step until you can build and troubleshoot complete enterprise infrastructure on your own.
 
+All material is available in **English** and **Bahasa Indonesia** with identical technical scope. Standard English technical terms (for example *kernel*, *process*, *subnet*) are preserved in both languages so you become fluent with official documentation; see the [Bilingual Technical Glossary](bilingual-glossary.md).
+
 ---
 
 ## 1. Where Should You Start?

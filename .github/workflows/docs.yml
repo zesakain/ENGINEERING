@@ -35,8 +35,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install mkdocs-material
 
-      - name: Build documentation site (strict)
-        run: mkdocs build --strict
+      - name: Audit translations and build both languages (strict)
+        run: ./tools/build.sh
 
       - name: Upload Pages artifact
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

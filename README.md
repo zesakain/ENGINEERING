@@ -2,6 +2,8 @@
 
 A comprehensive, principle-driven technical curriculum and knowledge system for developing independent **Systems Engineers**—from **absolute beginner** (never opened a terminal) through computer architecture, Linux kernel internals, networking, packet processing, core infrastructure services, automation, security, observability, distributed systems, and the integrated **LKS 2026** capstone.
 
+**Languages / Bahasa:** [English](https://zesakain.github.io/ENGINEERING/) · [Bahasa Indonesia](https://zesakain.github.io/ENGINEERING/id/) — see [Translation Workflow](curriculum/translation-workflow.md) and [Translation Audit](curriculum/translation-audit.md).
+
 ---
 
 ## New Here? Start With the Beginner Pathway

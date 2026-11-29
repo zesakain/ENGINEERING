@@ -1,6 +1,7 @@
 site_name: Systems Engineering Academy
 site_description: A principle-driven, comprehensive Systems Engineering curriculum and knowledge system.
 docs_dir: docs
+site_url: https://zesakain.github.io/ENGINEERING/
 
 theme:
   name: material
@@ -40,6 +41,16 @@ extra_css:
 
 extra_javascript:
   - javascripts/sea-workbench.js
+  - javascripts/lang-switch.js
+
+extra:
+  alternate:
+    - name: English
+      link: https://zesakain.github.io/ENGINEERING/
+      lang: en
+    - name: Bahasa Indonesia
+      link: https://zesakain.github.io/ENGINEERING/id/
+      lang: id
 
 markdown_extensions:
   - admonition
@@ -78,6 +89,7 @@ nav:
       - "Stages 5–9: Engineering Bridge & Mastery": foundation/stage-05-to-09-bridge-and-mastery.md
       - "Progressive Labs (Levels 1–10)": foundation/progressive-labs-levels-1-to-10.md
       - "Progressive Technical Glossary": foundation/progressive-glossary.md
+      - "Bilingual Technical Glossary (EN/ID)": foundation/bilingual-glossary.md
   - Curriculum Architecture:
       - Vision & Scope: curriculum/vision.md
       - Learning Methodology: curriculum/learning-methodology.md
@@ -86,6 +98,8 @@ nav:
       - Competency Matrix: curriculum/competency-matrix.md
       - Assessment Framework: curriculum/assessment-framework.md
       - Subject Status & QA Tracker: curriculum/subject-status.md
+      - Translation Workflow: curriculum/translation-workflow.md
+      - Translation Audit: curriculum/translation-audit.md
   - Subjects:
       - "A. Computer Science & Systems":
           - "A1. Computer Architecture & Hardware": subjects/computer-science/a1-computer-architecture.md

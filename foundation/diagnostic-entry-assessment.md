@@ -9,8 +9,8 @@
 This assessment is divided into **5 Diagnostic Tiers** (Tiers 0 through 4), corresponding to Stages 0 through 4.
 
 1. **Be honest with yourself**: If you have to guess an answer, treat it as an unmastered concept. There is zero shame in starting at Stage 0; in fact, experienced technicians often discover fundamental gaps in their mental models when revisiting Stage 0 and Stage 1.
-2. **Answer sequentially**: Start at Tier 0. If you score 100% on Tier 0, move to Tier 1. Continue until you encounter a tier where you score below 80%.
-3. **Route yourself**: Your recommended entry point is the lowest tier where your score was below 80%.
+2. **Answer sequentially**: Start at Tier 0. If you score 100% on Tier 0, move to Tier 1. Continue until you reach a tier where you do not score full marks.
+3. **Route yourself**: Your recommended entry point is the lowest tier where you did not score full marks.
 
 ---
 
@@ -24,7 +24,7 @@ What is the fundamental difference between hardware and software?
 - [ ] D) Hardware never breaks; software breaks frequently.
 
 ??? success "Explanation for Q0.1"
-    **Correct Answer: B**. Hardware consists of physical physical silicon, wires, circuit boards, displays, and keyboards. Software consists of sequences of coded instructions executed by that hardware.
+    **Correct Answer: B**. Hardware consists of physical silicon, wires, circuit boards, displays, and keyboards. Software consists of sequences of coded instructions executed by that hardware.
 
 ### Question 0.2: Filesystem Hierarchy
 When you save a text document on a computer, where does it live logically?
