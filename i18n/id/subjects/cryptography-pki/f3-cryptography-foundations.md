@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/cryptography-pki/f3-cryptography-foundations.md
-  source_hash: bdb0421675d2
+  source_hash: 3e33d7bc8ea0
   status: translated
 ---
 
@@ -40,17 +40,15 @@ Protokol jaringan standar (IP, TCP, UDP, HTTP, DNS) mengirimkan paket teks jelas
 - **1997–2001 (AES / Rijndael, NIST FIPS 197):** Mengganti DES 56-bit yang sudah tua dengan cipher blok 128-bit yang mendukung kunci 128/192/256-bit.
 - **2005–2015 (ECC & AEAD):** Kriptografi Kurva Elliptic (Curve25519/Ed25519) dan Enkripsi yang Diautentikasi dengan Data Terkait (AES-GCM, ChaCha20-Poly1305) menjadi standar modern wajib, menghilangkan padding oracle dan kunci RSA yang terlalu besar.
 
-### Kosakata Kanonik
-| Istilah | Definisi |
-| :--- | :--- |
-| **Entropi** | Ketidakpastian (keacakan) yang diperoleh dari kejadian perangkat keras fisik (waktu interupsi, `RDRAND`, TPM, jitter CPU). |
-| **CSPRNG** | Penghasil Angka Acak Pseudo yang Aman Secara Kriptografis — algoritme deterministik yang diunggulkan oleh entropi yang keluarannya secara komputasi tidak dapat dibedakan dari keacakan sebenarnya. |
-| **AEAD** | Enkripsi yang Diautentikasi dengan Data Terkait — memberikan kerahasiaan, integritas, dan keaslian dalam satu primitif (misalnya, AES-GCM, ChaCha20-Poly1305). |
-| **Nonce / IV** | Nomor Digunakan Sekali / Inisialisasi Vektor — memastikan teks biasa yang identik dienkripsi ke teks tersandi yang berbeda. **Jangan pernah menggunakan kembali nonce dengan kunci yang sama di GCM atau ChaCha20.** |
-| **Resistensi Preimage** | Mengingat $H(m)$, secara komputasi tidak mungkin menemukan $m$. |
-| **Ketahanan Tabrakan** | Secara komputasi tidak mungkin menemukan $m_1 \neq m_2$ sehingga $H(m_1) = H(m_2)$. |
-| **Kerahasiaan Teruskan (FS/PFS)** | Kompromi kunci pribadi jangka panjang tidak mendekripsi sesi yang direkam sebelumnya karena kunci per sesi yang bersifat sementara dinegosiasikan melalui (EC)DHE dan dibuang. |
-| **KDF** | Fungsi Derivasi Kunci (misalnya, HKDF, Argon2id) — memperluas rahasia atau kata sandi bersama menjadi kunci kriptografi yang seragam. |
+### Primitif Inti dan Landasan Keamanan
+
+Daripada menghafal kosakata yang terisolasi, telusuri bagaimana primitif matematis bergabung menjadi jaminan keamanan yang tidak dapat ditembus:
+- **Memanen Ketidakpastian (`Entropy` & `CSPRNG`)**: Kriptografi dimulai dengan kekacauan fisik. Kernel Linux memanen jitter waktu non-deterministik dari interupsi perangkat keras, penyimpangan jam CPU, TPM, dan instruksi perangkat keras (`RDRAND`) ke dalam kumpulan entropi. Ini menyemai Pembangkit Bilangan Acak Semu yang Aman Secara Kriptografis (`CSPRNG`, dikueri melalui `getrandom(2)`), menghasilkan kunci yang secara komputasi tidak dapat dibedakan dari keacakan matematis yang sebenarnya.
+- **Perlindungan Terpadu (`AEAD`)**: Skema enkripsi historis yang memisahkan enkripsi dari autentikasi (seperti mode CBC dengan MAC terpisah) mengalami serangan padding-oracle yang menghancurkan. Rekayasa modern mewajibkan Authenticated Encryption with Associated Data (`AEAD`, misalnya, `AES-GCM` dan `ChaCha20-Poly1305`), memberikan kerahasiaan, integritas, dan verifikasi asal dalam satu primitif atomik tunggal.
+- **Invarian Nonce (`Nonce` / `IV`)**: Nomor yang Digunakan Sekali (`Nonce`) atau Vektor Inisialisasi menjamin bahwa mengenkripsi pesan yang sama dua kali menghasilkan ciphertext yang sangat berbeda. **Kerentanan fatal**: Menggunakan kembali nonce dengan kunci yang sama di AES-GCM atau ChaCha20 benar-benar merusak keaslian, memungkinkan pemalsuan polinomial, dan membocorkan keystream XOR yang mendasarinya.
+- **Jebakan Matematis Satu Arah (Fungsi Hash)**: Fungsi hash kriptografis (`SHA-256`, `BLAKE3`) menegakkan **Preimage Resistance** (mengingat digest $H(m)$, menemukan $m$ secara komputasi mustahil) dan **Collision Resistance** (menemukan dua pesan berbeda $m_1 \neq m_2$ yang menghasilkan $H(m_1) = H(m_2)$ tidak dapat dilakukan secara praktis).
+- **Forward Secrecy Sementara (`PFS`)**: Kunci privat asimetris jangka panjang tidak boleh digunakan secara langsung untuk mengenkripsi data sesi. Protokol menegosiasikan kunci sesi sementara melalui Elliptic Curve Diffie-Hellman (`ECDHE`). Setelah sesi berakhir, kunci sementara dibuang dari RAM; lawan yang menangkap lalu lintas jaringan yang kemudian mencuri kunci privat server tidak dapat mendekripsi percakapan masa lalu secara retroaktif.
+- **Peregangan dan Derivasi Kunci (`KDF`)**: Kata sandi mentah atau rahasia bersama matematis tidak memiliki entropi yang seragam. Key Derivation Functions (`HKDF`, dan `Argon2id` yang berat memori untuk kata sandi manusia) meregangkan dan meng-hash materi masukan menjadi subkunci yang seragam secara kriptografis dan terisolasi.
 
 ---
 

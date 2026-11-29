@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/cryptography-pki/f4-pki-x509-tls.md
-  source_hash: c79725ea9c5a
+  source_hash: 95897f40bedc
   status: translated
 ---
 
@@ -32,17 +32,15 @@ Enkripsi simetris dan pertukaran kunci Diffie-Hellman saja tidak dapat memberi t
 - **1995 (SSL 3.0) → 1999 (TLS 1.0) → 2008 (TLS 1.2, RFC 5246):** Keamanan transportasi internet standar; SSL 2.0/3.0 dan TLS 1.0/1.1 kini tidak digunakan lagi/dilarang (RFC 8996).
 - **2018 (TLS 1.3, RFC 8446):** Menghapus warisan/primitif yang rusak (transportasi kunci RSA statis, CBC, SHA-1, RC4), memotong latensi jabat tangan ke **1-RTT** (0-RTT opsional dengan PSK), dan mengenkripsi semua pesan jabat tangan setelah `ServerHello` (termasuk sertifikat server).
 
-### Kosakata Kanonik
-| Istilah | Definisi |
-| :--- | :--- |
-| **Akar CA** | Jangkar kepercayaan tingkat atas; sertifikat yang ditandatangani sendiri disimpan **offline** (air-gipped/HSM) untuk menandatangani CA Perantara. |
-| **CA Menengah** | CA online/operasional ditandatangani oleh CA Root yang menerbitkan sertifikat entitas akhir (leaf), sehingga membatasi radius ledakan jika disusupi. |
-| **CSR** | Permintaan Penandatanganan Sertifikat (PKCS #10, RFC 2986) — bundel tak bertanda tangan yang berisi kunci publik pemohon, Subjek/SAN, dan tanda tangan bukti kepemilikan. |
-| **ASN.1 / DER / PEM** | Abstrak Notasi Sintaks Satu (skema); Aturan Pengkodean Terhormat (format kawat biner kanonik); Email yang Ditingkatkan Privasi (DER berkode Base64 yang dibungkus dengan header `-----BEGIN ...-----`, RFC 7468). |
-| **SAN** | Nama Alternatif Subjek — Ekstensi X.509 mencantumkan nama DNS dan IP yang valid. Browser modern/klien TLS **abaikan** `CN` (Nama Umum) lama dan validasi **hanya** `SAN`. |
-| **CRL** | Daftar Pencabutan Sertifikat — daftar bertanda tangan dari nomor seri yang dicabut yang diterbitkan secara berkala oleh CA. |
-| **OCSP / Staples** | Protokol Status Sertifikat Online (RFC 6960) — permintaan pencabutan waktu nyata; **OCSP Stapling** (RFC 6066) memungkinkan *server* melakukan cache dan melampirkan respons OCSP yang ditandatangani CA selama jabat tangan TLS. |
-| **SNI** | Indikasi Nama Server — Ekstensi klien TLS mengirimkan nama host target di `ClientHello` sehingga server multi-penyewa memilih sertifikat yang tepat. |
+### Arsitektur Public Key Infrastructure dan Delegasi Kepercayaan
+
+Daripada menghafal akronim yang terisolasi, selidikilah bagaimana tanda tangan matematis membangun rantai kepercayaan global:
+- **Jangkar Kepercayaan Hierarkis (Root dan Intermediate CA)**: Kepercayaan dimulai dengan **Root Certificate Authority (CA)** yang ditandatangani sendiri (self-signed) yang kunci publiknya telah terpasang sebelumnya di penyimpanan kepercayaan (trust store) sistem operasi dan browser. Untuk mencegah kompromi katastropik, Root CA disimpan sepenuhnya **offline** (air-gapped atau terkunci dalam hardware security module). Root CA menandatangani **Intermediate CA** operasional, yang menerbitkan sertifikat entitas akhir (leaf) berumur pendek ke server web dan gateway email, sehingga membatasi radius ledakan jika server operasional disusupi.
+- **Bukti Kepemilikan melalui Certificate Signing Requests (`CSR`)**: Ketika seorang administrator meminta sertifikat, mereka menghasilkan kunci privat secara lokal dan membuat Certificate Signing Request yang belum ditandatangani (`CSR`, PKCS #10, RFC 2986). CSR membungkus kunci publik pemohon, atribut Subjek, Subject Alternative Names yang diminta, dan tanda tangan digital yang dibuat dengan kunci privat yang membuktikan kepemilikan tanpa mengekspos kunci tersebut.
+- **Serialisasi Data (`ASN.1`, `DER`, `PEM`)**: Struktur X.509 didefinisikan secara formal menggunakan Abstract Syntax Notation One (`ASN.1`). Ketika diserialkan ke biner untuk penyimpanan atau transmisi jaringan, mereka menggunakan Distinguished Encoding Rules (`DER`). Untuk membuat gumpalan biner ini aman untuk transmisi melintasi protokol teks dan file konfigurasi, DER dienkode ke Base64 dan dibungkus dengan header pelindung ASCII yang dapat dibaca manusia (`-----BEGIN CERTIFICATE-----`), yang dikenal sebagai Privacy-Enhanced Mail (`PEM`, RFC 7468).
+- **Validasi Identitas Modern (`SAN` vs. `CN`)**: Secara historis, sertifikat mengikat identitas ke Subject Common Name (`CN`). Browser web modern dan implementasi TLS secara ketat menegakkan RFC 6125: **mereka sepenuhnya mengabaikan bidang `CN`** dan memvalidasi nama host server secara eksklusif terhadap ekstensi Subject Alternative Name (`SAN`).
+- **Pencabutan dan Bukti Pencabutan (`CRL` & `OCSP Stapling`)**: Ketika kunci privat disusupi, CA penerbit menerbitkan Certificate Revocation Lists (`CRL`) atau merespons kueri Online Certificate Status Protocol real-time (`OCSP`, RFC 6960). Karena pencarian OCSP di sisi klien menimbulkan latensi dan kebocoran privasi, server produksi menerapkan **OCSP Stapling** (RFC 6066), menyimpan respons OCSP bertanda tangan dan berstempel waktu dari CA dalam cache dan melampirkannya langsung ke jabat tangan TLS.
+- **Pengiriman Server Multi-Penyewa (`SNI`)**: Dalam hosting cloud modern di mana puluhan domain berbagi satu alamat IPv4 tunggal, klien menyertakan nama domain yang diminta dalam TLS `ClientHello` melalui ekstensi Server Name Indication (`SNI`). Ini memungkinkan reverse proxy seperti Nginx dan HAProxy untuk menyajikan sertifikat leaf yang cocok sebelum saluran terenkripsi dibuat.
 
 ---
 

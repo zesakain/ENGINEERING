@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/dhcp/f2-dhcp-and-time-sync.md
-  source_hash: 41ceb3a50b24
+  source_hash: 3893eab0195a
   status: translated
 ---
 
@@ -40,17 +40,15 @@ i18n:
 - **2003 (RFC 3315) → 2018 (RFC 8415):** DHCPv6 distandarisasi dan dikonsolidasikan.
 - **2022 (ISC DHCP EOL):** ISC mengakhiri pemeliharaan untuk `isc-dhcp-server` (`dhcpd`), menetapkan **ISC Kea** sebagai pengganti modularnya yang modern.
 
-### Kosakata Kanonik
-| Istilah | Definisi |
-| :--- | :--- |
-| **DORA** | **D**temukan, **O**ffer, **R**equest, **A**cknowledge — jabat tangan DHCPv4 4 pesan. |
-| **SARR** | **S**olicit, **A**dvertise, **R**equest, **R**eply — jabat tangan DHCPv6 berstatus 4 pesan. |
-| **GIADDR** | Bidang Alamat IP Gateway dalam paket DHCP diisi oleh Agen Relai DHCP untuk mengidentifikasi subnet klien. |
-| **Sewa** | Pemberian alamat IP berbatas waktu (`T1` = 50% pengatur waktu perpanjangan, `T2` = 87,5% pengatur waktu pengikatan ulang). |
-| **Lapisan** | Jarak hierarki dari jam referensi (Stratum 0 = perangkat keras atom/GPS; Stratum 1 = server langsung terhubung ke Stratum 0; Stratum 2 = disinkronkan dari Stratum 1; maks 15, 16 = tidak tersinkronisasi). |
-| **Jam Melayang (Miring)** | Tingkat di mana osilator lokal memperoleh atau kehilangan waktu relatif terhadap UTC, diukur dalam bagian per juta (ppm). |
-| **Bunuh vs. Langkah** | **Slewing:** Mempercepat atau memperlambat frekuensi jam secara bertahap (aman secara monoton). **Melangkah:** Melompati jam sistem secara instan (dapat merusak database/timer). |
-| **DUID / IAID** | Pengidentifikasi Unik DHCP / Pengidentifikasi Asosiasi Identitas yang digunakan di DHCPv6, bukan alamat MAC mentah. |
+### Mekanisme Konfigurasi Dinamis dan Pendisiplinan Waktu
+
+Daripada menghafal akronim yang terisolasi, selidikilah bagaimana identitas host dan koordinasi temporal dipertahankan di seluruh jaringan perusahaan:
+- **Jabat Tangan DHCPv4 (`DORA`)**: Ketika host yang belum dikonfigurasi melakukan booting, ia menyiarkan paket DHCP Discover dari `0.0.0.0:68` ke `255.255.255.255:67`. Server merespons dengan Offer; klien menyiarkan Request resmi yang berkomitmen pada satu penawaran; dan server yang dipilih menyimpulkan pertukaran dengan Acknowledge (`ACK`).
+- **Agen Relai dan Penerusan Lintas Subnet (`GIADDR`)**: Karena router membuang paket broadcast secara default, klien pada subnet jarak jauh tidak dapat menjangkau server DHCP pusat secara langsung. Agen Relai DHCP pada router lokal mencegat broadcast Discover, mengisi bidang Gateway IP Address (`GIADDR`) dengan IP antarmukanya sendiri pada subnet tersebut, dan mengirimkan paket secara unicast ke server DHCP sehingga server mengetahui kumpulan subnet mana yang harus diambil.
+- **Siklus Hidup Sewa (`T1` & `T2`)**: Sewa mewakili hibah berbatas waktu. Pada 50% dari waktu sewa (`T1`), klien mencoba memperbarui langsung dengan server penerbit melalui Request unicast. Jika server tersebut tidak responsif, klien memasuki rebinding pada 87,5% (`T2`), menyiarkan Request ke server DHCP mana pun yang tersedia sebelum masa sewa berakhir.
+- **DHCPv6 Stateful (`SARR`) & DUID**: Dalam lingkungan IPv6 yang memerlukan penetapan stateful, host menggunakan Solicit, Advertise, Request, Reply (`SARR`) melalui port UDP 546/547, mereferensikan DHCP Unique Identifiers (`DUID`) dan Identity Association Identifiers (`IAID`), bukan alamat MAC mentah.
+- **Hierarki Strata Jam**: Network Time Protocol (`NTPv4`, RFC 5905) menyinkronkan osilator kuarsa lokal di seluruh hierarki terbalik: perangkat Stratum 0 (jam cesium atom, penerima GPS); server primer Stratum 1 yang terhubung langsung ke perangkat keras Stratum 0; dan server perusahaan Stratum 2–4 yang menyinkronkan melalui tautan jaringan.
+- **Pendisiplinan Jam: Slewing vs. Stepping**: Ketika pergeseran jam lokal terjadi, kernel sistem operasi lebih memilih **Slewing** (secara bertahap menyesuaikan frekuensi detak jam melalui `adjtimex` atau `chronyd`) sehingga waktu maju secara monoton tanpa lompatan mundur yang merusak transaksi basis data. Lompatan jam instan (**Stepping**) hanya diizinkan selama boot awal ketika offset melebihi beberapa detik.
 
 ---
 

@@ -33,22 +33,15 @@ IP networks route packets using fixed-length numerical addresses (`192.0.2.10`, 
 - **1984–Present (BIND):** Originally written by four UC Berkeley graduate students (Douglas Terry, Mark Painter, David Riggle, Songnian Zhou) as the *Berkeley Internet Name Domain* daemon. Now maintained by the Internet Systems Consortium (ISC) as **BIND 9**.
 - **1997–2005 (DNSSEC, RFC 2065 → RFC 4033/4034/4035):** Added cryptographic origin authentication and data integrity to counter cache poisoning.
 
-### Canonical Vocabulary
-| Term | Expansion / Definition |
-| :--- | :--- |
-| **DNS** | Domain Name System |
-| **FQDN** | Fully Qualified Domain Name — an unambiguous name ending in the root label `.` (e.g., `www.example.com.`). |
-| **Stub Resolver** | Minimal client library (e.g., `glibc` `libresolv`, `systemd-resolved`) that sends recursive queries (`RD=1`) to a configured recursive resolver. |
-| **Recursive Resolver** | Server that accepts a client's query and performs iterative lookups (`RD=0`) from the root down to the authoritative server, caching the result. |
-| **Authoritative Server** | Server that holds the canonical zone data (primary or secondary) and sets the `AA` (Authoritative Answer) bit in responses. |
-| **Zone** | A contiguous portion of the DNS namespace for which a specific organization holds administrative responsibility (a domain minus any delegated subdomains). |
-| **Delegation** | Assigning authority for a subdomain to another set of nameservers via `NS` records (and glue records if needed). |
-| **Glue Record** | An `A` or `AAAA` record in a parent zone providing the IP of a child zone's nameserver when that nameserver's name lies inside the child zone itself (breaking circular dependency). |
-| **RR / RRset** | Resource Record / Resource Record Set (all records sharing the same owner name, class, and type). |
-| **TTL** | Time To Live (32-bit unsigned integer in seconds) governing how long a resolver may cache an RRset. |
-| **AXFR / IXFR** | Full Zone Transfer (RFC 5936) / Incremental Zone Transfer (RFC 1995). |
-| **TSIG** | Transaction Signature (RFC 8945) — symmetric HMAC authentication for zone transfers and dynamic updates. |
-| **EDNS(0)** | Extension Mechanisms for DNS (RFC 6891), allowing UDP payloads > 512 bytes and additional flags (e.g., `DO` for DNSSEC). |
+### DNS Architecture and Namespace Delegation Mechanics
+
+Rather than memorizing isolated acronyms, investigate how the Domain Name System organizes global identity into a decentralized, fault-tolerant tree:
+- **The Inverted Namespace Tree & `FQDN`**: The DNS namespace begins at the unnamed root zone denoted by a trailing dot (`.`). A Fully Qualified Domain Name (`FQDN`, e.g., `www.example.com.`) unambiguously specifies the complete path from leaf to root, preventing local search-domain ambiguity.
+- **The Resolution Triangle (Stub, Recursive, Authoritative)**: A **stub resolver** (like `glibc` `libresolv` or `systemd-resolved`) sends recursive queries with the Recursion Desired bit set (`RD=1`) to an upstream **recursive resolver**. The recursive resolver traverses the hierarchy iteratively (`RD=0`), querying the root hints, Top-Level Domain (TLD) servers, and finally the **authoritative nameservers** that set the Authoritative Answer bit (`AA=1`).
+- **Zones and Delegation**: A zone is a contiguous subtree of the domain space administered by a single organization. Authority is transferred to subdomains through Nameserver (`NS`) delegation records.
+- **Breaking Circularity via Glue Records**: When a child zone's nameserver hostname resides inside that child zone itself (for example, nameserver `ns1.example.com` serving zone `example.com`), a recursive resolver cannot resolve the nameserver's IP without already knowing its IP! To break this fatal chicken-and-egg cycle, the parent zone (`.com`) must provide **glue records**—auxiliary `A` or `AAAA` records directly providing the IP of `ns1.example.com`.
+- **Resource Records and Atomic Sets (`RR` & `RRset`)**: DNS data is stored in Resource Records (`RR`). All records sharing identical owner names, classes, and types form an atomic Resource Record Set (`RRset`). Caching is governed by Time To Live (`TTL`) counters in seconds.
+- **Replication and Transport Integrity (`AXFR`, `IXFR`, `TSIG`, `EDNS0`)**: Primary and secondary nameservers synchronize zone states via Full Zone Transfers (`AXFR`, RFC 5936) or Incremental Zone Transfers (`IXFR`, RFC 1995), authenticated and tamper-proofed with shared HMAC cryptographic keys (`TSIG`, RFC 8945). Extension Mechanisms for DNS (`EDNS0`, RFC 6891) expand UDP buffer sizes beyond 512 bytes to facilitate cryptographic DNSSEC responses.
 
 ---
 

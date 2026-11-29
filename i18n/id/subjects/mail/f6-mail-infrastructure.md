@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/mail/f6-mail-infrastructure.md
-  source_hash: 4470b78024e9
+  source_hash: 6f326bfb1214
   status: translated
 ---
 
@@ -36,17 +36,15 @@ Menyampaikan pesan secara andal di seluruh domain administratif yang tidak teper
 - **1990an–2000an**: **POP3** (RFC 1939, unduh-dan-hapus) digantikan oleh **IMAP4rev1** (RFC 3501) dan **IMAP4rev2** (RFC 9051) untuk sinkronisasi folder sisi server di beberapa perangkat.
 - **2000an–Sekarang**: **ESMTP** (RFC 5321), **Submission** khusus pada port 587 (RFC 6409), TLS implisit **SMTPS/IMAPS** (RFC 8314), **SPF** (RFC 7208), **DKIM** (RFC 6376), **DMARC** (RFC 7489), dan **Rspamd** pipa milter.
 
-### 2.2 Kosakata Kanonik
-| Akronim / Istilah | Peran Ekspansi & Rekayasa |
-| :--- | :--- |
-| **MUA** | **Agen Pengguna Email**: Perangkat lunak klien (Thunderbird, Roundcube, Apple Mail) yang menulis, mengirimkan, dan membaca email. |
-| **MSA** | **Agen Pengiriman Surat**: Menerima surat keluar *yang diautentikasi* dari MUA pada port **587** (STARTTLS) atau **465** (SMTPS). |
-| **MTA** | **Agen Transfer Surat**: Merutekan dan merelai email antar domain melalui port **25** (Postfix, Exim, Sendmail). |
-| **MDA/LDA** | **Agen Pengiriman Surat / Lokal**: Menulis surat yang diterima ke penyimpanan kotak surat pengguna (Dovecot `lmtp` atau `dovecot-lda`). |
-| **SMTP / ESMTP** | **Protokol Transfer Surat Sederhana / Diperluas** (RFC 5321): Protokol TCP berorientasi jalur untuk transfer email. |
-| **LMTP** | **Local Mail Transfer Protocol** (RFC 2033): varian SMTP untuk penyerahan MTA-ke-MDA lokal tanpa antrean perantara. |
-| **Amplop vs. Header** | **Amplop** (`MAIL FROM` / `RCPT TO` dalam SMTP) mengontrol perutean dan pentalan; **Header** (`From:`, `To:`, `Subject:` di RFC 5322) ditampilkan di dalam isi pesan kepada pengguna. |
-| **Milter** | **Filter Email**: Protokol yang memungkinkan daemon eksternal (Rspamd, OpenDKIM) memeriksa, menandatangani, mengubah, atau menolak email dalam penerbangan selama transaksi SMTP. |
+### 2.2 Arsitektur Relai dan Pengiriman Email
+Daripada memperlakukan email sebagai satu aplikasi monolitik, sistem Unix membagi transmisi pesan menjadi peran-peran fungsional terspesialisasi yang terhubung secara longgar sesuai standar internet:
+- **Mail User Agent (`MUA`)**: Perangkat lunak klien interaktif (`Thunderbird`, `Roundcube`, `Apple Mail`, atau `neomutt`) tempat pengguna menyusun pesan, membaca surat masuk, dan mengelola folder. MUA tidak pernah berbicara langsung dengan server email tujuan di seluruh internet.
+- **Mail Submission Agent (`MSA`)**: Gerbang masuk khusus (biasanya berjalan pada port `587` dengan `STARTTLS` wajib atau port `465` dengan `TLS` implisit) yang menerima pesan keluar *hanya* dari pengguna terotentikasi sebelum mengantrekannya untuk pengiriman eksternal.
+- **Mail Transfer Agent (`MTA`)**: Mesin perutean inti (`Postfix`, `Exim`, `Sendmail`) yang merelai email melintasi batas domain administratif melalui port TCP `25` menggunakan `SMTP` atau `ESMTP` (`RFC 5321`). MTA menemukan host tujuan dengan menanyakan record `MX` ke DNS.
+- **Mail Delivery Agent (`MDA` / `LDA`)**: Subsistem lokal (seperti Dovecot `lmtp` atau `dovecot-lda`) yang bertugas mengambil pesan yang diterima dari antrean MTA dan menulisnya dengan aman ke penyimpanan persisten pengguna (seperti `Maildir/` atau `sdbox`).
+- **Local Mail Transfer Protocol (`LMTP`)**: Varian ringan dari SMTP (`RFC 2033`) yang dioptimalkan untuk serah terima antar-proses lokal tanpa buffering antara MTA dan MDA tanpa menduplikasi mekanisme antrean.
+- **Envelope vs. Message Headers**: Dikotomi arsitektur paling mendasar dalam email. **Envelope** (`MAIL FROM` dan `RCPT TO` yang dikirimkan dalam dialog SMTP) menentukan perutean pesan sebenarnya, tujuan pantulan (bounce), dan otorisasi relai. **Headers** (`From:`, `To:`, `Subject:` yang diformat di dalam badan pesan menurut `RFC 5322`) murni merupakan metadata presentasi yang ditampilkan kepada manusia.
+- **Milter (Mail Filter Interface)**: Protokol streaming biner yang memungkinkan daemon eksternal (seperti `Rspamd` atau `OpenDKIM`) memeriksa, mengevaluasi, menandatangani, memodifikasi, atau menolak pesan selama transaksi TCP SMTP aktif sebelum komitmen akhir ke disk.
 
 ---
 

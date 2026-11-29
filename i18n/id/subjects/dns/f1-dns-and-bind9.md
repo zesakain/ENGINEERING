@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/dns/f1-dns-and-bind9.md
-  source_hash: 02c2e61ea34b
+  source_hash: 4b4271b556a4
   status: translated
 ---
 
@@ -40,22 +40,15 @@ Jaringan IP merutekan paket menggunakan alamat numerik dengan panjang tetap (`19
 - **1984–Sekarang (BIND):** Awalnya ditulis oleh empat mahasiswa pascasarjana UC Berkeley (Douglas Terry, Mark Painter, David Riggle, Songnian Zhou) sebagai daemon *Berkeley Internet Name Domain*. Sekarang dikelola oleh Internet Systems Consortium (ISC) sebagai **BIND 9**.
 - **1997–2005 (DNSSEC, RFC 2065 → RFC 4033/4034/4035):** Menambahkan autentikasi asal kriptografi dan integritas data untuk mengatasi keracunan cache.
 
-### Kosakata Kanonik
-| Istilah | Ekspansi / Definisi |
-| :--- | :--- |
-| **DNS** | Sistem Nama Domain |
-| **FQDN** | Nama Domain yang Sepenuhnya Memenuhi Syarat — nama yang jelas dan diakhiri dengan label akar `.` (mis., `www.example.com.`). |
-| **Pemecah Rintisan** | Pustaka klien minimal (misalnya, `glibc` `libresolv`, `systemd-resolved`) yang mengirimkan kueri rekursif (`RD=1`) ke penyelesai rekursif yang dikonfigurasi. |
-| **Resolver Rekursif** | Server yang menerima permintaan klien dan melakukan pencarian berulang (`RD=0`) dari akar hingga ke server otoritatif, menyimpan hasilnya dalam cache. |
-| **Server Resmi** | Server yang menyimpan data zona kanonik (primer atau sekunder) dan menyetel bit `AA` (Jawaban Resmi) sebagai respons. |
-| **Zona** | Bagian yang berdekatan dari namespace DNS yang menjadi tanggung jawab administratif organisasi tertentu (domain dikurangi subdomain yang didelegasikan). |
-| **Delegasi** | Menetapkan otoritas untuk subdomain ke kumpulan server nama lain melalui catatan `NS` (dan merekatkan catatan jika diperlukan). |
-| **Rekaman Lem** | Catatan `A` atau `AAAA` di zona induk yang menyediakan IP server nama zona anak ketika nama server nama tersebut terletak di dalam zona anak itu sendiri (memutus ketergantungan melingkar). |
-| **RR / RRset** | Resource Record / Resource Record Set (semua rekaman berbagi nama pemilik, kelas, dan tipe yang sama). |
-| **TTL** | Time To Live (bilangan bulat 32-bit yang tidak ditandatangani dalam hitungan detik) yang mengatur berapa lama penyelesai dapat menyimpan RRset dalam cache. |
-| **AXFR / IXFR** | Transfer Zona Penuh (RFC 5936) / Transfer Zona Tambahan (RFC 1995). |
-| **TSIG** | Tanda Tangan Transaksi (RFC 8945) — otentikasi HMAC simetris untuk transfer zona dan pembaruan dinamis. |
-| **EDNS(0)** | Mekanisme Ekstensi untuk DNS (RFC 6891), memungkinkan muatan UDP > 512 byte dan tanda tambahan (misalnya, `DO` untuk DNSSEC). |
+### Arsitektur DNS dan Mekanisme Delegasi Namespace
+
+Daripada menghafal akronim yang terisolasi, selidikilah bagaimana Domain Name System mengatur identitas global ke dalam pohon terdesentralisasi yang toleran terhadap kesalahan:
+- **Pohon Namespace Terbalik & `FQDN`**: Namespace DNS dimulai dari zona akar tanpa nama yang ditandai dengan titik penutup (`.`). Nama Domain yang Sepenuhnya Memenuhi Syarat (`FQDN`, misalnya, `www.example.com.`) secara jelas menentukan jalur lengkap dari daun hingga ke akar, mencegah ambiguitas domain pencarian lokal.
+- **Segitiga Resolusi (Stub, Rekursif, Otoritatif)**: Sebuah **stub resolver** (seperti `glibc` `libresolv` atau `systemd-resolved`) mengirimkan kueri rekursif dengan bit Recursion Desired aktif (`RD=1`) ke **resolver rekursif** di hulu. Resolver rekursif melintasi hierarki secara iteratif (`RD=0`), menanyakan petunjuk akar (root hints), server Top-Level Domain (TLD), dan akhirnya **server nama otoritatif** yang menyetel bit Authoritative Answer (`AA=1`).
+- **Zona dan Delegasi**: Zona adalah sub-pohon yang berkesinambungan dari ruang domain yang dikelola oleh satu organisasi. Otoritas ditransfer ke subdomain melalui catatan delegasi Nameserver (`NS`).
+- **Memutus Ketergantungan Melingkar melalui Glue Records**: Ketika nama host server nama zona anak berada di dalam zona anak itu sendiri (misalnya, server nama `ns1.example.com` melayani zona `example.com`), resolver rekursif tidak dapat menyelesaikan IP server nama tersebut tanpa terlebih dahulu mengetahui IP-nya! Untuk memutus siklus ayam-dan-telur yang fatal ini, zona induk (`.com`) harus menyediakan **glue records**—catatan tambahan `A` atau `AAAA` yang secara langsung menyediakan IP dari `ns1.example.com`.
+- **Resource Records dan Himpunan Atomik (`RR` & `RRset`)**: Data DNS disimpan dalam Resource Records (`RR`). Semua catatan yang memiliki nama pemilik, kelas, dan tipe yang identik membentuk Resource Record Set (`RRset`) yang atomik. Caching diatur oleh penghitung Time To Live (`TTL`) dalam detik.
+- **Replikasi dan Integritas Transport (`AXFR`, `IXFR`, `TSIG`, `EDNS0`)**: Server nama primer dan sekunder menyinkronkan status zona melalui Full Zone Transfers (`AXFR`, RFC 5936) atau Incremental Zone Transfers (`IXFR`, RFC 1995), diautentikasi dan dilindungi dari manipulasi dengan kunci kriptografi HMAC bersama (`TSIG`, RFC 8945). Extension Mechanisms for DNS (`EDNS0`, RFC 6891) memperluas ukuran buffer UDP melampaui 512 byte untuk memfasilitasi respons kriptografi DNSSEC.
 
 ---
 

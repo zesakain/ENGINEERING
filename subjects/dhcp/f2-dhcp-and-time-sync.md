@@ -33,17 +33,15 @@
 - **2003 (RFC 3315) → 2018 (RFC 8415):** DHCPv6 standardized and consolidated.
 - **2022 (ISC DHCP EOL):** ISC ended maintenance for `isc-dhcp-server` (`dhcpd`), designating **ISC Kea** as its modern, modular replacement.
 
-### Canonical Vocabulary
-| Term | Definition |
-| :--- | :--- |
-| **DORA** | **D**iscover, **O**ffer, **R**equest, **A**cknowledge — the 4-message DHCPv4 handshake. |
-| **SARR** | **S**olicit, **A**dvertise, **R**equest, **R**eply — the 4-message stateful DHCPv6 handshake. |
-| **GIADDR** | Gateway IP Address field in a DHCP packet populated by a DHCP Relay Agent to identify the client's subnet. |
-| **Lease** | Time-bounded grant of an IP address (`T1` = 50% renewal timer, `T2` = 87.5% rebinding timer). |
-| **Stratum** | Hierarchical distance from a reference clock (Stratum 0 = atomic/GPS hardware; Stratum 1 = server directly attached to Stratum 0; Stratum 2 = synced from Stratum 1; max 15, 16 = unsynchronized). |
-| **Clock Drift (Skew)** | Rate at which a local oscillator gains or loses time relative to UTC, measured in parts per million (ppm). |
-| **Slew vs. Step** | **Slewing:** Gradually speeding up or slowing down the clock frequency (monotonically safe). **Stepping:** Jumping the system clock instantaneously (can break databases/timers). |
-| **DUID / IAID** | DHCP Unique Identifier / Identity Association Identifier used in DHCPv6 instead of raw MAC addresses. |
+### Dynamic Configuration and Clock Discipline Mechanics
+
+Rather than memorizing isolated acronyms, investigate how host identity and temporal coordination are maintained across enterprise networks:
+- **The DHCPv4 Handshake (`DORA`)**: When an unconfigured host boots, it broadcasts a DHCP Discover packet from `0.0.0.0:68` to `255.255.255.255:67`. Servers respond with an Offer; the client broadcasts a formal Request committing to one offer; and the chosen server concludes the exchange with an Acknowledge (`ACK`).
+- **Relay Agents and Cross-Subnet Forwarding (`GIADDR`)**: Because routers drop broadcast packets by default, clients on remote subnets cannot reach a central DHCP server directly. A DHCP Relay Agent on the local router intercepts Discover broadcasts, populates the Gateway IP Address (`GIADDR`) field with its own interface IP on that subnet, and unicasts the packet to the DHCP server so the server knows which subnet pool to draw from.
+- **The Lease Lifecycle (`T1` & `T2`)**: Leases represent time-bounded grants. At 50% of the lease time (`T1`), the client attempts to renew directly with the issuing server via unicast Request. If that server is unresponsive, the client enters rebinding at 87.5% (`T2`), broadcasting a Request to any available DHCP server before the lease expires.
+- **Stateful DHCPv6 (`SARR`) & DUID**: In IPv6 environments requiring stateful assignment, hosts use Solicit, Advertise, Request, Reply (`SARR`) over UDP ports 546/547, referencing DHCP Unique Identifiers (`DUID`) and Identity Association Identifiers (`IAID`) rather than raw MAC addresses.
+- **Hierarchical Clock Strata**: Network Time Protocol (`NTPv4`, RFC 5905) synchronizes local quartz oscillators across an inverted hierarchy: Stratum 0 devices (atomic cesium clocks, GPS receivers); Stratum 1 primary servers directly attached to Stratum 0 hardware; and Stratum 2–4 enterprise servers synchronizing over network links.
+- **Clock Disciplining: Slewing vs. Stepping**: When local clock drift occurs, the operating system kernel prefers **Slewing** (gradually warping tick frequency via `adjtimex` or `chronyd`) so time advances monotonically without backward jumps that corrupt database transactions. Instantaneous clock jumps (**Stepping**) are permitted only during initial boot when the offset exceeds several seconds.
 
 ---
 

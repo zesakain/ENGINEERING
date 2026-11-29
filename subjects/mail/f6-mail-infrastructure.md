@@ -29,17 +29,15 @@ Delivering messages reliably across untrusted, intermittently connected administ
 - **1990s–2000s**: **POP3** (RFC 1939, download-and-delete) gave way to **IMAP4rev1** (RFC 3501) and **IMAP4rev2** (RFC 9051) for server-side folder synchronization across multiple devices.
 - **2000s–Present**: **ESMTP** (RFC 5321), dedicated **Submission** on port 587 (RFC 6409), implicit-TLS **SMTPS/IMAPS** (RFC 8314), **SPF** (RFC 7208), **DKIM** (RFC 6376), **DMARC** (RFC 7489), and **Rspamd** milter pipelines.
 
-### 2.2 Canonical Vocabulary
-| Acronym / Term | Expansion & Engineering Role |
-| :--- | :--- |
-| **MUA** | **Mail User Agent**: Client software (Thunderbird, Roundcube, Apple Mail) that composes, submits, and reads mail. |
-| **MSA** | **Mail Submission Agent**: Accepts *authenticated* outgoing mail from MUAs on port **587** (STARTTLS) or **465** (SMTPS). |
-| **MTA** | **Mail Transfer Agent**: Routes and relays mail between domains over port **25** (Postfix, Exim, Sendmail). |
-| **MDA / LDA** | **Mail / Local Delivery Agent**: Writes accepted mail into the user's mailbox store (Dovecot `lmtp` or `dovecot-lda`). |
-| **SMTP / ESMTP** | **Simple / Extended Mail Transfer Protocol** (RFC 5321): Line-oriented TCP protocol for mail transfer. |
-| **LMTP** | **Local Mail Transfer Protocol** (RFC 2033): SMTP variant for local MTA-to-MDA handoff without intermediate queuing. |
-| **Envelope vs. Headers** | **Envelope** (`MAIL FROM` / `RCPT TO` in SMTP) controls routing and bounces; **Headers** (`From:`, `To:`, `Subject:` in RFC 5322) are displayed inside the message body to the user. |
-| **Milter** | **Mail Filter**: Protocol allowing external daemons (Rspamd, OpenDKIM) to inspect, sign, modify, or reject mail in-flight during the SMTP transaction. |
+### 2.2 Mail Relay and Delivery Architecture
+Instead of treating email as a monolithic application, Unix systems split message transmission into specialized, loosely coupled functional roles defined by internet standards:
+- **Mail User Agent (`MUA`)**: The interactive client software (`Thunderbird`, `Roundcube`, `Apple Mail`, or `neomutt`) where users compose messages, read incoming mail, and organize folders. The MUA never speaks directly to destination mail servers across the internet.
+- **Mail Submission Agent (`MSA`)**: The dedicated ingress gateway (typically running on port `587` with mandatory `STARTTLS` or port `465` with implicit `TLS`) that accepts outgoing messages *only* from authenticated users before queueing them for external delivery.
+- **Mail Transfer Agent (`MTA`)**: The core routing engine (`Postfix`, `Exim`, `Sendmail`) that relays mail across administrative domain boundaries over TCP port `25` using `SMTP` or `ESMTP` (`RFC 5321`). MTAs discover destination hosts by querying DNS for `MX` records.
+- **Mail Delivery Agent (`MDA` / `LDA`)**: The local subsystem (such as Dovecot `lmtp` or `dovecot-lda`) responsible for taking accepted messages from the MTA's queue and writing them safely into persistent user storage (such as `Maildir/` or `sdbox`).
+- **Local Mail Transfer Protocol (`LMTP`)**: A lightweight variant of SMTP (`RFC 2033`) optimized for local, unbuffered inter-process handoffs between an MTA and an MDA without duplicating spooling mechanisms.
+- **Envelope vs. Message Headers**: The fundamental architectural dichotomy in email. The **Envelope** (`MAIL FROM` and `RCPT TO` transmitted in the SMTP dialogue) determines actual message routing, bounce destinations, and relay authorization. The **Headers** (`From:`, `To:`, `Subject:` formatted inside the message body according to `RFC 5322`) are purely decorative presentation metadata displayed to human users.
+- **Milter (Mail Filter Interface)**: A streaming binary protocol allowing external daemons (such as `Rspamd` or `OpenDKIM`) to inspect, evaluate, sign, alter, or reject messages during the active SMTP TCP transaction before final disk commitment.
 
 ---
 

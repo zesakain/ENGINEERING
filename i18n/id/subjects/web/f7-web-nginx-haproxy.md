@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/web/f7-web-nginx-haproxy.md
-  source_hash: 5bcc8fc448b9
+  source_hash: 101408b5c37a
   status: translated
 ---
 
@@ -37,15 +37,14 @@ Mengekspos runtime aplikasi secara langsung ke Internet publik gagal dalam model
 - **2015**: **HTTP/2** (RFC 7540 → **RFC 9113**) menggantikan pembingkaian ASCII teks biasa dengan aliran multipleks biner melalui koneksi TCP tunggal dan kompresi header **HPACK**.
 - **2022**: **HTTP/3** (**RFC 9114**) menggantikan TCP dengan **QUIC** (**RFC 9000**) melalui UDP/443, menghilangkan pemblokiran head-of-line tingkat TCP.
 
-### 2.2 Kosakata Kanonik
-| Istilah | Definisi Teknik |
-| :--- | :--- |
-| **Proksi Terbalik** | Perantara sisi server menerima koneksi klien dan meneruskan permintaan ke backend upstream internal atas nama asal. |
-| **Penyeimbangan Beban L4 vs. L7** | **L4** meneruskan aliran TCP/UDP mentah berdasarkan IP/port tanpa memeriksa HTTP; **L7** mengakhiri TCP/TLS, mem-parsing header HTTP/URI, dan merutekan per permintaan. |
-| **SNI** | **Indikasi Nama Server**: Ekstensi TLS memungkinkan klien mengirim nama host target di `ClientHello` sehingga satu soket IP:443 dapat melayani beberapa sertifikat. |
-| **ALPN** | **Negosiasi Protokol Lapisan Aplikasi**: Ekstensi TLS memilih `h2` (HTTP/2) atau `http/1.1` selama jabat tangan TLS tanpa perjalanan bolak-balik tambahan. |
-| **Pemblokiran HoL** | **Pemblokiran Head-of-Line**: Menghentikan ketika satu paket tertunda atau respons memblokir permintaan independen yang berbagi koneksi yang sama. |
-| **VRRP** | **Virtual Router Redundancy Protocol** (RFC 5798): Protokol failover aktif/cadangan yang berbagi IP Virtual (VIP) mengambang. |
+### 2.2 Arsitektur Edge dan Proksi
+Infrastruktur edge beroperasi pada perbatasan tempat lalu lintas jaringan eksternal yang tidak tepercaya bertransisi menuju kluster aplikasi internal yang terorkestrasikan:
+- **Reverse Proxy**: Perantara sisi server yang mengakhiri koneksi klien eksternal, melindungi topologi jaringan internal, menormalkan pembingkaian HTTP, dan meneruskan permintaan yang tervalidasi ke backend upstream internal.
+- **Penyeimbangan Beban Layer 4 vs. Layer 7**: Penyeimbangan beban **L4** beroperasi secara ketat pada batas transport (TCP/UDP), meneruskan paket berdasarkan alamat IP dan port tanpa menghentikan TLS atau mem-parsing payload HTTP. Penyeimbangan beban **L7** menghentikan TCP dan TLS, mendekripsi aliran permintaan, memeriksa header HTTP, cookie, dan URI, serta membuat keputusan perutean terperinci sebelum memproksikannya ke upstream.
+- **Server Name Indication (`SNI`)**: Ekstensi TLS (`RFC 6066`) tempat klien menyertakan nama host target yang diminta di dalam pesan `ClientHello` yang tidak terenkripsi. Hal ini memungkinkan satu soket IP:443 memilih sertifikat X.509 yang sesuai sebelum jabat tangan TLS selesai.
+- **Application-Layer Protocol Negotiation (`ALPN`)**: Ekstensi TLS (`RFC 7301`) yang memungkinkan klien dan server menegosiasikan protokol aplikasi (seperti `h2` untuk HTTP/2 atau `http/1.1`) selama jabat tangan TLS tanpa memerlukan perjalanan bolak-balik (round trip) jaringan tambahan.
+- **Head-of-Line (`HoL`) Blocking**: Penundaan throughput di mana satu paket yang tertunda atau permintaan yang terhalang menahan transaksi independen berikutnya yang berbagi antrean FIFO atau aliran TCP tunggal yang sama.
+- **Virtual Router Redundancy Protocol (`VRRP`)**: Protokol pemilihan (`RFC 5798`) yang diimplementasikan oleh daemon seperti `keepalived`, memungkinkan node load balancer aktif dan cadangan berbagi Virtual IP (`VIP`) mengambang dengan failover milidetik.
 
 ---
 

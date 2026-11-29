@@ -42,20 +42,16 @@ On a single isolated Linux host, identity lives in flat text files: `/etc/passwd
 - **LDAPv3 (1997 / revised 2006, RFC 4510–4519)**: The modern standard. Introduced mandatory UTF-8 strings, **SASL** authentication, **StartTLS**, referrals, controls, extended operations, and self-describing schema discovery via `cn=Subschema`.
 - **OpenLDAP (1998–Present)**: Open-source reference implementation forked from the University of Michigan `slapd` codebase. Modern OpenLDAP (2.4/2.5/2.6) features the memory-mapped **LMDB** (`back-mdb`) storage engine and live **On-Line Configuration** (`cn=config`).
 
-### 2.2 Canonical Vocabulary
-| Term | Expansion & Engineering Definition |
-| :--- | :--- |
-| **DIT** | **Directory Information Tree**: The hierarchical tree of entries rooted at a base naming context (e.g., `dc=example,dc=org`). |
-| **DN** | **Distinguished Name**: Globally unique path to an entry from the root, written leaf-to-root (e.g., `uid=alice,ou=people,dc=example,dc=org`). |
-| **RDN** | **Relative Distinguished Name**: The leftmost component of a DN, unique among siblings under the same parent (e.g., `uid=alice`). |
-| **Entry** | A single node in the DIT representing an object, composed of one DN and a set of attributes. |
-| **Attribute** | A typed key-value(s) pair (`type: value`) governed by a schema definition (syntax + matching rules). |
-| **objectClass** | A special attribute declaring which attributes an entry **MUST** contain and **MAY** contain. |
-| **Schema** | The formal catalog of `attributeType`, `objectClass`, `matchingRule`, and `ldapSyntax` definitions enforced by `slapd`. |
-| **LDIF** | **LDAP Data Interchange Format** (RFC 2849): Line-oriented text format for representing directory entries and change records. |
-| **OID** | **Object Identifier**: Globally unique dotted-decimal identifier (e.g., `1.3.6.1.4.1.1466.115.121.1.15` for UTF-8 `DirectoryString`). |
-| **SASL** | **Simple Authentication and Security Layer** (RFC 4422): Framework decoupling authentication (`GSSAPI`, `EXTERNAL`, `SCRAM`) from LDAP. |
-| **SSF** | **Security Strength Factor**: Integer representing effective cryptographic key strength (e.g., `128` or `256` for TLS; `0` for cleartext). |
+### 2.2 Directory Information Tree and Schema Architecture
+
+Rather than memorizing isolated acronyms, investigate how LDAP models enterprise identity as an object-oriented hierarchical database:
+- **The Directory Information Tree (`DIT`)**: Unlike relational databases that store records in flat tables, LDAP organizes entries into a hierarchical tree termed the Directory Information Tree (`DIT`), rooted at a base domain component suffix (such as `dc=example,dc=org`).
+- **Addressing Entries (`DN` & `RDN`)**: Every object possesses a globally unique **Distinguished Name (`DN`)** tracing its full path from leaf to root (`uid=alice,ou=people,dc=example,dc=org`). The leftmost element is the **Relative Distinguished Name (`RDN`)**, which must be unique among sibling entries in the same container.
+- **Attributes and Schema Enforcement**: An entry is a collection of typed attributes governed by formal schema definitions. Attributes are bound by specific syntaxes and matching rules (e.g., case-ignore string matching).
+- **Object Classes (`STRUCTURAL` vs. `AUXILIARY`)**: Every entry is governed by one or more `objectClass` definitions. An entry **MUST** belong to exactly one **STRUCTURAL** class inheritance chain (e.g., `inetOrgPerson` $\to$ `organizationalPerson` $\to$ `person` $\to$ `top`), defining its fundamental entity type. Additional capabilities are attached via **AUXILIARY** classes (such as `posixAccount` for Linux `uidNumber`/`gidNumber` attributes).
+- **Data Interchange and Modifications (`LDIF`)**: Directory state is manipulated and exported using the LDAP Data Interchange Format (`LDIF`, RFC 2849), a standard text format for records, schema updates, and changelogs.
+- **Global Standards Identification (`OID`)**: Every attribute type and object class is registered with a globally unique dotted-decimal Object Identifier (`OID`, e.g., `1.3.6.1.4.1.1466.115.121.1.15`).
+- **Authentication and Encryption Strength (`SASL` & `SSF`)**: Clients authenticate either via simple password binds over TLS or via Simple Authentication and Security Layer (`SASL`, RFC 4422) mechanisms like `EXTERNAL` (using UNIX socket peer credentials) or `GSSAPI` (Kerberos). The server measures cryptographic protection using the Security Strength Factor (`SSF`), enforcing minimum thresholds before permitting sensitive binds.
 
 ---
 

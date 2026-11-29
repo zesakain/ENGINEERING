@@ -25,17 +25,15 @@ Symmetric encryption and Diffie-Hellman key exchange alone cannot tell you *who*
 - **1995 (SSL 3.0) → 1999 (TLS 1.0) → 2008 (TLS 1.2, RFC 5246):** Standardized internet transport security; SSL 2.0/3.0 and TLS 1.0/1.1 are now deprecated/prohibited (RFC 8996).
 - **2018 (TLS 1.3, RFC 8446):** Removed legacy/broken primitives (static RSA key transport, CBC, SHA-1, RC4), cut handshake latency to **1-RTT** (0-RTT optional with PSK), and encrypted all handshake messages after `ServerHello` (including the server certificate).
 
-### Canonical Vocabulary
-| Term | Definition |
-| :--- | :--- |
-| **Root CA** | Top-level trust anchor; self-signed certificate kept **offline** (air-gapped/HSM) to sign Intermediate CAs. |
-| **Intermediate CA** | Online/operational CA signed by the Root CA that issues end-entity (leaf) certificates, limiting blast radius if compromised. |
-| **CSR** | Certificate Signing Request (PKCS #10, RFC 2986) — unsigned bundle containing the applicant's public key, Subject/SANs, and proof-of-possession signature. |
-| **ASN.1 / DER / PEM** | Abstract Syntax Notation One (schema); Distinguished Encoding Rules (canonical binary wire format); Privacy-Enhanced Mail (Base64-encoded DER wrapped in `-----BEGIN ...-----` headers, RFC 7468). |
-| **SAN** | Subject Alternative Name — X.509 extension listing valid DNS names and IPs. Modern browsers/TLS clients **ignore** the legacy `CN` (Common Name) and validate **only** `SAN`. |
-| **CRL** | Certificate Revocation List — signed list of revoked serial numbers published periodically by a CA. |
-| **OCSP / Stapling** | Online Certificate Status Protocol (RFC 6960) — real-time revocation query; **OCSP Stapling** (RFC 6066) lets the *server* cache and attach the CA's signed OCSP response during the TLS handshake. |
-| **SNI** | Server Name Indication — TLS client extension sending the target hostname in `ClientHello` so multi-tenant servers select the right certificate. |
+### Public Key Infrastructure Architecture and Trust Delegation
+
+Rather than memorizing isolated acronyms, investigate how mathematical signatures construct a planetary chain of trust:
+- **Hierarchical Trust Anchors (Root and Intermediate CAs)**: Trust begins with a self-signed **Root Certificate Authority (CA)** whose public key is pre-installed in operating system and browser trust stores. To prevent catastrophic compromise, Root CAs are kept completely **offline** (air-gapped or locked in hardware security modules). They sign operational **Intermediate CAs**, which issue short-lived leaf certificates to web servers and mail gateways, confining blast radius if an operational server is breached.
+- **Proof-of-Possession via Certificate Signing Requests (`CSR`)**: When an administrator requests a certificate, they generate a private key locally and construct an unsigned Certificate Signing Request (`CSR`, PKCS #10, RFC 2986). The CSR packages the applicant's public key, Subject attributes, requested Subject Alternative Names, and a digital signature created with the private key proving ownership without exposing it.
+- **Data Serialization (`ASN.1`, `DER`, `PEM`)**: X.509 structures are formally defined using Abstract Syntax Notation One (`ASN.1`). When serialized to binary for storage or network transmission, they use Distinguished Encoding Rules (`DER`). To make these binary blobs safe for transmission across text protocols and configuration files, DER is Base64-encoded and wrapped in human-readable ASCII armor headers (`-----BEGIN CERTIFICATE-----`), known as Privacy-Enhanced Mail (`PEM`, RFC 7468).
+- **Modern Identity Validation (`SAN` vs. `CN`)**: Historically, certificates bound identity to the Subject Common Name (`CN`). Modern web browsers and TLS implementations strictly enforce RFC 6125: **they completely ignore the `CN` field** and validate server hostnames exclusively against the Subject Alternative Name (`SAN`) extension.
+- **Revocation and Revocation Proofs (`CRL` & `OCSP Stapling`)**: When a private key is compromised, the issuing CA publishes Certificate Revocation Lists (`CRL`) or responds to real-time Online Certificate Status Protocol (`OCSP`, RFC 6960) queries. Because client-side OCSP lookups introduce latency and privacy leaks, production servers deploy **OCSP Stapling** (RFC 6066), caching the CA's signed timestamped OCSP response and attaching it directly into the TLS handshake.
+- **Multi-Tenant Server Dispatch (`SNI`)**: In modern cloud hosting where dozens of domains share a single IPv4 address, the client includes the requested domain name in the TLS `ClientHello` via the Server Name Indication (`SNI`) extension. This allows reverse proxies like Nginx and HAProxy to present the matching leaf certificate before the encrypted channel is established.
 
 ---
 

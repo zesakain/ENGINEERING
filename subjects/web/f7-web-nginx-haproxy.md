@@ -30,15 +30,14 @@ Exposing an application runtime directly to the public Internet fails under real
 - **2015**: **HTTP/2** (RFC 7540 → **RFC 9113**) replaced plaintext ASCII framing with binary multiplexed streams over a single TCP connection and **HPACK** header compression.
 - **2022**: **HTTP/3** (**RFC 9114**) replaced TCP with **QUIC** (**RFC 9000**) over UDP/443, eliminating TCP-level head-of-line blocking.
 
-### 2.2 Canonical Vocabulary
-| Term | Engineering Definition |
-| :--- | :--- |
-| **Reverse Proxy** | Server-side intermediary accepting client connections and forwarding requests to internal upstream backends on behalf of the origin. |
-| **L4 vs. L7 Load Balancing** | **L4** forwards raw TCP/UDP streams by IP/port without inspecting HTTP; **L7** terminates TCP/TLS, parses HTTP headers/URIs, and routes per request. |
-| **SNI** | **Server Name Indication**: TLS extension allowing the client to send the target hostname in `ClientHello` so one IP:443 socket can serve multiple certificates. |
-| **ALPN** | **Application-Layer Protocol Negotiation**: TLS extension selecting `h2` (HTTP/2) or `http/1.1` during the TLS handshake without an extra round trip. |
-| **HoL Blocking** | **Head-of-Line Blocking**: Stall where one delayed packet or response blocks independent requests sharing the same connection. |
-| **VRRP** | **Virtual Router Redundancy Protocol** (RFC 5798): Active/backup failover protocol sharing a floating Virtual IP (VIP). |
+### 2.2 Edge and Proxy Architecture
+Edge infrastructure operates at the boundary where untrusted external network traffic transitions into internal, orchestrated application clusters:
+- **Reverse Proxy**: A server-side intermediary that terminates external client connections, shields internal network topology, normalizes HTTP framing, and forwards validated requests to internal upstream backends.
+- **Layer 4 vs. Layer 7 Load Balancing**: **L4** load balancing operates strictly at the transport boundary (TCP/UDP), forwarding packets based on IP addresses and ports without terminating TLS or parsing HTTP payloads. **L7** load balancing terminates TCP and TLS, decrypts the request stream, inspects HTTP headers, cookies, and URIs, and makes fine-grained routing decisions before proxying upstream.
+- **Server Name Indication (`SNI`)**: A TLS extension (`RFC 6066`) where the client includes the requested target hostname inside the unencrypted `ClientHello` message. This allows a single IP:443 socket to select the appropriate X.509 certificate before the TLS handshake completes.
+- **Application-Layer Protocol Negotiation (`ALPN`)**: A TLS extension (`RFC 7301`) that enables the client and server to negotiate the application protocol (such as `h2` for HTTP/2 or `http/1.1`) during the TLS handshake without incurring extra network round trips.
+- **Head-of-Line (`HoL`) Blocking**: A throughput stall where one delayed packet or blocked request holds up subsequent independent transactions sharing the same FIFO queue or single TCP stream.
+- **Virtual Router Redundancy Protocol (`VRRP`)**: An election protocol (`RFC 5798`) implemented by daemons like `keepalived`, allowing active and backup load balancer nodes to share a floating Virtual IP (`VIP`) with millisecond failover.
 
 ---
 

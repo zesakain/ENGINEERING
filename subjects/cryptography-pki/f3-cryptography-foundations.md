@@ -33,17 +33,15 @@ Standard network protocols (IP, TCP, UDP, HTTP, DNS) transmit cleartext packets 
 - **1997–2001 (AES / Rijndael, NIST FIPS 197):** Replaced aging 56-bit DES with a 128-bit block cipher supporting 128/192/256-bit keys.
 - **2005–2015 (ECC & AEAD):** Elliptic Curve Cryptography (Curve25519/Ed25519) and Authenticated Encryption with Associated Data (AES-GCM, ChaCha20-Poly1305) became mandatory modern standards, eliminating padding oracles and oversized RSA keys.
 
-### Canonical Vocabulary
-| Term | Definition |
-| :--- | :--- |
-| **Entropy** | Unpredictability (randomness) harvested from physical hardware events (interrupt timings, `RDRAND`, TPM, CPU jitter). |
-| **CSPRNG** | Cryptographically Secure Pseudo-Random Number Generator — deterministic algorithm seeded by entropy whose output is computationally indistinguishable from true randomness. |
-| **AEAD** | Authenticated Encryption with Associated Data — provides confidentiality, integrity, and authenticity in one primitive (e.g., AES-GCM, ChaCha20-Poly1305). |
-| **Nonce / IV** | Number Used Once / Initialization Vector — ensures identical plaintexts encrypt to different ciphertexts. **Never reuse a nonce with the same key in GCM or ChaCha20.** |
-| **Preimage Resistance** | Given $H(m)$, computationally infeasible to find $m$. |
-| **Collision Resistance** | Computationally infeasible to find any $m_1 \neq m_2$ such that $H(m_1) = H(m_2)$. |
-| **Forward Secrecy (FS / PFS)** | Compromise of long-term private keys does not decrypt past recorded sessions because ephemeral per-session keys were negotiated via (EC)DHE and discarded. |
-| **KDF** | Key Derivation Function (e.g., HKDF, Argon2id) — stretches shared secrets or passwords into uniform cryptographic keys. |
+### Core Primitives and Security Foundations
+
+Rather than memorizing isolated vocabulary, trace how mathematical primitives combine into unbreakable security guarantees:
+- **Harvesting Unpredictability (`Entropy` & `CSPRNG`)**: Cryptography begins with physical chaos. The Linux kernel harvests non-deterministic timing jitter from hardware interrupts, CPU clock drift, TPMs, and hardware instructions (`RDRAND`) into an entropy pool. This seeds a Cryptographically Secure Pseudo-Random Number Generator (`CSPRNG`, queried via `getrandom(2)`), generating keys that are computationally indistinguishable from true mathematical randomness.
+- **Unified Protection (`AEAD`)**: Historical encryption schemes that separated encryption from authentication (such as CBC mode with separate MACs) suffered devastating padding-oracle attacks. Modern engineering mandates Authenticated Encryption with Associated Data (`AEAD`, e.g., `AES-GCM` and `ChaCha20-Poly1305`), delivering confidentiality, integrity, and origin verification in a single atomic primitive.
+- **The Nonce Invariant (`Nonce` / `IV`)**: A Number Used Once (`Nonce`) or Initialization Vector guarantees that encrypting the same message twice produces radically different ciphertexts. **Fatal vulnerability**: Reusing a nonce with the same key in AES-GCM or ChaCha20 completely breaks authenticity, allows polynomial forgery, and leaks the underlying XOR keystream.
+- **One-Way Mathematical Traps (Hash Functions)**: Cryptographic hash functions (`SHA-256`, `BLAKE3`) enforce **Preimage Resistance** (given digest $H(m)$, finding $m$ is computationally impossible) and **Collision Resistance** (finding any two distinct messages $m_1 \neq m_2$ yielding $H(m_1) = H(m_2)$ is intractable).
+- **Ephemeral Forward Secrecy (`PFS`)**: Long-term asymmetric private keys must never be used directly to encrypt session data. Protocols negotiate ephemeral session keys via Elliptic Curve Diffie-Hellman (`ECDHE`). Once the session terminates, the ephemeral keys are discarded from RAM; an adversary capturing network traffic who later steals the server's private key cannot retroactively decrypt past conversations.
+- **Key Stretching and Derivation (`KDF`)**: Raw passwords or mathematical shared secrets lack uniform entropy. Key Derivation Functions (`HKDF`, and memory-hard `Argon2id` for human passwords) stretch and hash input material into cryptographically uniform, isolated subkeys.
 
 ---
 

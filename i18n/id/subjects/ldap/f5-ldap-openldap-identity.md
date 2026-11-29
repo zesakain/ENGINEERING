@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/ldap/f5-ldap-openldap-identity.md
-  source_hash: 3e7024c907be
+  source_hash: 706608cf9738
   status: translated
 ---
 
@@ -49,20 +49,16 @@ Pada satu host Linux yang terisolasi, identitas berada dalam file teks datar: `/
 - **LDAPv3 (1997 / revisi 2006, RFC 4510–4519)**: Standar modern. Memperkenalkan string UTF-8 wajib, autentikasi **SASL**, **StartTLS**, rujukan, kontrol, operasi yang diperluas, dan penemuan skema yang menggambarkan dirinya sendiri melalui `cn=Subschema`.
 - **OpenLDAP (1998–Sekarang)**: Implementasi referensi sumber terbuka yang diambil dari basis kode `slapd` Universitas Michigan. OpenLDAP modern (2.4/2.5/2.6) dilengkapi mesin penyimpanan **LMDB** (`back-mdb`) yang dipetakan memori dan **Konfigurasi On-Line** (`cn=config`) langsung.
 
-### 2.2 Kosakata Kanonik
-| Istilah | Definisi Ekspansi & Rekayasa |
-| :--- | :--- |
-| **DIT** | **Pohon Informasi Direktori**: Pohon hierarki entri yang berakar pada konteks penamaan dasar (misalnya, `dc=example,dc=org`). |
-| **DN** | **Nama Khusus**: Jalur unik global ke entri dari akar, ditulis dari daun ke akar (misalnya, `uid=alice,ou=people,dc=example,dc=org`). |
-| **RDN** | **Nama Yang Dibedakan Relatif**: Komponen paling kiri dari DN, unik di antara saudara kandung di bawah induk yang sama (misalnya, `uid=alice`). |
-| **Masuk** | Sebuah node tunggal di DIT yang mewakili suatu objek, terdiri dari satu DN dan satu set atribut. |
-| **Atribut** | Pasangan kunci-nilai yang diketik (`type: value`) diatur oleh definisi skema (sintaks + aturan pencocokan). |
-| **Kelas Objek** | Atribut khusus yang mendeklarasikan atribut mana yang berisi entri **HARUS** dan **MUNGKIN** berisi. |
-| **Skema** | Katalog formal definisi `attributeType`, `objectClass`, `matchingRule`, dan `ldapSyntax` yang diterapkan oleh `slapd`. |
-| **LDIF** | **Format Pertukaran Data LDAP** (RFC 2849): Format teks berorientasi baris untuk mewakili entri direktori dan catatan perubahan. |
-| **OID** | **Pengidentifikasi Objek**: Pengidentifikasi desimal bertitik yang unik secara global (misalnya, `1.3.6.1.4.1.1466.115.121.1.15` untuk UTF-8 `DirectoryString`). |
-| **SASL** | **Otentikasi Sederhana dan Lapisan Keamanan** (RFC 4422): Autentikasi pemisahan kerangka kerja (`GSSAPI`, `EXTERNAL`, `SCRAM`) dari LDAP. |
-| **SSF** | **Faktor Kekuatan Keamanan**: Bilangan bulat yang mewakili kekuatan kunci kriptografi yang efektif (misalnya, `128` atau `256` untuk TLS; `0` untuk teks jelas). |
+### 2.2 Arsitektur Pohon Informasi Direktori dan Skema
+
+Daripada menghafal akronim yang terisolasi, selidikilah bagaimana LDAP memodelkan identitas perusahaan sebagai basis data hierarkis berorientasi objek:
+- **Pohon Informasi Direktori (`DIT`)**: Berbeda dengan basis data relasional yang menyimpan rekaman dalam tabel datar, LDAP mengatur entri ke dalam pohon hierarkis yang disebut Directory Information Tree (`DIT`), yang berakar pada sufiks komponen domain dasar (seperti `dc=example,dc=org`).
+- **Pengalamatan Entri (`DN` & `RDN`)**: Setiap objek memiliki **Distinguished Name (`DN`)** yang unik secara global yang menelusuri jalur lengkapnya dari daun ke akar (`uid=alice,ou=people,dc=example,dc=org`). Elemen paling kiri adalah **Relative Distinguished Name (`RDN`)**, yang harus unik di antara entri saudara kandung dalam wadah yang sama.
+- **Atribut dan Penegakan Skema**: Entri adalah kumpulan atribut bertipe yang diatur oleh definisi skema formal. Atribut terikat oleh sintaksis tertentu dan aturan pencocokan (misalnya, pencocokan string case-ignore).
+- **Kelas Objek (`STRUCTURAL` vs. `AUXILIARY`)**: Setiap entri diatur oleh satu atau beberapa definisi `objectClass`. Sebuah entri **HARUS** dimiliki oleh tepat satu rantai warisan kelas **STRUCTURAL** (misalnya, `inetOrgPerson` $\to$ `organizationalPerson` $\to$ `person` $\to$ `top`), yang mendefinisikan tipe entitas fundamentalnya. Kemampuan tambahan dilampirkan melalui kelas **AUXILIARY** (seperti `posixAccount` untuk atribut Linux `uidNumber`/`gidNumber`).
+- **Pertukaran Data dan Modifikasi (`LDIF`)**: Status direktori dimanipulasi dan diekspor menggunakan LDAP Data Interchange Format (`LDIF`, RFC 2849), format teks standar untuk rekaman, pembaruan skema, dan log perubahan.
+- **Identifikasi Standar Global (`OID`)**: Setiap jenis atribut dan kelas objek terdaftar dengan Object Identifier (`OID`, misalnya, `1.3.6.1.4.1.1466.115.121.1.15`) desimal bertitik yang unik secara global.
+- **Kekuatan Autentikasi dan Enkripsi (`SASL` & `SSF`)**: Klien mengautentikasi baik melalui bind kata sandi sederhana melalui TLS atau melalui mekanisme Simple Authentication and Security Layer (`SASL`, RFC 4422) seperti `EXTERNAL` (menggunakan kredensial peer soket UNIX) atau `GSSAPI` (Kerberos). Server mengukur perlindungan kriptografi menggunakan Security Strength Factor (`SSF`), menegakkan ambang batas minimum sebelum mengizinkan bind yang sensitif.
 
 ---
 
