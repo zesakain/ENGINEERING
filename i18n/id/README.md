@@ -1,7 +1,7 @@
 ---
 i18n:
   source: README.md
-  source_hash: 45ed102bebca
+  source_hash: 4c20c494118c
   status: translated
 ---
 
@@ -46,22 +46,23 @@ Jika Anda belum pernah memakai Linux, belum pernah membuka terminal, atau ingin 
 
 ---
 
-## Status Proyek
+## Status Proyek & Roadmap Workstream
 
-Status mencerminkan apa yang telah diverifikasi di repository ini. Dokumentasi yang sudah ditulis dan build situs yang lolos **bukan** bukti bahwa lab, proyek, atau pedagogi telah divalidasi.
+Roadmap ini membedakan secara tegas antara **infrastruktur platform yang telah diimplementasikan** dengan **konten edukasi yang telah selesai**, serta antara **dokumentasi tertulis** dengan **sistem yang divalidasi secara praktikal**. Keberhasilan build MkDocs atau repository yang terpublikasi bukanlah bukti bahwa lab telah dieksekusi secara fisik atau bahwa terjemahan kurikulum telah tuntas.
 
-<span class="sea-status sea-status--done">Completed</span> <span class="sea-status sea-status--val">Implemented, validation pending</span> <span class="sea-status sea-status--prog">In progress</span> <span class="sea-status sea-status--plan">Planned</span>
+<span class="sea-status sea-status--done">Implemented</span> <span class="sea-status sea-status--val">Implemented, validation pending</span> <span class="sea-status sea-status--prog">Overhaul / Translation in progress</span> <span class="sea-status sea-status--plan">Planned</span>
 
-| Phase | Status | Scope |
+| Workstream | Status | Scope & Status Terverifikasi Saat Ini |
 | :--- | :--- | :--- |
-| **1. Curriculum Architecture** | <span class="sea-status sea-status--done">Completed</span> | Vision, metodologi, dependency graph, roadmap, competency matrix, dan assessment framework. |
-| **2. Research & Curriculum Mapping** | <span class="sea-status sea-status--done">Completed</span> | Taksonomi domain dan pemetaan subject. Technical review terus berlangsung. |
-| **3. Foundation & Specialized Curriculum** | <span class="sea-status sea-status--val">Implemented, validation pending</span> | Domain A–M: 39 modul subject sudah ditulis. Isinya diperiksa terhadap dokumentasi, belum dieksekusi end to end. |
-| **4. Laboratory & Failure-Injection Development** | <span class="sea-status sea-status--val">Implemented, validation pending</span> | 11 eksperimen, setup lingkungan, dan katalog fault-injection. Belum ada lab yang divalidasi pada hardware multi-VM nyata. |
-| **5. Integrated Engineering Projects** | <span class="sea-status sea-status--val">Implemented, validation pending</span> | 8 proyek ditambah capstone independent-engineering. Sudah ditulis, belum diuji saat dibangun. |
-| **6. Competency Assessments** | <span class="sea-status sea-status--val">Implemented, validation pending</span> | Level 1–5 dan asesmen final LKS. Memerlukan peninjauan kualitas berkelanjutan. |
-| **7. Publication & Deployment** | <span class="sea-status sea-status--done">Completed</span> | MkDocs Material, strict build, GitHub Actions, dan GitHub Pages. Ini membuktikan situs berhasil dibangun, bukan bahwa lab berfungsi. |
-| **8. Pedagogical & Curriculum Transformation** | <span class="sea-status sea-status--prog">In progress</span> | Jalur pemula (Stage 0–9) dan penulisan ulang instruksional sudah ada. Pengiriman dwibahasa Indonesia–Inggris sedang berjalan: platform dan audit sudah tersedia, tetapi baru sedikit pelajaran yang diterjemahkan (lihat [Translation Audit](curriculum/translation-audit.md)). |
-| **9. Practical Validation & LKS 2026 Pathway** | <span class="sea-status sea-status--prog">In progress</span> | Jalur linear LKS 2026 (M00–M17) sudah ditulis. Yang masih harus dikerjakan: memvalidasi lab di lingkungan nyata, memverifikasi networking multi-VM dan integrasi service, menjalankan uji topologi end-to-end, serta mencatat hasil failure injection dan recovery. |
+| **1. Curriculum Architecture** | <span class="sea-status sea-status--done">Implemented</span> | Visi, metodologi pembelajaran, grafik dependensi (DAG), roadmap progresi, matriks kompetensi (Level 1–5), dan framework asesmen telah ditetapkan. |
+| **2. English Curriculum Development** | <span class="sea-status sea-status--prog">Overhaul in progress</span> | Kurikulum yang ada telah diimplementasikan pada Domain A–M (39 modul subject). Perombakan pedagogikal menyeluruh diperlukan: memperluas ringkasan referensi teknis yang padat menjadi panduan pembelajaran prinsip dasar, menganalisis sintaks/token perintah, menjelaskan mekanisme daemon internal, trade-off, dan troubleshooting. |
+| **3. Absolute Beginner Learning Pathway** | <span class="sea-status sea-status--prog">Overhaul in progress</span> | Arsitektur Pra-Fondasi telah dibuat (`foundation/` Stage 0–9, Diagnostic Assessment, Progressive Glossary, Progressive Labs Level 1–10). Tidak mengasumsikan pengetahuan teknis awal apa pun. Pengembangan konten mendalam dan integrasi dengan Domain A–M masih terus berjalan. |
+| **4. Indonesian Curriculum** | <span class="sea-status sea-status--prog">Translation in progress</span> | **Infrastruktur terjemahan telah diimplementasikan; terjemahan kurikulum belum selesai.**<br>• **Baseline Terverifikasi:** 2 pelajaran instruksional diterjemahkan (`foundation/index.md`, `foundation/diagnostic-entry-assessment.md`), 3 halaman bersama, dan 1 beranda (`README.md`).<br>• **Sisa Halaman:** 108 dari 114 halaman saat ini disajikan sebagai halaman status dwibahasa eksplisit (~cakupan halaman 5,2%).<br>• **Scope Kerja:** Terjemahan bertahap dari seluruh materi instruksional yang tersisa dengan paritas ketat pada kode, diagram, dan asesmen yang diverifikasi melalui `tools/i18n.py audit`. |
+| **5. Bilingual Platform & Tooling** | <span class="sea-status sea-status--done">Implemented</span> | Pipeline build ganda independen (`tools/build.sh`), pengalih bahasa (`docs/javascripts/lang-switch.js`), indeks pencarian terpisah per bahasa, audit paritas otomatis (`tools/i18n.py`), dan glosarium dwibahasa terpadu (`foundation/bilingual-glossary.md`). Validasi visual browser sedang berlangsung. |
+| **6. Laboratory Engineering** | <span class="sea-status sea-status--val">Implemented, validation pending</span> | 11 panduan eksperimen, dokumentasi setup lingkungan, dan katalog fault-injection telah ditulis. Eksekusi lab single-VM dan multi-VM, isolasi network namespace, serta injeksi gangguan terencana memerlukan validasi praktis pada perangkat keras fisik/virtual langsung. |
+| **7. Integrated Engineering Projects** | <span class="sea-status sea-status--val">Implemented, validation pending</span> | 8 skenario rekayasa infrastruktur multi-layanan dan proyek capstone rekayasa mandiri telah dispesifikasikan. Deployment multi-tier end-to-end dan verifikasi memerlukan pengujian fisik di lab. |
+| **8. Competency Assessments** | <span class="sea-status sea-status--val">Implemented, validation pending</span> | Asesmen diagnostik berjenjang (Level 1–5) dan rubrik asesmen akhir LKS telah ditulis. Validasi kualitas dan peninjauan konsistensi evaluasi masih berlangsung. |
+| **9. LKS 2026 Complete Learning Pathway** | <span class="sea-status sea-status--prog">Overhaul in progress</span> | Jalur praktis linear (Milestone M00–M17) telah didokumentasikan untuk topologi Proxmox VE (`vmbr0`–`vmbr4`). Penjelasan token langkah demi langkah, integrasi layanan multi-VM lengkap (DNS, LDAP, PKI, Mail, Nginx, HAProxy, nftables, OpenVPN), dan pemulihan fault-injection memerlukan pengujian fisik tuntas. |
+| **10. Publication & Continuous QA** | <span class="sea-status sea-status--done">Implemented</span> | Publikasi MkDocs Material dengan tema Dark Obsidian, build ketat (`--strict`), otomasi GitHub Actions, dan hosting langsung GitHub Pages. Pemeriksaan regresi teknis, pedagogis, dan terjemahan berkelanjutan diperlukan. |
 
-Pantau progres per modul di [Subject Status & QA Tracker](curriculum/subject-status.md).
+Pantau progres per modul di [Subject Status & QA Tracker](curriculum/subject-status.md) dan status terjemahan di [Translation Audit](curriculum/translation-audit.md).

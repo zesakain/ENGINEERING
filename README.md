@@ -39,22 +39,23 @@ If you have never used Linux, never opened a terminal, or want to verify your fu
 
 ---
 
-## Project Status
+## Project Status & Workstream Roadmap
 
-Status reflects what has been verified in this repository. Written documentation and a passing site build are **not** evidence that labs, projects or pedagogy have been validated.
+This roadmap distinguishes **implemented platform infrastructure** from **completed educational content**, and **written documentation** from **practically validated systems**. A successful MkDocs build or published repository does not imply that labs have been physically executed or that curriculum translations are complete.
 
-<span class="sea-status sea-status--done">Completed</span> <span class="sea-status sea-status--val">Implemented, validation pending</span> <span class="sea-status sea-status--prog">In progress</span> <span class="sea-status sea-status--plan">Planned</span>
+<span class="sea-status sea-status--done">Implemented</span> <span class="sea-status sea-status--val">Implemented, validation pending</span> <span class="sea-status sea-status--prog">Overhaul / Translation in progress</span> <span class="sea-status sea-status--plan">Planned</span>
 
-| Phase | Status | Scope |
+| Workstream | Status | Scope & Current Verified State |
 | :--- | :--- | :--- |
-| **1. Curriculum Architecture** | <span class="sea-status sea-status--done">Completed</span> | Vision, methodology, dependency graph, roadmap, competency matrix, assessment framework. |
-| **2. Research & Curriculum Mapping** | <span class="sea-status sea-status--done">Completed</span> | Domain taxonomy and subject mapping. Technical review is ongoing. |
-| **3. Foundation & Specialized Curriculum** | <span class="sea-status sea-status--val">Implemented, validation pending</span> | Domains A–M: 39 subject modules written. Content is checked against documentation, not yet executed end to end. |
-| **4. Laboratory & Failure-Injection Development** | <span class="sea-status sea-status--val">Implemented, validation pending</span> | 11 experiments, environment setup and a fault-injection catalog. No lab has been validated on real multi-VM hardware yet. |
-| **5. Integrated Engineering Projects** | <span class="sea-status sea-status--val">Implemented, validation pending</span> | 8 projects plus the independent-engineering capstone. Written, not yet tested as built. |
-| **6. Competency Assessments** | <span class="sea-status sea-status--val">Implemented, validation pending</span> | Levels 1–5 and the LKS final assessment. Needs ongoing quality review. |
-| **7. Publication & Deployment** | <span class="sea-status sea-status--done">Completed</span> | MkDocs Material, strict build, GitHub Actions and GitHub Pages. This proves the site builds, not that the labs work. |
-| **8. Pedagogical & Curriculum Transformation** | <span class="sea-status sea-status--prog">In progress</span> | Beginner pathway (Stages 0–9) and instructional rewrites are in place. Bilingual Indonesian–English delivery is under way: the platform and audit exist, but only a few lessons are translated so far (see the [Translation Audit](curriculum/translation-audit.md)). |
-| **9. Practical Validation & LKS 2026 Pathway** | <span class="sea-status sea-status--prog">In progress</span> | Linear LKS 2026 pathway (M00–M17) is written. Still to do: validate labs in real environments, verify multi-VM networking and service integration, run end-to-end topology tests, and record failure-injection and recovery results. |
+| **1. Curriculum Architecture** | <span class="sea-status sea-status--done">Implemented</span> | Vision, learning methodology, dependency graph (DAG), progression roadmap, competency matrix (Levels 1–5), and assessment framework established. |
+| **2. English Curriculum Development** | <span class="sea-status sea-status--prog">Overhaul in progress</span> | Existing curriculum implemented across Domains A–M (39 subjects). Comprehensive pedagogical overhaul required: expanding compressed reference-style summaries into full first-principles instructional guides, analyzing syntax/tokens, explaining daemon mechanisms, trade-offs, and troubleshooting. |
+| **3. Absolute Beginner Learning Pathway** | <span class="sea-status sea-status--prog">Overhaul in progress</span> | Pre-Foundation architecture established (`foundation/` Stages 0–9, Diagnostic Assessment, Progressive Glossary, Progressive Labs Levels 1–10). Zero prior technical knowledge assumed. Ongoing content development and integration with Domains A–M required. |
+| **4. Indonesian Curriculum** | <span class="sea-status sea-status--prog">Translation in progress</span> | **Translation infrastructure implemented; curriculum translation incomplete.**<br>• **Verified Baseline:** 2 instructional lessons translated (`foundation/index.md`, `foundation/diagnostic-entry-assessment.md`), 3 shared pages, and 1 homepage (`README.md`).<br>• **Remaining:** 108 of 114 pages currently served as explicit bilingual status pages (~5.2% page coverage).<br>• **Remaining Scope:** Batch translation of all remaining instructional materials with strict code, diagram, and assessment parity verified via `tools/i18n.py audit`. |
+| **5. Bilingual Platform & Tooling** | <span class="sea-status sea-status--done">Implemented</span> | Independent dual-site build pipeline (`tools/build.sh`), language switcher (`docs/javascripts/lang-switch.js`), language-specific search indexes, automated parity audit (`tools/i18n.py`), and shared bilingual glossary (`foundation/bilingual-glossary.md`). Browser visual validation pending. |
+| **6. Laboratory Engineering** | <span class="sea-status sea-status--val">Implemented, validation pending</span> | 11 experiment guides, environment setup documentation, and fault-injection catalog written. Single-VM and multi-VM execution, network namespace isolation, and deliberate fault injections require practical validation on live hardware. |
+| **7. Integrated Engineering Projects** | <span class="sea-status sea-status--val">Implemented, validation pending</span> | 8 multi-service engineering scenarios and capstone independent engineering project specified. End-to-end multi-tier deployment and verification pending physical lab execution. |
+| **8. Competency Assessments** | <span class="sea-status sea-status--val">Implemented, validation pending</span> | Progressive diagnostic assessments (Levels 1–5) and LKS final assessment rubrics written. Quality validation and evaluation consistency review pending. |
+| **9. LKS 2026 Complete Learning Pathway** | <span class="sea-status sea-status--prog">Overhaul in progress</span> | Linear practical pathway (Milestones M00–M17) documented for Proxmox VE topology (`vmbr0`–`vmbr4`). Step-by-step token explanations, full multi-VM service integration (DNS, LDAP, PKI, Mail, Nginx, HAProxy, nftables, OpenVPN), and live fault-injection recovery require complete physical testing. |
+| **10. Publication & Continuous QA** | <span class="sea-status sea-status--done">Implemented</span> | MkDocs Material publication with Dark Obsidian theme, strict builds (`--strict`), GitHub Actions automation, and GitHub Pages live hosting. Ongoing technical, pedagogical, and translation regression checks required. |
 
-Track per-module progress in the [Subject Status & QA Tracker](curriculum/subject-status.md).
+Track per-module progress in the [Subject Status & QA Tracker](curriculum/subject-status.md) and translation status in the [Translation Audit](curriculum/translation-audit.md).
