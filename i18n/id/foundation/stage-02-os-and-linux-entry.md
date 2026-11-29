@@ -135,7 +135,7 @@ lux@workstation:~$
 
 ### 3. Rumus Sintaks Perintah Universal
 
-$$\text{command}\quad\text{[--options/flags]}\quad\text{[argumen]}$$
+$$\text{command}\quad\text{[--options/flags]}\quad\text{[arguments]}$$
 
 ```text
 ls  -l  -h  /var/log

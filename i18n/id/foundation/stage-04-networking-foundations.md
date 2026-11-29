@@ -92,7 +92,7 @@ Karena alamat MAC tidak memiliki hierarki geografis/jaringan, Anda tidak dapat m
 
 | Fitur | IPv4 | IPv6 |
 | :--- | :--- | :--- |
-| **Panjang Bit** | 32 bit (~4,3 miliar alamat) | 128 bit (~$3,4 \times 10^{38}$ alamat) |
+| **Panjang Bit** | 32 bit (~4,3 miliar alamat) | 128 bit (~$3.4 \times 10^{38}$ alamat) |
 | **Notasi** | Desimal bertitik (`192.168.10.25`) | Hex yang dipisahkan titik dua (`2001:db8::1`) |
 | **Rentang Pribadi / Lokal** | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` (RFC 1918) | `fe80::/10` (tautan-lokal), `fc00::/7` (ULA) |
 | **Loopback (Mandiri)** | `127.0.0.1` (`127.0.0.0/8`) | `::1/128` |

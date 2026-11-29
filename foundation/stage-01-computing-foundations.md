@@ -25,24 +25,24 @@ Inside a computer chip, everything is made of billions of microscopic electronic
 ### 3. Plain Language
 - A single switch is either ON or OFF. We call this single unit of information a **bit** (short for *binary digit*).
 - We use the symbol **1** for ON and **0** for OFF.
-- By grouping 8 bits together into a cluster called a **byte**, we get $2^8 = 256$ different possible combinations of ON and OFF switches.
+- By grouping 8 bits together into a cluster called a **byte**, we get \(2^8 = 256\) different possible combinations of ON and OFF switches.
 - If we agree on a standard code (such as ASCII), combination `01000001` means capital letter `A`, `01000010` means `B`, and so on.
 
 ### 4. Technical Term
-- **Bit ($b$)**: The smallest, indivisible unit of digital data, holding a value of either $0$ or $1$.
-- **Byte ($B$)**: A contiguous group of 8 bits, capable of representing $256$ distinct states ($0$ through $255$).
-- **Binary System (Base-2)**: A positional numeral system using only digits $0$ and $1$, where each position represents an increasing power of $2$ ($2^0, 2^1, 2^2, 2^3, \dots$).
+- **Bit (\(b\))**: The smallest, indivisible unit of digital data, holding a value of either \(0\) or \(1\).
+- **Byte (\(B\))**: A contiguous group of 8 bits, capable of representing \(2^8 = 256\) distinct bit patterns (states). When interpreted as an unsigned integer, these bit patterns represent values from \(0\) through \(255\).
+- **Binary System (Base-2)**: A positional numeral system using only digits \(0\) and \(1\), where each position represents an increasing power of \(2\) (\(2^0, 2^1, 2^2, 2^3, \dots\)).
 
 ### 5. Relations to Existing Concepts
-- In decimal (Base-10), you count $0$ to $9$. When you run out of digits, you carry over to the tens column ($10$).
-- In binary (Base-2), you count $0$ to $1$. When you run out of digits, you carry over to the twos column ($10_2 = 2_{10}$).
+- In decimal (Base-10), you count \(0\) to \(9\). When you run out of digits, you carry over to the tens column (\(10\)).
+- In binary (Base-2), you count \(0\) to \(1\). When you run out of digits, you carry over to the twos column (\(10_2 = 2_{10}\)).
 
 ### 6. Mechanistic Explanation
 A byte consists of 8 bit positions, evaluated from right to left:
 
 | Bit Position | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Power of 2** | $2^7$ | $2^6$ | $2^5$ | $2^4$ | $2^3$ | $2^2$ | $2^1$ | $2^0$ |
+| **Power of 2** | \(2^7\) | \(2^6\) | \(2^5\) | \(2^4\) | \(2^3\) | \(2^2\) | \(2^1\) | \(2^0\) |
 | **Decimal Weight** | **128** | **64** | **32** | **16** | **8** | **4** | **2** | **1** |
 
 To find the decimal value of any byte, simply add the weights of the columns containing a `1`.
@@ -50,11 +50,11 @@ To find the decimal value of any byte, simply add the weights of the columns con
 ### 7. Concrete Example
 Let us convert the binary byte `10010110` to decimal:
 
-$$\begin{aligned}
+\[\begin{aligned}
 \text{Value} &= (1 \times 128) + (0 \times 64) + (0 \times 32) + (1 \times 16) + (0 \times 8) + (1 \times 4) + (1 \times 2) + (0 \times 1) \\
 &= 128 + 0 + 0 + 16 + 0 + 4 + 2 + 0 \\
 &= 150
-\end{aligned}$$
+\end{aligned}\]
 
 ### 8. Hands-On Demonstration
 On any Linux system or Python shell, you can inspect binary numbers directly:
@@ -81,7 +81,7 @@ Open your terminal and calculate your birth day or age in binary:
 2. Manually write down the powers of 2 (128, 64, 32, 16, 8, 4, 2, 1) and verify the 1s and 0s match your calculation.
 
 ### 11. Common Mistakes
-- **Confusing bits ($b$) and Bytes ($B$)**: Internet service providers advertise download speeds in Megabits per second (**Mbps** or $\text{Mb/s}$). File downloads in browsers show Megabytes per second (**MB/s**). A 100 Mbps line downloads at roughly $100 \div 8 = 12.5\text{ MB/s}$.
+- **Confusing bits (\(b\)) and Bytes (\(B\))**: Internet service providers advertise download speeds in Megabits per second (**Mbps** or \(\text{Mb/s}\)). File downloads in browsers show Megabytes per second (**MB/s**). A 100 Mbps line downloads at roughly \(100 \div 8 = 12.5\text{ MB/s}\).
 - **Assuming binary is only for numbers**: Text (ASCII/UTF-8), images (RGB pixel values), sounds (audio samples), and machine code instructions are all just sequences of bytes given different meanings by software.
 
 ### 12. Verification & Evidence
@@ -100,8 +100,8 @@ Output:
 In systems engineering, binary arithmetic is the foundation of IP subnetting (`/24`, `/28`), Linux file permissions (`chmod 755`), network packet headers, and hardware performance tuning.
 
 ### 14. Mastery Check
-1. What decimal value does binary `00101011` represent? *(Answer: $32 + 8 + 2 + 1 = 43$)*
-2. How many distinct values can be stored in 16 bits (2 bytes)? *(Answer: $2^{16} = 65,536$)*
+1. What decimal value does binary `00101011` represent? *(Answer: \(32 + 8 + 2 + 1 = 43\))*
+2. How many distinct values can be stored in 16 bits (2 bytes)? *(Answer: \(2^{16} = 65{,}536\))*
 
 ---
 
@@ -178,7 +178,7 @@ The fundamental laws of semiconductor physics dictate that:
 | **L2** | L2 Cache (Per Core) | 512 KB – 1 MB | ~3–4 nanoseconds | Walking to the bookshelf in your room |
 | **L3** | L3 Cache (Shared) | 16 MB – 64 MB | ~10–20 nanoseconds | Walking to the building lobby library |
 | **Main**| RAM (DRAM) | 8 GB – 128 GB | ~60–80 nanoseconds | Walking to a store down the street |
-| **Storage** | NVMe SSD | 500 GB – 4 TB | ~10,000–50,000 ns (10–50 $\mu$s) | Driving to the next city |
+| **Storage** | NVMe SSD | 500 GB – 4 TB | ~10,000–50,000 ns (10–50 \(\mu\text{s}\)) | Driving to the next city |
 | **Storage** | Spinning HDD | 1 TB – 20 TB | ~5,000,000 ns (5 ms) | Flying across the country |
 
 ```mermaid

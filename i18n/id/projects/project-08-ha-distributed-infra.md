@@ -36,9 +36,9 @@ i18n:
 
 ### 1.2 Persyaratan Non-Fungsional
 - **NFR-1 (Target RTO/RPO)**:
-  - RTO failover Edge LB (`VIP`): $\le 5\text{ detik}$.
-  - Ketersediaan baca DNS & LDAP selama kehilangan node tunggal: $0\text{ detik}$ waktu henti.
-  - RTO promosi manual/skrip PostgreSQL: $\le 120\text{ detik}$; RPO: $< 1\text{ second}$ (streaming asinkron) atau $0$ (sinkronisasi).
+  - RTO failover Edge LB (`VIP`): $\le 5\text{ seconds}$.
+  - Ketersediaan baca DNS & LDAP selama kehilangan node tunggal: $0\text{ seconds}$ waktu henti.
+  - RTO promosi manual/skrip PostgreSQL: $\le 120\text{ seconds}$; RPO: $< 1\text{ second}$ (streaming asinkron) atau $0$ (sinkronisasi).
 - **NFR-2 (Pencegahan Otak Terpisah)**: VRRP harus menggunakan `unicast_peer` jika multicast dibatasi, dan `nftables` harus secara eksplisit mengizinkan VRRP (protokol IP `112`) antara `lb-01` dan `lb-02`.
 
 ---

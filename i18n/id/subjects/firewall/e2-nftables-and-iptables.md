@@ -24,7 +24,7 @@ Netfilter (E1) menyediakan lima hook intersepsi paket pada kernel, namun hook it
 3. **Penjelajahan aturan $O(N)$ linier**: Setiap aturan dalam rantai dievaluasi secara berurutan. Mencocokkan 5.000 IP yang diblokir memerlukan 5.000 perbandingan aturan per paket kecuali administrator memasang subsistem `ipset` eksternal.
 4. **Tabel bawaan yang kaku**: Tabel tetap (`raw`, `mangle`, `nat`, `filter`) mendaftarkan callback pada hook tetap meskipun kosong, sehingga menimbulkan overhead traversal hook Netfilter yang tidak diperlukan.
 
-**`nftables`** (diperkenalkan di Linux 3.13, 2014) menggantikan `x_tables` dengan mesin virtual bytecode berbasis register **mesin virtual bytecode berbasis register (`nf_tables`)**, API transaksi batch Netlink atomik, tabel dual-stack asli (`inet`), dan $O(1)$ / $O(\log bawaan) N)$ set, kamus (peta), dan peta putusan (`vmap`).
+**`nftables`** (diperkenalkan di Linux 3.13, 2014) menggantikan `x_tables` dengan mesin virtual bytecode berbasis register **mesin virtual bytecode berbasis register (`nf_tables`)**, API transaksi batch Netlink atomik, tabel dual-stack asli (`inet`), dan $O(1)$ / $O(\log N)$ set, kamus (peta), dan peta putusan (`vmap`).
 
 ---
 

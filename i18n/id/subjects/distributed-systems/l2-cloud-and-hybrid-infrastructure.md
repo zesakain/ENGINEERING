@@ -147,7 +147,7 @@ Di VPC cloud, VM tamu tidak mengirimkan frame Ethernet mentah ke fabric fisik:
 - **Direct Connect + VPN Failover:** Lebih memilih Direct Connect daripada IPsec VPN menggunakan **AS-Path prepending** (jalur AS lebih pendek pada Direct Connect) atau **Local Preference** (lebih tinggi pada Direct Connect) daripada hanya mengandalkan pencocokan awalan terpanjang, sehingga memastikan perutean simetris.
 - **MTU & MSS Penjepitan Matematika:**
   MTU Ethernet standar adalah `1500` byte. IPsec ESP dengan NAT-T menambahkan:
-  $$20\text{B (IP luar)} + 8\text{B (UDP 4500)} + 8\text{B (ESP hdr)} + 8\text{B (IV)} + \le 15\text{B (padding)} + 16\text{B (GCM ICV)} \approx 75\text{ bytes}$$
+  $$20\text{B (outer IP)} + 8\text{B (UDP 4500)} + 8\text{B (ESP hdr)} + 8\text{B (IV)} + \le 15\text{B (padding)} + 16\text{B (GCM ICV)} \approx 75\text{ bytes}$$
   Jadi MTU terowongan yang efektif adalah $\sim 1419\text{–}1425\text{ bytes}$. Mengurangi `20B IP + 20B TCP` menghasilkan **penjepit MSS TCP sebesar `1360` byte** (`1360 + 40 = 1400 < 1419`), mencegah black-holing diam-diam ketika firewall perantara menghapus ICMP `Fragmentation Needed`.
 
 ---

@@ -105,7 +105,7 @@ Dari yang terkuat hingga terlemah:
 
 **Matematika Tumpang Tindih Kuorum Dinamo:**
 Dengan total replika $N$, tulis kuorum $W$, dan baca kuorum $R$:
-$$W + R > N \implies \text{Read set dan Write set HARUS berpotongan setidaknya di } (W + R - N) \ge 1 \text{ node}$$
+$$W + R > N \implies \text{Read set and Write set MUST intersect in at least } (W + R - N) \ge 1 \text{ node}$$
 Misalnya, dengan $N = 3, W = 2, R = 2$: $2 + 2 = 4 > 3$, menjamin setiap pembacaan melihat setidaknya satu replika terbaru. Jika $W = 1, R = 2, N = 3$, $W + R = 3 \not> 3$, maka pembacaan yang basi mungkin terjadi. Perhatikan bahwa $W + R > N$ saja *tidak* menjamin linearisasi tanpa perbaikan baca/anti-entropi dan stempel waktu monoton.
 
 ### 3.6 Model Kegagalan

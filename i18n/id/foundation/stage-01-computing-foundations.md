@@ -1,7 +1,7 @@
 ---
 i18n:
   source: foundation/stage-01-computing-foundations.md
-  source_hash: 55ee859410f6
+  source_hash: 8a61d22531de
   status: translated
 ---
 
@@ -32,36 +32,36 @@ Di dalam chip komputer, semuanya terbuat dari miliaran saklar elektronik mikrosk
 ### 3. Bahasa Biasa
 - Satu saklar dalam keadaan ON atau OFF. Kami menyebut satuan informasi ini sebagai **bit** (kependekan dari *binary digit*).
 - Kita menggunakan simbol **1** untuk ON dan **0** untuk OFF.
-- Dengan mengelompokkan 8 bit ke dalam cluster yang disebut **byte**, kita mendapatkan $2^8 = 256$ kemungkinan kombinasi sakelar ON dan OFF yang berbeda.
+- Dengan mengelompokkan 8 bit ke dalam cluster yang disebut **byte**, kita mendapatkan \(2^8 = 256\) kemungkinan kombinasi sakelar ON dan OFF yang berbeda.
 - Jika kita menyepakati kode baku (misalnya ASCII), kombinasi `01000001` artinya huruf kapital `A`, `01000010` artinya `B`, dan seterusnya.
 
 ### 4. Istilah Teknis
-- **Bit ($b$)**: Unit data digital terkecil dan tak terpisahkan, yang memiliki nilai $0$ atau $1$.
-- **Byte ($B$)**: Grup 8 bit yang berdekatan, mampu mewakili $256$ status berbeda ($0$ hingga $255$).
-- **Sistem Biner (Basis-2)**: Sistem angka posisi yang hanya menggunakan digit $0$ dan $1$, di mana setiap posisi mewakili pangkat yang meningkat sebesar $2$ ($2^0, 2^1, 2^2, 2^3, \dots$).
+- **Bit (\(b\))**: Unit data digital terkecil dan tak terpisahkan, yang memiliki nilai \(0\) atau \(1\).
+- **Byte (\(B\))**: Kelompok yang terdiri dari 8 bit dan dapat merepresentasikan \(2^8 = 256\) pola bit (status) berbeda. Jika diinterpretasikan sebagai integer tanpa tanda (*unsigned integer*), pola-pola tersebut merepresentasikan nilai dari \(0\) sampai \(255\).
+- **Sistem Biner (Basis-2)**: Sistem bilangan posisional yang hanya menggunakan digit \(0\) dan \(1\), di mana setiap posisi mewakili perpangkatan dari \(2\) (\(2^0, 2^1, 2^2, 2^3, \dots\)).
 
 ### 5. Hubungannya dengan Konsep yang Ada
-- Dalam desimal (Basis-10), Anda menghitung $0$ hingga $9$. Ketika Anda kehabisan angka, Anda membawanya ke kolom puluhan ($10$).
-- Dalam biner (Base-2), Anda menghitung $0$ hingga $1$. Jika Anda kehabisan angka, pindahkan ke kolom dua ($10_2 = 2_{10}$).
+- Dalam desimal (Basis-10), Anda menghitung \(0\) hingga \(9\). Ketika Anda kehabisan angka, Anda membawanya ke kolom puluhan (\(10\)).
+- Dalam biner (Basis-2), Anda menghitung \(0\) hingga \(1\). Jika Anda kehabisan angka, pindahkan ke kolom dua (\(10_2 = 2_{10}\)).
 
 ### 6. Penjelasan Mekanistik
 Satu byte terdiri dari posisi 8 bit, dievaluasi dari kanan ke kiri:
 
-| Posisi Sedikit | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
+| Posisi Bit | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Kekuatan 2** | $2^7$ | $2^6$ | $2^5$ | $2^4$ | $2^3$ | $2^2$ | $2^1$ | $2^0$ |
-| **Berat Desimal** | **128** | **64** | **32** | **16** | **8** | **4** | **2** | **1** |
+| **Pangkat 2** | \(2^7\) | \(2^6\) | \(2^5\) | \(2^4\) | \(2^3\) | \(2^2\) | \(2^1\) | \(2^0\) |
+| **Bobot Desimal** | **128** | **64** | **32** | **16** | **8** | **4** | **2** | **1** |
 
 Untuk menemukan nilai desimal byte mana pun, cukup tambahkan bobot kolom yang berisi `1`.
 
 ### 7. Contoh Konkret
 Mari kita ubah byte biner `10010110` ke desimal:
 
-$$\begin{aligned}
-\text{Nilai} &= (1 \times 128) + (0 \times 64) + (0 \times 32) + (1 \times 16) + (0 \times 8) + (1 \times 4) + (1 \times 2) + (0 \times 1) \\
+\[\begin{aligned}
+\text{Value} &= (1 \times 128) + (0 \times 64) + (0 \times 32) + (1 \times 16) + (0 \times 8) + (1 \times 4) + (1 \times 2) + (0 \times 1) \\
 &= 128 + 0 + 0 + 16 + 0 + 4 + 2 + 0 \\
 &= 150
-\end{aligned}$$
+\end{aligned}\]
 
 ### 8. Demonstrasi Langsung
 Di sistem Linux atau shell Python apa pun, Anda dapat memeriksa bilangan biner secara langsung:
@@ -89,7 +89,7 @@ Buka terminal Anda dan hitung hari lahir atau usia Anda dalam biner:
 2. Tuliskan pangkat 2 secara manual (128, 64, 32, 16, 8, 4, 2, 1) dan pastikan angka 1 dan 0 sesuai dengan perhitungan Anda.
 
 ### 11. Kesalahan Umum
-- **Bit yang membingungkan ($b$) dan Byte ($B$)**: Penyedia layanan Internet mengiklankan kecepatan unduh dalam Megabit per detik (**Mbps** atau $\text{Mb/s}$). Unduhan file di browser menunjukkan Megabyte per detik (**MB/s**). Jalur 100 Mbps diunduh dengan kecepatan sekitar $100 \div 8 = 12,5\text{ MB/s}$.
+- **Tertukar antara bit (\(b\)) dan Byte (\(B\))**: Penyedia layanan Internet mengiklankan kecepatan unduh dalam Megabit per detik (**Mbps** atau \(\text{Mb/s}\)). Unduhan file di browser menunjukkan Megabyte per detik (**MB/s**). Jalur 100 Mbps diunduh dengan kecepatan sekitar \(100 \div 8 = 12.5\text{ MB/s}\).
 - **Dengan asumsi biner hanya untuk angka**: Teks (ASCII/UTF-8), gambar (nilai piksel RGB), suara (sampel audio), dan instruksi kode mesin semuanya hanyalah rangkaian byte yang diberi arti berbeda oleh perangkat lunak.
 
 ### 12. Verifikasi & Bukti
@@ -112,8 +112,8 @@ Keluaran:
 Dalam rekayasa sistem, aritmatika biner adalah dasar dari subnet IP (`/24`, `/28`), izin file Linux (`chmod 755`), header paket jaringan, dan penyetelan kinerja perangkat keras.
 
 ### 14. Pemeriksaan Penguasaan
-1. Berapa nilai desimal yang diwakili oleh biner `00101011`? *(Jawaban: $32 + 8 + 2 + 1 = 43$)*
-2. Berapa banyak nilai berbeda yang dapat disimpan dalam 16 bit (2 byte)? *(Jawaban: $2^{16} = 65.536$)*
+1. Berapa nilai desimal yang diwakili oleh biner `00101011`? *(Jawaban: \(32 + 8 + 2 + 1 = 43\))*
+2. Berapa banyak nilai berbeda yang dapat disimpan dalam 16 bit (2 byte)? *(Jawaban: \(2^{16} = 65{,}536\))*
 
 ---
 
@@ -193,7 +193,7 @@ Hukum dasar fisika semikonduktor menyatakan bahwa:
 | **L2** | L2 Cache (Per Inti) | 512 KB – 1 MB | ~3–4 nanodetik | Berjalan ke rak buku di kamar Anda |
 | **L3** | L3 Cache (Dibagikan) | 16 MB – 64 MB | ~10–20 nanodetik | Berjalan menuju lobi gedung perpustakaan |
 | **Utama**| RAM (DRAM) | 8GB – 128GB | ~60–80 nanodetik | Berjalan ke toko di ujung jalan |
-| **Penyimpanan** | SSD NVMe | 500GB – 4TB | ~10.000–50.000 ns (10–50 $\mu$s) | Berkendara ke kota berikutnya |
+| **Penyimpanan** | SSD NVMe | 500GB – 4TB | ~10.000–50.000 ns (10–50 \(\mu\text{s}\)) | Berkendara ke kota berikutnya |
 | **Penyimpanan** | Memutar HDD | 1 TB – 20 TB | ~5.000.000 ns (5 mdtk) | Terbang melintasi negara |
 
 ```mermaid

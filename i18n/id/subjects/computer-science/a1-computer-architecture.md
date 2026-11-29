@@ -114,7 +114,7 @@ $$\overline{A \cdot B} = \overline{A} + \overline{B} \qquad \overline{A + B} = \
 
 **Logika Kombinasional vs. Logika Sekuensial**:
 - **Sirkuit kombinasional** memiliki keluaran yang ditentukan murni oleh masukan arus:
-  - **Penambah Setengah**: $S = A \oplus B$, $C_{\text{keluar}} = A \cdot B$.
+  - **Penambah Setengah**: $S = A \oplus B$, $C_{\text{out}} = A \cdot B$.
   - **Penambah Lengkap**: Menambahkan $A, B, C_{\text{in}}$: $S = A \oplus B \oplus C_{\text{in}}$, $C_{\text{out}} = (A \cdot B) + (C_{\text{in}} \cdot (A \oplus B))$. Merangkai 64 penambah penuh membentuk penambah ALU 64-bit.
   - **Multiplexer (MUX)**: Memilih 1 dari $2^n$ input data melalui $n$ jalur pilihan.
 - **Sirkuit sekuensial** menggabungkan umpan balik dan sinyal **jam** untuk menyimpan status: **SR Latches**, **D Flip-Flop** (menangkap input `D` pada tepi jam yang meninggi), **Registers** (array D flip-flop), dan **Finite State Machines (FSM)** yang menggerakkan unit kontrol CPU.
@@ -159,7 +159,7 @@ Karena SRAM (cepat, mahal, kepadatan rendah) dan DRAM (lebih lambat, lebih murah
 Cache beroperasi dalam **baris cache** berukuran tetap ($B = 64$ byte pada x86_64). Pertimbangkan **32 KB, cache L1d set-asosiatif 8 arah** pada ruang alamat fisik 48-bit:
 1. **Blokir bit Offset**: $\log_2(64) = 6$ bit (`PA[5:0]`).
 2. **Total Baris Cache**: $\frac{32 \times 1024}{64} = 512$ baris.
-3. **Jumlah Set**: $\frac{512 \text{ baris}}{8 \text{ cara}} = 64$ set.
+3. **Jumlah Set**: $\frac{512 \text{ lines}}{8 \text{ ways}} = 64$ set.
 4. **Setel bit Indeks**: $\log_2(64) = 6$ bit (`PA[11:6]`).
 5. **Tag bit**: $48 - 6 - 6 = 36$ bit (`PA[47:12]`).
 
@@ -241,7 +241,7 @@ flowchart TB
 
 **Mengapa 9 Bit per Level?**:
 Setiap tabel halaman muat dalam satu halaman fisik berukuran 4 KB ($4096$-byte). Setiap Entri Tabel Halaman (PTE) berukuran 8 byte (64 bit) untuk menampung alamat bingkai fisik ditambah tanda izin. Oleh karena itu:
-$$\text{Entri per tabel} = \frac{4096\text{ bytes}}{8\text{ bytes/entri}} = 512 = 2^9 \implies 9\text{ bit indeks per level}$$
+$$\text{Entries per table} = \frac{4096\text{ bytes}}{8\text{ bytes/entry}} = 512 = 2^9 \implies 9\text{ index bits per level}$$
 Empat tingkat menggunakan $4 \times 9 = 36$ bit, ditambah $12$ bit untuk offset halaman 4 KB ($2^{12} = 4096$), dengan total $36 + 12 = 48$ bit:
 
 ```text

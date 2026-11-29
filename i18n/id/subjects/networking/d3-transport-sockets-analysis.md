@@ -147,8 +147,8 @@ stateDiagram-v2
    - Jendela pengiriman efektif = $\min(\text{cwnd}, \text{rwnd})$ byte dalam penerbangan tidak diakui.
    - Bidang header TCP `Window` 16-bit dibatasi pada `65,535` byte (~64 KB). **Penskalaan Jendela** menegosiasikan jumlah pergeseran $S \in [0, 14]$ di `SYN`/`SYN-ACK` sehingga $\text{Effective Window} = \text{Window} \times 2^S$ (hingga $65535 \times 2^{14} \approx 1\text{ GiB}$) untuk tautan BDP tinggi.
 3. **Algoritma Pengendalian Kemacetan (CUBIC vs. BBR):**
-   - **Mulai Lambat $\to$ Penghindaran Kemacetan:** `cwnd` dimulai pada `IW10` (10 MSS $\approx 14,6$ KB) dan bertambah 1 MSS per ACK (dua kali lipat setiap RTT) hingga mencapai `ssthresh` atau kehilangan paket.
-   - **CUBIC (Loss-Based, RFC 9438):** Mengembangkan `cwnd` melalui fungsi kubik $W_{\text{cubic}}(t) = C(t - K)^3 + W_{\max}$ dan mengurangi `cwnd` sebesar $\beta_{\text{cubic}} = 0,7$ pada kehilangan paket. **Kelemahan:** Pada tautan WAN/nirkabel yang lossy, CUBIC melakukan kesalahan kesalahan kehilangan kebisingan secara acak sebagai penyebab kemacetan dan throttle sebelum waktunya; pada tautan dengan buffer dalam, ia mengisi antrean hingga terputus (**bufferbloat**).
+   - **Mulai Lambat $\to$ Penghindaran Kemacetan:** `cwnd` dimulai pada `IW10` (10 MSS $\approx 14.6$ KB) dan bertambah 1 MSS per ACK (dua kali lipat setiap RTT) hingga mencapai `ssthresh` atau kehilangan paket.
+   - **CUBIC (Loss-Based, RFC 9438):** Mengembangkan `cwnd` melalui fungsi kubik $W_{\text{cubic}}(t) = C(t - K)^3 + W_{\max}$ dan mengurangi `cwnd` sebesar $\beta_{\text{cubic}} = 0.7$ pada kehilangan paket. **Kelemahan:** Pada tautan WAN/nirkabel yang lossy, CUBIC melakukan kesalahan kesalahan kehilangan kebisingan secara acak sebagai penyebab kemacetan dan throttle sebelum waktunya; pada tautan dengan buffer dalam, ia mengisi antrean hingga terputus (**bufferbloat**).
    - **BBR (Berbasis Model):** Terus memperkirakan **Bottleneck Bandwidth ($\text{BtlBw}$)** dan **RTT Minimum ($\text{RTprop}$)**, mengatur kecepatan paket pada $\text{BtlBw}$ tanpa menunggu hilangnya paket buffer-fill. Memerlukan `fq` (`net.core.default_qdisc = fq`) untuk kecepatan paket kernel yang akurat.
 
 ---
@@ -418,8 +418,8 @@ net.ipv4.tcp_tw_reuse = 1
 ## 13. Rekayasa Lanjutan
 
 - **Ukuran BDP (Produk Penundaan Bandwidth):** Pada tautan `10 Gbps` dengan `50 ms` RTT:
-  $$\text{BDP} = \frac{10 \times 10^9\text{ bps} \times 0,05\text{ s}}{8\text{ bit/byte}} = 62,5\text{ MB}$$
-  Linux default `tcp_rmem` max (`6 MB`) membatasi throughput aliran tunggal menjadi $6\text{ MB} / 0,05\text{ s} = 960\text{ Mbps}$! Menaikkan `net.ipv4.tcp_rmem` dan `tcp_wmem` maks ke `67108864` (64 MB) + `net.core.rmem_max`/`wmem_max` membuka kecepatan aliran tunggal penuh 10 Gbps.
+  $$\text{BDP} = \frac{10 \times 10^9\text{ bps} \times 0.05\text{ s}}{8\text{ bits/byte}} = 62.5\text{ MB}$$
+  Linux default `tcp_rmem` max (`6 MB`) membatasi throughput aliran tunggal menjadi $6\text{ MB} / 0.05\text{ s} = 960\text{ Mbps}$! Menaikkan `net.ipv4.tcp_rmem` dan `tcp_wmem` maks ke `67108864` (64 MB) + `net.core.rmem_max`/`wmem_max` membuka kecepatan aliran tunggal penuh 10 Gbps.
 - **Kelelahan Port Singkat pada Proksi:** Proksi terbalik yang terhubung ke satu backend `IP:port` dibatasi oleh `ip_local_port_range` (~28.000 port) jika semua koneksi berbagi satu IP sumber. Mitigasi dengan pengumpulan koneksi HTTP, beberapa port/IP backend, atau `IP_BIND_ADDRESS_NO_PORT` (`SO_REUSEADDR`).
 
 ---

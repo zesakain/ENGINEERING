@@ -25,7 +25,7 @@ Layer 2 Ethernet menyediakan pengiriman hanya dalam satu domain siaran. Jika set
 ### Masalah Inti Dipecahkan oleh IP (IPv4 & IPv6)
 1. **Pengalamatan & Agregasi Hierarki:** Memisahkan alamat menjadi **Awalan Jaringan** dan **Pengidentifikasi Host/Antarmuka** memungkinkan agregasi rute **CIDR**, menjaga tabel perutean Internet global tetap mudah diatur (~950.000 awalan IPv4, bukan 4 miliar rute host).
 2. **Pengiriman Paket End-to-End di Tautan Heterogen:** IP merangkum muatan ke dalam paket-paket dengan header yang seragam (TTL/Hop Limit untuk mencegah loop perutean tak terbatas, Protokol/Header Berikutnya untuk mendemultipleks transport L4).
-3. **Kehabisan Alamat IPv4:** IPv4 32-bit ($\approx 4,29 \times 10^9$ alamat) telah habis karena pertumbuhan global, mendorong **CIDR**, **VLSM**, **pengalamatan pribadi RFC 1918 + NAT**, dan pada akhirnya **IPv6 128-bit** ($\approx 3,4 \times 10^{38}$ alamat).
+3. **Kehabisan Alamat IPv4:** IPv4 32-bit ($\approx 4.29 \times 10^9$ alamat) telah habis karena pertumbuhan global, mendorong **CIDR**, **VLSM**, **pengalamatan pribadi RFC 1918 + NAT**, dan pada akhirnya **IPv6 128-bit** ($\approx 3.4 \times 10^{38}$ alamat).
 4. **Konfigurasi Host Zero-Touch:** Penetapan IP manual tidak berskala. **DHCP (IPv4/IPv6)** dan **SLAAC (IPv6)** mengotomatiskan penyediaan alamat, awalan, gateway, dan DNS.
 5. **Kontrol & Diagnostik:** **ICMP** dan **ICMPv6** melaporkan tujuan yang tidak dapat dijangkau, masa berlaku TTL, dan batas Jalur MTU kembali ke pengirim.
 

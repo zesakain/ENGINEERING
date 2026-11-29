@@ -106,30 +106,30 @@ PromQL mengevaluasi ekspresi pada stempel waktu evaluasi tertentu $t$ dan mengem
 #### 1. `rate(v[d])` vs.`irate(v[d])`
 Misalkan penghitung $C$ memiliki sampel $(t_1, v_1), (t_2, v_2), \dots, (t_k, v_k)$ di dalam jendela $[t - d, t]$.
 - **Penanganan Counter Reset:** Jika $v_{i} < v_{i-1}$, Prometheus mendeteksi proses dimulai ulang (counter reset) dan menambahkan $v_{i-1}$ ke semua sampel berikutnya sehingga total delta $\Delta v$ tetap positif dan monoton.
-- **`rate(v[d])`:** Menghitung laju rata-rata per detik di **seluruh** jendela $d$, lalu **mengekstrapolasi** ke batas jendela jika sampel pertama/terakhir tidak mendarat tepat di $t - d$ dan $t$ (dibatasi pada $1,1 \times$ interval sampel rata-rata untuk menghindari ekstrapolasi liar pada data yang jarang):
-  $$\text{rate}(v[d]) = \frac{\Delta v_{\text{adjusted}}}{t_k - t_1} \times \text{ekstrapolasi\_factor}$$
+- **`rate(v[d])`:** Menghitung laju rata-rata per detik di **seluruh** jendela $d$, lalu **mengekstrapolasi** ke batas jendela jika sampel pertama/terakhir tidak mendarat tepat di $t - d$ dan $t$ (dibatasi pada $1.1 \times$ interval sampel rata-rata untuk menghindari ekstrapolasi liar pada data yang jarang):
+  $$\text{rate}(v[d]) = \frac{\Delta v_{\text{adjusted}}}{t_k - t_1} \times \text{extrapolation\_factor}$$
   Karena terintegrasi di seluruh sampel dalam $d$, `rate()` menghaluskan lonjakan sementara dan **wajib untuk mengingatkan aturan**.
 - **`irate(v[d])`:** Menggunakan **hanya dua sampel terakhir** $(t_{k-1}, v_{k-1})$ dan $(t_k, v_k)$ di dalam jendela $d$:
-  $$\text{irate}(v[d]) = \frac{v_k - v_{k-1} \text{ (disesuaikan ulang)}}{t_k - t_{k-1}}$$
+  $$\text{irate}(v[d]) = \frac{v_k - v_{k-1} \text{ (reset-adjusted)}}{t_k - t_{k-1}}$$
   `irate()` menangkap ledakan mikro sub-menit untuk grafik diagnostik yang mudah menguap, namun **tidak boleh digunakan dalam peringatan** karena satu jitter gesekan atau lonjakan singkat memicu halaman palsu, dan mengabaikan semuanya sebelum $t_{k-1}$.
 
 #### 2.`histogram_quantile(φ, b)`
-Untuk memperkirakan kuantil ke-$\phi$ (mis., $\phi = 0,99$ untuk p99) dari kumpulan histogram kumulatif $B_i$ dengan batas atas $le_i$:
+Untuk memperkirakan kuantil ke-$\phi$ (mis., $\phi = 0.99$ untuk p99) dari kumpulan histogram kumulatif $B_i$ dengan batas atas $le_i$:
 1. Prometheus menemukan keranjang $i$ yang jumlah kumulatifnya melebihi $\phi \times N_{\text{total}}$.
 2. Ia melakukan **interpolasi linier** dalam keranjang $[le_{i-1}, le_i]$:
    $$q_\phi \approx le_{i-1} + (le_i - le_{i-1}) \times \frac{\phi \cdot N_{\text{total}} - B_{i-1}}{B_i - B_{i-1}}$$
    *Implikasi:* Akurasi bergantung sepenuhnya pada penempatan keranjang di sekitar ambang batas SLO Anda. Jika latensi p99 Anda adalah `180ms` dan bucket Anda melompat dari `0.1` ke `0.5`, interpolasi linier dapat salah melaporkan p99 hingga > 100 md.
 
 ### Kesalahan Anggaran & Nilai Pembakaran Matematika
-Mengingat ketersediaan $\text{SLO}$ (mis., $99,9\% = 0,999$) selama jangka waktu kepatuhan $W_{\text{SLO}}$ (biasanya $30\text{ hari} = 43{,}200\text{ menit}$):
-- **Anggaran Kesalahan:** $EB = 1 - \text{SLO} = 0,001$ ($0,1\%$, atau $43,2\text{ menit}$ dari total ketidaktersediaan).
+Mengingat ketersediaan $\text{SLO}$ (mis., $99.9\% = 0.999$) selama jangka waktu kepatuhan $W_{\text{SLO}}$ (biasanya $30\text{ days} = 43{,}200\text{ minutes}$):
+- **Anggaran Kesalahan:** $EB = 1 - \text{SLO} = 0.001$ ($0.1\%$, atau $43.2\text{ minutes}$ dari total ketidaktersediaan).
 - **Nilai Pembakaran ($BR$):** Rasio tingkat kesalahan yang diamati $e_{\text{obs}}$ dengan tingkat kesalahan berkelanjutan $(1 - \text{SLO})$:
   $$BR = \frac{e_{\text{obs}}}{1 - \text{SLO}}$$
 - **Saatnya Kelelahan:**
-  $$T_{\text{knalpot}} = \frac{W_{\text{SLO}}}{BR}$$
-  Untuk SLO $99,9\%$ 30 hari:
-  - Jika $e_{\text{obs}} = 0,1\%$: $BR = \frac{0,001}{0,001} = 1,0 \implies T_{\text{exhaust}} = 30\text{ hari}$ (berkelanjutan).
-  - Jika $e_{\text{obs}} = 1,44\%$: $BR = \frac{0.0144}{0.001} = 14.4 \implies T_{\text{exhaust}} = \frac{720\text{ h}}{14.4} = 50\text{ jam}$ (menghabiskan $2\%$ dari anggaran 30 hari hanya dalam **1 jam**).
+  $$T_{\text{exhaust}} = \frac{W_{\text{SLO}}}{BR}$$
+  Untuk SLO $99.9\%$ 30 hari:
+  - Jika $e_{\text{obs}} = 0.1\%$: $BR = \frac{0.001}{0.001} = 1.0 \implies T_{\text{exhaust}} = 30\text{ days}$ (berkelanjutan).
+  - Jika $e_{\text{obs}} = 1.44\%$: $BR = \frac{0.0144}{0.001} = 14.4 \implies T_{\text{exhaust}} = \frac{720\text{ h}}{14.4} = 50\text{ hours}$ (menghabiskan $2\%$ dari anggaran 30 hari hanya dalam **1 jam**).
 
 ---
 
@@ -565,11 +565,11 @@ Buktikan kebenaran menyeluruh di setiap lapisan:
 - **Peringatan berbasis penyebab** ("CPU > 85%") merekayasa halaman bahkan ketika pengguna tidak terpengaruh, sehingga menyebabkan kelelahan peringatan.
 - Halaman **Peringatan berbasis gejala** tentang dampak SLO yang terlihat oleh pengguna. Pola Google SRE **MWMBR** memasangkan **jendela panjang** (untuk mendeteksi pembakaran berkelanjutan) dengan **jendela pendek** ($1/12$ dari jendela panjang, untuk segera menghentikan paging setelah insiden dimitigasi):
 
-| Keparahan | Anggaran yang Dikonsumsi | Jendela Panjang | Jendela Pendek | Nilai Pembakaran ($99,9\%$ SLO) | Pemberitahuan |
+| Keparahan | Anggaran yang Dikonsumsi | Jendela Panjang | Jendela Pendek | Tingkat Pembakaran ($99.9\%$ SLO) | Pemberitahuan |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Halaman (Kritis)** | $2\%$ dalam 1 jam | `1h` | `5m` | `14.4x` ($1,44\%$tingkat kesalahan) | Halaman Segera |
-| **Halaman (Tinggi)** | $5\%$ dalam 6 jam | `6h` | `30m` | `6.0x` ($0,60\%$tingkat kesalahan) | Halaman Segera |
-| **Tiket (Rendah)** | $10\%$ dalam 3d | `3d` | `6h` | `1.0x` ($0,10\%$tingkat kesalahan) | Pelacak Masalah / Tiket |
+| **Halaman (Kritis)** | $2\%$ dalam 1 jam | `1h` | `5m` | `14.4x` ($1.44\%$ tingkat kesalahan) | Halaman Segera |
+| **Halaman (Tinggi)** | $5\%$ dalam 6 jam | `6h` | `30m` | `6.0x` ($0.60\%$ tingkat kesalahan) | Halaman Segera |
+| **Tiket (Rendah)** | $10\%$ dalam 3d | `3d` | `6h` | `1.0x` ($0.10\%$ tingkat kesalahan) | Pelacak Masalah / Tiket |
 
 Contoh aturan PromQL MWMBR (`AND` memastikan kedua jendela dilanggar secara bersamaan):
 

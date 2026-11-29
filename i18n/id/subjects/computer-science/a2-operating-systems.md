@@ -157,7 +157,7 @@ Transisi Linux `task_struct` melalui status yang terdefinisi dengan baik terliha
 4. **Biaya Tidak Langsung**: Di luar biaya peralihan langsung ~1–3 $\mu$s, Tugas B mengalami **cache L1/L2 dingin** dan TLB meleset hingga perangkat kerjanya memanas.
 
 ### 5.2 Penjadwalan CPU: Matematika CFS ke EEVDF
-**CFS (Penjadwal Sepenuhnya Adil)** menugaskan setiap tugas yang dapat dijalankan **waktu proses virtual (`vruntime`)** yang diberi bobot berdasarkan nilai `nice` ($-20$ prioritas tertinggi hingga $+19$ terendah; `nice=0` memiliki bobot $w_0 = 1024$, dan setiap langkah bagus menskalakan bobot sebesar $\approx 1,25\times$):
+**CFS (Penjadwal Sepenuhnya Adil)** menugaskan setiap tugas yang dapat dijalankan **waktu proses virtual (`vruntime`)** yang diberi bobot berdasarkan nilai `nice` ($-20$ prioritas tertinggi hingga $+19$ terendah; `nice=0` memiliki bobot $w_0 = 1024$, dan setiap langkah bagus menskalakan bobot sebesar $\approx 1.25\times$):
 $$\Delta v_i = \Delta t \times \frac{1024}{w_i}$$
 Pohon Merah-Hitam mengurutkan tugas berdasarkan `vruntime`, selalu memilih tugas paling kiri (`vruntime` terkecil). Namun, CFS kesulitan dengan tugas-tugas yang sensitif terhadap latensi, sehingga memerlukan heuristik `wakeup_granularity` ad-hoc.
 

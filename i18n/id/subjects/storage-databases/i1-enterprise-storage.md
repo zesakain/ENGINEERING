@@ -83,7 +83,7 @@ Misalkan array RAID-5 menjalankan pembaruan strip ($D_1 \to D_1'$ dan $P \to P'$
 
 #### Kemungkinan Kesalahan Baca yang Tidak Dapat Dipulihkan (URE) Selama Pembuatan Ulang
 Setiap disk memiliki tingkat Kesalahan Baca Tidak Dapat Dipulihkan (URE) yang ditentukan $p_{\text{URE}}$ per bit baca:
-- HDD SATA Konsumen: $p_{\text{URE}} \approx 10^{-14}$ (1 bit yang tidak dapat dipulihkan per $10^{14}$ bit $\approx 12,5\text{ TB}$ dibaca).
+- HDD SATA Konsumen: $p_{\text{URE}} \approx 10^{-14}$ (1 bit yang tidak dapat dipulihkan per $10^{14}$ bit $\approx 12.5\text{ TB}$ dibaca).
 - Drive SAS/NVMe perusahaan: $p_{\text{URE}} \approx 10^{-15}$ hingga $10^{-16}$.
 
 Ketika disk dalam array RAID-5 gagal, pengontrol harus membaca **setiap bit** dari semua $(N-1)$ disk yang masih ada untuk merekonstruksinya. Dengan memodelkan setiap bit yang dibaca sebagai uji coba Bernoulli independen, kemungkinan menemukan **setidaknya satu** URE di total $B$ bit yang dibaca adalah:
@@ -91,25 +91,25 @@ $$P(\text{URE} \ge 1) = 1 - (1 - p_{\text{URE}})^B \approx 1 - e^{-B \cdot p_{\t
 
 *Contoh Bekerja (4-disk 16 TB SATA RAID-5)*:
 - Data yang tersisa untuk dibaca: $(4 - 1) \times 16\text{ TB} = 48\text{ TB}$.
-- Konversi ke bit (TB desimal): $B = 48 \times 10^{12}\text{ bytes} \times 8\text{ bits/byte} = 3,84 \times 10^{14}\text{ bits}$.
+- Konversi ke bit (TB desimal): $B = 48 \times 10^{12}\text{ bytes} \times 8\text{ bits/byte} = 3.84 \times 10^{14}\text{ bits}$.
 - Dengan $p_{\text{URE}} = 10^{-14}$:
-  $$P(\text{URE} \ge 1) \approx 1 - e^{-(3,84 \times 10^{14})(10^{-14})} = 1 - e^{-3,84} \approx 0,9785 \text{ (97,9\%!)}$$
-Bahkan untuk 4-disk 4 TB SATA RAID-5 yang lebih kecil ($B = 9,6 \times 10^{13}$ bit), $P(\text{URE} \ge 1) = 1 - e^{-0,96} \approx 61,7\%$. Dalam RAID-5, satu URE selama pembangunan kembali berarti strip tidak dapat direkonstruksi, sehingga menyebabkan kehilangan data atau kegagalan array. **Inilah sebabnya RAID-5 dihentikan untuk drive multi-terabyte dan digantikan dengan RAID-6 (yang mentoleransi URE pada satu disk menggunakan $Q$) atau RAID-10.**
+  $$P(\text{URE} \ge 1) \approx 1 - e^{-(3.84 \times 10^{14})(10^{-14})} = 1 - e^{-3.84} \approx 0.9785 \text{ (97.9\%!)}$$
+Bahkan untuk 4-disk 4 TB SATA RAID-5 yang lebih kecil ($B = 9.6 \times 10^{13}$ bit), $P(\text{URE} \ge 1) = 1 - e^{-0.96} \approx 61.7\%$. Dalam RAID-5, satu URE selama pembangunan kembali berarti strip tidak dapat direkonstruksi, sehingga menyebabkan kehilangan data atau kegagalan array. **Inilah sebabnya RAID-5 dihentikan untuk drive multi-terabyte dan digantikan dengan RAID-6 (yang mentoleransi URE pada satu disk menggunakan $Q$) atau RAID-10.**
 
 ### 3.3 Metrik Kinerja Penyimpanan & Hukum Little
 
 Empat metrik mengatur kinerja penyimpanan:
-- **Latensi ($L$)**: Waktu dari pengiriman I/O hingga selesai (ms atau $\mu$s), sama dengan $\text{Waktu Antrian} + \text{Waktu Layanan}$.
+- **Latensi ($L$)**: Waktu dari pengiriman I/O hingga selesai (ms atau $\mu$s), sama dengan $\text{Queue Time} + \text{Service Time}$.
 - **Kedalaman Antrian ($QD$)**: Jumlah permintaan I/O dalam penerbangan secara bersamaan.
 - **IOPS**: Permintaan I/O terpisah diselesaikan per detik.
 - **Throughput ($T$)**: Byte yang ditransfer per detik: $\text{Throughput} = \text{IOPS} \times \text{Block Size}$.
 
 **Hukum Little** menghubungkan konkurensi, latensi, dan tingkat penyelesaian dalam sistem antrian kondisi tunak:
-$$\text{QD} = \text{IOPS} \times L_{\text{detik}} \implies \text{IOPS} = \frac{\text{QD}}{L_{\text{detik}}}$$
+$$\text{QD} = \text{IOPS} \times L_{\text{seconds}} \implies \text{IOPS} = \frac{\text{QD}}{L_{\text{seconds}}}$$
 
 *Intuisi Progresif*:
 1. **Single-thread ($QD = 1$)**: Misalkan drive NVMe memiliki waktu layanan $L = 100\,\mu\text{s} = 0.0001\text{ s}$. Pada $QD = 1$, aplikasi menunggu setiap I/O selesai sebelum mengirimkan yang berikutnya, membatasi kinerja pada $\text{IOPS} = 1 / 0.0001 = 10,000\text{ IOPS}$ (hanya ~40 MiB/s pada blok 4 KiB), meskipun drive dalam keadaan idle di antara saluran NAND internal.
-2. **Menskalakan Kedalaman Antrean ($QD = 32$)**: Dengan mempertahankan 32 permintaan dalam penerbangan (`io_uring` / `libaio`), drive diparalelkan di seluruh die NAND. Jika latensi tetap mendekati $120\,\mu\text{s}$, $\text{IOPS} = 32 / 0,00012 \approx 266,667\text{ IOPS}$.
+2. **Menskalakan Kedalaman Antrean ($QD = 32$)**: Dengan mempertahankan 32 permintaan dalam penerbangan (`io_uring` / `libaio`), drive diparalelkan di seluruh die NAND. Jika latensi tetap mendekati $120\,\mu\text{s}$, $\text{IOPS} = 32 / 0.00012 \approx 266,667\text{ IOPS}$.
 3. **Saturation Knee (Kurva Tongkat Hoki)**: Setelah $QD$ melampaui saluran paralel perangkat keras, permintaan tambahan akan berada dalam antrean alih-alih dieksekusi lebih cepat. IOPS stabil di batas atas fisik perangkat ($\text{IOPS}_{\max}$), sementara latensi meningkat secara linear seiring dengan kedalaman antrean ($L = \text{QD} / \text{IOPS}_{\max}$). Meningkatkan $QD$ dari 64 menjadi 512 pada drive jenuh menghasilkan *nol* IOPS tambahan dan $8\times$ latensi ekor lebih buruk (`p99`).
 
 ---
