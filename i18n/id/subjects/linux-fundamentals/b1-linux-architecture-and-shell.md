@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/linux-fundamentals/b1-linux-architecture-and-shell.md
-  source_hash: b34cef2d6eb1
+  source_hash: 4a801e36610d
   status: translated
 ---
 
@@ -28,28 +28,35 @@ Linux memecahkan masalah ganda ini melalui **kernel monolitik namun modular** ya
 
 ---
 
-## 2. Sejarah dan Terminologi
+## 2. Sejarah dan Silsilah Teknologi
 
-### Evolusi Sejarah
+### Pemberontakan di Atas PDP-7: Lahirnya Unix
+Pada pertengahan tahun 1960-an, MIT, General Electric, dan AT&T Bell Laboratories menggabungkan kekuatan dalam proyek kolosal bernama **Multics** (Multiplexed Information and Computing Service). Multics berambisi membangun utilitas komputasi publik raksasa—sistem bersama yang dapat diakses oleh ribuan terminal jarak jauh layaknya saluran telepon umum. Namun pada tahun 1969, Multics runtuh di bawah beban birokrasinya sendiri, kompleksitas yang mencekik, dan kinerja yang sangat lamban. Melihat proyek mengalami kebuntuan, manajemen Bell Labs memutuskan untuk menarik diri.
 
-1. **1969–1973 (UNIX di Bell Labs):** Ken Thompson dan Dennis Ritchie mengembangkan UNIX di C, menetapkan filosofi dasar: *semuanya berupa file* (abstraksi I/O seragam), *alat kecil yang tajam* terhubung melalui aliran byte, dan direktori hierarki.
-2. **1983 (Proyek GNU):** Richard Stallman meluncurkan Proyek GNU ("GNU's Not Unix") untuk membangun ruang pengguna mirip Unix yang benar-benar gratis—menghasilkan `gcc`, `glibc`, `coreutils`, dan `bash` (ditulis oleh Brian Fox pada tahun 1989 sebagai pengganti gratis untuk shell Bourne `sh`).
-3. **1988–1990 (POSIX — IEEE Std 1003.1):** Menstandarkan C API, bahasa perintah shell, dan semantik utilitas sehingga perangkat lunak dapat portabel di seluruh varian Unix.
-4. **1991 (Linux Kernel 0.01):** Linus Torvalds merilis kernel monolitik mirip Unix gratis untuk Intel 80386, berlisensi GPLv2, yang digabungkan dengan ruang pengguna GNU untuk membentuk sistem operasi GNU/Linux yang lengkap.
-5. **1993–1994 (Debian, Slackware, Red Hat, FHS):** Distribusi muncul untuk mengemas kernel, rantai alat GNU, dan sistem init ke dalam rilis OS yang koheren dan dapat diupgrade. Filesystem Hierarchy Standard (FHS, awalnya FSSTND pada tahun 1994) menstandardisasi tata letak direktori di seluruh distribusi.
+Dua ilmuwan komputer yang telah mencurahkan waktu bertahun-tahun untuk Multics—**Ken Thompson** dan **Dennis Ritchie**—kehilangan lingkungan pengembangan interaktif mereka. Menolak untuk kembali ke zaman kegelapan di mana pemrogram harus menyerahkan tumpukan kartu plong (*punch cards*) fisik ke komputer mainframe batch, Thompson menemukan sebuah minikomputer Digital Equipment Corporation (DEC) PDP-7 yang teronggok tak terpakai di sudut laboratorium Bell Labs. PDP-7 tersebut sangat kecil: ia hanya memiliki memori inti magnetik 18-bit sebesar 8 kilobita.
 
-### Kosakata Kanonik
+Di saat Multics mencoba melakukan segalanya di dalam satu sistem monolitik raksasa yang rumit, Thompson dan Ritchie memilih jalan sebaliknya: kesederhanaan, modularitas, dan keanggunan. Mereka merancang sistem operasi kompak yang dibangun di atas dua gagasan radikal:
+1. **Semuanya adalah aliran bita**: Baik saat membaca pita magnetik, sektor diska, papan ketik, atau printer teletype, program menggunakan antarmuka I/O yang sama persis.
+2. **Perkakas kecil yang tajam**: Tulislah program-program individual yang menyelesaikan satu tugas dengan sangat baik, dan biarkan mereka saling berbicara melalui aliran bita.
 
-| Istilah | Ekspansi / Definisi |
-| :--- | :--- |
-| **Ruang Kernel** | Mode eksekusi istimewa (CPU ring 0 / EL1) di mana kernel memiliki akses tidak terbatas ke memori fisik, tabel halaman MMU, dan I/O perangkat keras. |
-| **Ruang Pengguna** | Mode eksekusi tanpa hak istimewa (CPU ring 3 / EL0) di mana proses berjalan di ruang alamat virtual yang terisolasi dan harus memanggil syscall untuk layanan OS. |
-| **ABI** | *Antarmuka Biner Aplikasi* — kontrak tingkat mesin (penggunaan register, konvensi panggilan, nomor panggilan sistem, tata letak struct) antara binari ruang pengguna yang dikompilasi dan kernel. |
-| **POSIKS** | *Antarmuka Sistem Operasi Portabel* (IEEE Std 1003.1) — standar yang menentukan API OS, tata bahasa shell, dan perilaku utilitas inti. |
-| **GNU Coreutils** | *GNU Core Utilities* — rangkaian kanonik yang menyediakan `ls`, `cp`, `mv`, `rm`, `stat`, `chmod`, `cat`, dll. |
-| **FHS** | *Standar Hierarki Sistem File* — spesifikasi (dikelola oleh Linux Foundation) yang mendefinisikan `/etc`, `/var`, `/usr`, `/opt`, `/run`, dan direktori tingkat atas lainnya. |
-| **Bawaan** | Perintah yang diimplementasikan langsung di dalam biner shell (mis., `cd`, `export`, `echo`, `exec`, `exit`) yang dijalankan tanpa memunculkan proses turunan. |
-| **Status Keluar** | Bilangan bulat 8-bit yang tidak ditandatangani (`0`–`255`) dikembalikan melalui proses penghentian ke induknya melalui `wait4()`/`waitid()`. `0` menunjukkan kesuksesan; bukan nol menunjukkan kegagalan. |
+Brian Kernighan menjuluki ciptaan mereka sebagai **UNICS** (Uniplexed Information and Computing Service)—sebuah lelucon pelesetan atas kesederhanaan sistem satu-pengguna mereka dibandingkan ambisi multi-prosesor Multics yang membengkak. Tak lama kemudian, ejaannya disederhanakan menjadi **UNIX**.
+
+Pada tahun 1972, demi membebaskan Unix dari belenggu perangkat keras PDP-7, Dennis Ritchie menciptakan **bahasa pemrograman C** pada mesin PDP-11 yang lebih baru. Pada tahun 1973, Thompson dan Ritchie menulis ulang kernel Unix dalam bahasa C. Ini adalah tindakan pembangkangan terhadap dogma industri saat itu: kebijaksanaan konvensional meyakini bahwa sistem operasi wajib ditulis dalam bahasa assembly spesifik-mesin demi mengejar kecepatan. Dengan menulis kernel dalam bahasa C, Unix menjelma menjadi sistem operasi pertama di dunia yang benar-benar portabel.
+
+### Dari Unix ke GNU, POSIX, dan Linux
+Ketika AT&T mulai mengomersialisasikan Unix secara agresif pada dekade 1980-an, dua gerakan besar bangkit untuk menjaga kebebasan dan portabilitas komputasi:
+- Pada tahun 1983, **Richard Stallman** mendirikan **Proyek GNU** untuk membangun sistem operasi yang sepenuhnya bebas dan kompatibel dengan Unix. Sepanjang dekade tersebut, GNU melahirkan perkakas-perkakas fondasi: kompilator `gcc`, pustaka C `glibc`, rangkaian utilitas `coreutils`, dan pada tahun 1989, Brian Fox menulis Bourne-Again Shell (`bash`) sebagai pengganti bebas untuk shell klasik karya Stephen Bourne (`sh`).
+- Untuk mencegah para vendor Unix terpecah menjadi dialek-dialek yang saling bertabrakan, IEEE pada tahun 1988 merumuskan standar **POSIX** (Portable Operating System Interface, IEEE Std 1003.1). POSIX menstandardisasi API pustaka C, panggilan sistem (*syscall*), tata bahasa shell, serta opsi-opsi utilitas inti agar perangkat lunak dapat dikompilasi dan dijalankan tanpa modifikasi di sistem mana pun yang patuh standar.
+- Pada tahun 1991, mahasiswa ilmu komputer asal Finlandia bernama **Linus Torvalds** merilis kernel monolitik bebas untuk prosesor Intel 80386. Memadukan kernel Torvalds dengan ruang pengguna (*userland*) GNU melahirkan sistem operasi utuh yang kita kenal sebagai GNU/Linux.
+
+### Tata Bahasa Arsitektur Sistem Operasi
+Dari silsilah yang kaya ini, Linux modern mewarisi kosakata operasional yang tidak ambigu:
+- **Kernel Space** vs. **Userspace**: Penegakan cincin hak istimewa di tingkat perangkat keras silikon. Kernel beroperasi di Ring 0 yang berhak penuh, mengendalikan DRAM fisik, tabel halaman memori, dan interupsi perangkat keras. Aplikasi berjalan di Ring 3 tanpa hak istimewa, terisolasi dari perangkat keras langsung dan saling terisolasi satu sama lain.
+- **ABI** (Application Binary Interface): Kontrak mesin tingkat rendah yang mengatur register CPU, konvensi pemanggilan fungsi, penjajaran tumpukan (*stack alignment*), dan nomor syscall yang memungkinkan biner terkompilasi berbicara langsung dengan kernel Linux.
+- **GNU Coreutils**: Rangkaian utilitas pekerja keras standar yang menyediakan perintah-perintah fondasi: `ls`, `cp`, `mv`, `rm`, `stat`, `chmod`, `cat`.
+- **FHS** (Filesystem Hierarchy Standard): Kesepakatan struktural yang menstandardisasi direktori tingkat atas di seluruh distribusi Linux: `/etc`, `/var`, `/usr`, `/opt`, `/run`.
+- **Perintah Builtin vs. Biner Eksternal**: Perbedaan arsitektur yang sangat krusial dalam operasi shell. Biner eksternal (seperti `/usr/bin/ls`) mewajibkan shell memanggil `fork()` dan `execve()`, melahirkan proses anak baru. Perintah **Builtin** shell (seperti `cd`, `export`, `echo`, `exec`, `exit`) dieksekusi langsung di dalam memori proses shell yang sedang berjalan tanpa menciptakan proses anak. Jika `cd` adalah biner eksternal terpisah, perubahan direktori kerjanya akan lenyap seketika begitu proses anaknya selesai!
+- **Exit Status**: Mata uang komunikasi fundamental dari penyelesaian sebuah proses. Ketika sebuah proses berakhir, ia mengembalikan bilangan bulat 8-bit tanpa tanda (`0` hingga `255`) kepada induknya melalui `wait4()` atau `waitid()`. Dalam tradisi Unix, angka `0` memproklamasikan keberhasilan mutlak, sementara nilai bukan nol (`1`–`255`) menandakan kode kesalahan atau penghentian abnormal.
 
 ---
 

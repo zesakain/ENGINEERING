@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/computer-science/a1-computer-architecture.md
-  source_hash: 8b7e08baa5b0
+  source_hash: a5a15a7036e7
   status: translated
 ---
 
@@ -38,32 +38,30 @@ Tiga batasan fisik mendorong setiap keputusan arsitektur:
 
 ---
 
-## 2. Sejarah dan Terminologi
+## 2. Sejarah dan Silsilah Teknologi
 
-### Evolusi
-- **1945**: *Draf Pertama Laporan tentang EDVAC* karya John von Neumann memformalkan komputasi program tersimpan.
-- **1971–1978**: Intel 4004 (4-bit) hingga 8086 (16-bit), menetapkan ISA x86 dan memori tersegmentasi.
-- **1985**: Intel 80386 memperkenalkan mode terproteksi 32-bit dan **paging** perangkat keras (memori virtual).
-- **1995–2003**: PCI menggantikan bus ISA/EISA; ACPI menggantikan APM untuk daya/konfigurasi; AMD64 (x86_64) memperluas pengalamatan x86 hingga 64-bit dan 16 register tujuan umum.
-- **2004–2011**: CPU multi-core, **PCI Express (PCIe)** interkoneksi serial titik-ke-titik, **UEFI** menggantikan BIOS Mode Real 16-bit, dan **NVMe** (2011) menggantikan AHCI/SATA untuk mengeksploitasi paralelisme flash NAND.
+Setiap komponen di dalam komputer modern lahir karena pendekatan fisik generasi sebelumnya mengalami kegagalan katastrofik atau menabrak dinding batas fisika yang tak tertembus.
 
-### Kosakata Kanonik
-| Istilah / Singkatan | Ekspansi | Definisi |
-| :--- | :--- | :--- |
-| **ISA** | Arsitektur Set Instruksi | Kontrak yang terlihat oleh programmer: register, instruksi, mode pengalamatan, dan model memori. |
-| **ALU** | Satuan Logika Aritmatika | Sirkuit kombinasi yang menjalankan aritmatika bilangan bulat dan logika bitwise. |
-| **MMU** | Unit Manajemen Memori | Unit perangkat keras menerjemahkan alamat virtual ke alamat fisik menggunakan tabel halaman dan TLB. |
-| **TLB** | Buffer Lookaside Terjemahan | Cache asosiatif berkecepatan tinggi di dalam MMU menyimpan terjemahan halaman virtual-ke-fisik terkini. |
-| **JUMLAH** | Akses Memori Tidak Seragam | Desain memori multi-soket dengan latensi DRAM lokal lebih rendah daripada latensi DRAM soket jarak jauh. |
-| **API** | Pengontrol Interupsi yang Dapat Diprogram Tingkat Lanjut | Perutean perangkat keras mengganggu dari perangkat (I/O APIC) ke inti CPU (APIC Lokal). |
-| **DMA** | Akses Memori Langsung | Mekanisme yang memungkinkan pengontrol I/O membaca/menulis RAM sistem tanpa keterlibatan CPU. |
-| **IOMMU** | Unit Manajemen Memori Input-Output | Perangkat keras menerjemahkan alamat DMA yang terlihat di perangkat (IOVA) ke alamat fisik dan menerapkan isolasi. |
-| **PCIe** | Interkoneksi Komponen Periferal Ekspres | Bus ekspansi serial point-to-point berkecepatan tinggi menggunakan jalur sinyal diferensial. |
-| **NVMe** | Memori Ekspres Non-Volatil | Antarmuka dan protokol pengontrol host untuk penyimpanan flash yang terpasang pada PCIe menggunakan antrean paralel yang dalam. |
-| **UEFI** | Antarmuka Firmware Extensible Terpadu | Antarmuka firmware modular 32/64-bit modern menggantikan BIOS 16-bit lama. |
-| **ACPI** | Konfigurasi Lanjutan dan Antarmuka Daya | Tabel dan bytecode (AML) yang disediakan firmware yang menjelaskan topologi perangkat keras dan status daya ke OS. |
-| **BMC** | Pengontrol Manajemen Alas Tiang | Mikrokontroler tertanam independen pada motherboard server yang menyediakan manajemen out-of-band. |
-| **IPMI** | Antarmuka Manajemen Platform Cerdas | Protokol standar untuk menanyakan sensor, perputaran daya, dan Serial-over-LAN melalui BMC. |
+### Percikan dalam Kegelapan: Dari Tabung Vakum ke Silikon
+Pada tahun 1945, University of Pennsylvania memperkenalkan ENIAC (Electronic Numerical Integrator and Computer). Mesin ini memuat 17.468 tabung vakum, berbobot 30 ton, dan menelan daya listrik 150 kilowatt. Namun mimpi buruk operasional utamanya adalah keandalan: tabung vakum pada hakikatnya adalah bola lampu pijar dengan elektroda tambahan di dalam ruang kaca hampa udara. Persis seperti bola lampu di rumah, filamen wolfram panasnya terus-menerus putus dan terbakar—rata-rata satu tabung meledak setiap dua hari, menghentikan kalkulasi balistik militer secara mendadak. Ngengat dan serangga beterbangan menuju pendaran hangatnya, memicu korsleting pada relai listrik (mendorong Grace Hopper menempelkan bangkai ngengat ke buku catatan sebagai "bug" fisik pertama).
+
+Pada 16 Desember 1947, di Bell Laboratories di Murray Hill, New Jersey, tiga fisikawan **John Bardeen**, **Walter Brattain**, dan **William Shockley** berhasil menciptakan transistor kontak-titik pertama yang berfungsi. Dengan menekan dua kontak lembaran emas ke atas kristal germanium, mereka memperkuat sinyal listrik tanpa filamen pijar yang membara, tanpa tabung kaca hampa, dan tanpa risiko putus terbakar. Serpihan kecil semikonduktor itu membuktikan bahwa kristal padat sanggup bertindak sebagai sakelar elektronik yang secepat kilat dan luar biasa andal.
+
+### Arsitektur Program Tersimpan
+Pada Juni 1945, matematikawan **John von Neumann** menyebarkan manuskrip *First Draft of a Report on the EDVAC*. Sebelum era von Neumann, "memprogram" komputer bermakna mencabut dan menyambungkan kembali kabel-kabel fisik di papan colokan—perangkat keras komputer harus dibongkar dan dirangkai ulang secara mekanis untuk setiap persamaan baru.
+
+Terobosan von Neumann adalah **konsep program tersimpan** (*stored-program concept*): data dan instruksi yang memanipulasi data tersebut berbagi ruang memori fisik yang sama persis. Sebuah program tidak lebih dari sekadar deretan angka yang bersemayam di dalam sel-sel memori.
+
+Dari wawasan tunggal tersebut, lahirlah arsitektur modern sebagai kumpulan organ fisik khusus:
+- **ALU** (Arithmetic Logic Unit): Sirkuit silikon kombinasional yang mengeksekusi penjumlahan, pengurangan bilangan bulat, dan logika bitwise.
+- **Registers**: Larik mikroskopis flip-flop tipe D yang bertengger langsung di atas cetakan inti prosesor, sanggup menyediakan nilai ke ALU dalam waktu kurang dari setengah nanodetik.
+- **ISA** (Instruction Set Architecture): Kontrak batas suci antara perangkat keras dan perangkat lunak. ISA menentukan instruksi mesin apa saja yang dipahami CPU, register apa yang tersedia, dan bagaimana alamat memori distrukturkan.
+- **MMU** (Memory Management Unit) dan **TLB** (Translation Lookaside Buffer): Pada sistem purba, program mengakses DRAM fisik secara langsung; kutu program pada satu aplikasi seketika merusak memori aplikasi lainnya. MMU diciptakan untuk menerjemahkan alamat memori virtual ke bingkai RAM fisik secara *real-time*, sementara TLB menyimpan cache terjemahan tersebut di perangkat keras asosiatif berkecepatan tinggi agar proses penerjemahan tidak memperlambat komputasi CPU.
+- **NUMA** (Non-Uniform Memory Access): Ketika CPU menambah jumlah inti fisik dan motherboard server multi-soket bermunculan, seluruh prosesor yang berebut satu bus memori sentral memicu kemacetan bus yang parah. NUMA membagi DRAM fisik ke masing-masing soket, memberi setiap inti CPU akses kilat ke memori lokalnya sambil mentoleransi latensi yang sedikit lebih tinggi untuk lompatan antar-soket.
+- **Interupsi & APIC** (Advanced Programmable Interrupt Controller): Alih-alih membuang miliaran siklus CPU untuk terus-menerus menanyai perangkat I/O "Apakah kamu sudah siap?" (*polling*), perangkat keras memanggil prosesor dengan menarik jalur kawat interupsi, yang dialirkan melalui I/O APIC menuju APIC lokal milik inti CPU.
+- **DMA** (Direct Memory Access) dan **IOMMU** (Input-Output Memory Management Unit): Ketika kartu jaringan multi-gigabit atau SSD NVMe memindahkan gigabita data, memaksa CPU menyalin setiap bita data dalam perulangan perangkat lunak akan membebani 100% kapasitas prosesor. DMA memungkinkan pengontrol periferal membaca dan menulis langsung ke RAM sistem melintasi bus. IOMMU bertindak sebagai MMU bagi perangkat periferal, menerjemahkan alamat virtual perangkat (IOVA) ke RAM fisik dan melindungi sistem operasi dari manipulasi perangkat jahat.
+- **PCIe** (Peripheral Component Interconnect Express) dan **NVMe** (Non-Volatile Memory Express): Bus PCI paralel lawas berbagi jalur tembaga paralel antarslot, menderita pergeseran fase detak (*clock skew*) dan derau listrik pada frekuensi tinggi. PCIe menggantikan bus paralel bersama dengan jalur diferensial serial titik-ke-titik khusus. Ketika media penyimpanan solid-state tiba, protokol AHCI/SATA lawas yang dirancang untuk piringan magnetik berputar menjadi leher botol yang sempit; NVMe dirancang dari nol untuk silikon flash, mendukung 64.000 antrean perangkat keras paralel dengan hingga 64.000 perintah pada setiap antrean.
+- **Firmware: UEFI, ACPI, dan BMC**: Saat server dinyalakan, sistem operasi belum berada di dalam RAM. Firmware 64-bit modern **UEFI** (Unified Extensible Firmware Interface) menggantikan BIOS IBM PC 16-bit kuno era 1981, memuat biner bootloader dari Partisi Sistem EFI (ESP). **ACPI** (Advanced Configuration and Power Interface) menyediakan tabel dinamis yang mendeskripsikan status daya dan topologi perangkat keras ke sistem operasi. Pada motherboard server kelas perusahaan, **BMC** (Baseboard Management Controller) beroperasi sebagai komputer miniatur independen dengan kartu jaringannya sendiri, memungkinkan insinyur jarak jauh menyalakan-ulang daya, memantau suhu, dan memasang media instalasi virtual melalui **IPMI** sekalipun CPU induk utama sedang dalam kondisi mati.
 
 ---
 

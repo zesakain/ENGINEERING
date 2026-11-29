@@ -59,6 +59,7 @@ NAV_TRANSLATIONS = {
 
     # Curriculum Architecture
     "Vision & Scope": "Visi & Cakupan",
+    "Master Curriculum Map": "Peta Kurikulum Utama",
     "Learning Methodology": "Metodologi Pembelajaran",
     "Dependency Graph": "Grafik Ketergantungan",
     "Learning Roadmap": "Peta Jalan Pembelajaran",

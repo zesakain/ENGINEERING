@@ -94,6 +94,7 @@ nav:
       - "Bilingual Technical Glossary (EN/ID)": foundation/bilingual-glossary.md
   - Curriculum:
       - Vision & Scope: curriculum/vision.md
+      - Master Curriculum Map: curriculum/master-curriculum-map.md
       - Learning Methodology: curriculum/learning-methodology.md
       - Dependency Graph: curriculum/dependency-graph.md
       - Learning Roadmap: curriculum/roadmap.md
