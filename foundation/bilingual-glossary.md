@@ -287,3 +287,75 @@ Rule / Aturan: command names, directives, protocol names, paths, and product nam
 | **Context** | OpenLDAP `slapd`, ports 389/636. |
 | **Related** | DN, Bind, Schema |
 | **Example** | `ldapsearch -x -H ldap://10.0.1.10 -b "dc=corp,dc=internal"` |
+
+## Network Namespace (netns)
+
+| Field | Content |
+| :--- | :--- |
+| **English term** | Network Namespace (`netns`) |
+| **Indonesian equivalent** | Ruang Nama Jaringan (Network Namespace) |
+| **Definisi (ID)** | Fitur isolasi kernel Linux yang menyediakan tumpukan jaringan virtual independen (antarmuka, tabel perutean, soket, aturan firewall) untuk proses tertentu. |
+| **Definition (EN)** | A Linux kernel isolation feature providing an independent virtual network stack (interfaces, routing tables, sockets, firewall rules) for a set of processes. |
+| **Context** | Fundamental building block of container networking (Docker/Podman/Kubernetes) and isolated network testing. |
+| **Related** | cgroups, veth pair, Linux bridge, iptables/nftables |
+| **Example** | `ip netns add blue && ip link add veth0 type veth peer name veth1 netns blue` |
+
+## veth pair (Virtual Ethernet)
+
+| Field | Content |
+| :--- | :--- |
+| **English term** | Virtual Ethernet Pair (`veth`) |
+| **Indonesian equivalent** | Pasangan Ethernet Virtual (`veth`) |
+| **Definisi (ID)** | Perangkat jaringan virtual Linux yang bertindak seperti kabel Ethernet dua ujung; paket yang masuk di satu ujung akan keluar di ujung lainnya. |
+| **Definition (EN)** | A paired Linux virtual network device acting like a bidirectional virtual patch cable; packets entering one peer emerge from the other. |
+| **Context** | Interconnecting network namespaces to host bridges or peer namespaces. |
+| **Related** | Network Namespace, Linux Bridge, Open vSwitch |
+| **Example** | `ip link set veth1 netns blue && ip netns exec blue ip addr add 10.0.1.2/24 dev veth1` |
+
+## Linux Bridge (`br0` / `vmbr`)
+
+| Field | Content |
+| :--- | :--- |
+| **English term** | Linux Bridge (`bridge-utils` / `ip link add type bridge`) |
+| **Indonesian equivalent** | Bridge Linux (Sakelar Jaringan Perangkat Lunak) |
+| **Definisi (ID)** | Perangkat lunak kernel Layer 2 yang meniru sakelar Ethernet fisik, meneruskan frame antar antarmuka slave berdasarkan tabel alamat MAC. |
+| **Definition (EN)** | A Layer 2 virtual software switch in the Linux kernel forwarding Ethernet frames between attached slave interfaces using a MAC address learning table (FDB). |
+| **Context** | Proxmox VE hypervisors (`vmbr0`–`vmbr4`) and virtual machine tap device aggregation. |
+| **Related** | Layer 2, MAC Table, VLAN filtering, tap device |
+| **Example** | `ip link add name br0 type bridge && ip link set eth0 master br0` |
+
+## BIND9 Named Zone
+
+| Field | Content |
+| :--- | :--- |
+| **English term** | Authoritative DNS Zone (BIND9) |
+| **Indonesian equivalent** | Zona DNS Otoritatif (BIND9) |
+| **Definisi (ID)** | Basis data tekstual terstruktur berisi catatan rekaman DNS (SOA, NS, A, MX, TXT) yang dikelola secara definitif untuk suatu domain tertentu oleh daemon `named`. |
+| **Definition (EN)** | A authoritative database partition containing canonical DNS resource records (SOA, NS, A, PTR, MX) managed by BIND9 (`named`) for a specific domain tree. |
+| **Context** | Enterprise and internet name resolution configured in `/etc/bind/named.conf.local` and zone files. |
+| **Related** | SOA record, Resource Record (RR), Reverse DNS (in-addr.arpa) |
+| **Example** | `named-checkzone corp.internal /etc/bind/zones/db.corp.internal` |
+
+## Dovecot IMAP/LMTP
+
+| Field | Content |
+| :--- | :--- |
+| **English term** | Dovecot (Mail Delivery Agent / IMAP Server) |
+| **Indonesian equivalent** | Dovecot (Server Pengambilan Surat & Agen Pengiriman) |
+| **Definisi (ID)** | Perangkat lunak sumber terbuka aman yang menyediakan akses kotak surat IMAP/POP3 bagi klien dan menerima email dari MTA melalui protokol LMTP. |
+| **Definition (EN)** | A secure open-source Mail Delivery Agent (MDA) and IMAP/POP3 server providing mailbox synchronization for client applications and receiving mail via LMTP. |
+| **Context** | Integrated with Postfix and OpenLDAP in modern enterprise Linux mail stacks. |
+| **Related** | Postfix, Maildir, IMAP, LMTP, SASL |
+| **Example** | `doveadm auth test admin@corp.internal` |
+
+## Ansible Idempotency
+
+| Field | Content |
+| :--- | :--- |
+| **English term** | Idempotency (Ansible) |
+| **Indonesian equivalent** | Idempotensi (Ansible) |
+| **Definisi (ID)** | Karakteristik operasi otomasi di mana eksekusi berulang menghasilkan status akhir sistem yang persis sama tanpa modifikasi atau efek samping yang tidak diinginkan jika status sudah terpenuhi. |
+| **Definition (EN)** | The property of an automation operation where running it multiple times produces the identical desired system state with zero unintended changes or side effects on subsequent runs. |
+| **Context** | Infrastructure-as-code state enforcement in production configuration management. |
+| **Related** | Declarative configuration, Ansible playbook, Drift detection |
+| **Example** | An Ansible task reporting `ok=1 changed=0` on second execution. |
