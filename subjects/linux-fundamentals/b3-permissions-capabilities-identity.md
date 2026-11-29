@@ -1,6 +1,6 @@
 # B3: Permissions, Capabilities, Identity, and Privilege Escalation
 
-> **Module Status:** `Drafting` | **Domain:** B — Linux Fundamentals and Kernel Internals | **Prerequisites:** B1, B2
+> **Module Status:** `Published` | **Domain:** B — Linux Fundamentals and Kernel Internals | **Prerequisites:** B1, B2
 
 ---
 
@@ -47,7 +47,7 @@ Linux solves these problems through a layered stack:
 
 ## 3. Fundamentals
 
-### 3.1 Unix Permissions, Octal Modes, and Special Bits
+### 3.1 Unix Permissions, `umask`, Special Bits, and Kernel Evaluation
 
 Each file/directory has a 12-bit permission mode (4 octal digits):
 
@@ -57,22 +57,33 @@ Each file/directory has a 12-bit permission mode (4 octal digits):
 | **`2000`** | `010` | **SGID** (`g+s`) | Process executes with **EGID = file group**. | Newly created files/subdirs **inherit the directory's group** (and subdirs inherit SGID). |
 | **`1000`** | `001` | **Sticky** (`+t`) | Legacy (ignored on modern Linux). | Only file owner, dir owner, or `root` can **unlink/rename** files inside (e.g., `/tmp` `1777`). |
 
+- **`umask` Calculation:** A process creating a file requests `0666` (or `0777` for directories), and the kernel computes `requested_mode & ~umask`. With `umask 0022`: `0666 & ~0022 = 0644` (`rw-r--r--`). Note that `umask` never *adds* bits (`0666` never becomes executable without explicit `chmod +x`).
 - **Evaluation Order (Kernel `inode_permission()`):**
   1. If `EUID == 0` (or `CAP_DAC_OVERRIDE`), grant access (except execute requires at least one `x` bit).
-  2. If `EUID == file.uid`, check **Owner** (`u`) bits **only** (even if `000` while group/other have `rwx`!).
+  2. If `EUID == file.uid`, check **Owner** (`u`) bits **only** and **stop**—even if owner is `000` while group/other have `rwx`!
   3. Else if `EGID` or any supplementary GID matches `file.gid` (or any ACL `user`/`group` entry), check **Group** (`g`) / ACL bits.
   4. Else check **Other** (`o`) bits.
 
-### 3.2 POSIX ACLs (`getfacl` / `setfacl`)
-When an extended ACL is present (`ls -l` shows a `+` suffix, e.g., `-rw-rwxr--+`), the classic **group** permission bits (`rwx` in `ls -l`) represent the **ACL `mask`**, which acts as an upper-bound ceiling on all named users, named groups, and owning group entries.
+### 3.2 POSIX ACLs vs. Supplementary Groups vs. Capabilities (Trade-offs)
+
+| Mechanism | Problem Solved | Engineering Trade-offs |
+| :--- | :--- | :--- |
+| **Supplementary Unix Groups** | Share directories across a team without `other` (`o+rwx`). | **Pros:** Zero xattr overhead, portable across all POSIX tools/backups. **Cons:** Group membership changes require re-login; creating combinatorial groups (`teamA_ro`, `teamA_rw`) scales poorly. |
+| **POSIX ACLs (`setfacl`)** | Grant per-user or multi-group `rwx` on specific files/dirs with default inheritance (`-d`). | **Pros:** Fine-grained without new `/etc/group` entries. **Cons:** `chmod` mutates the ACL `mask::` (silently capping ACL users!); `tar`/`rsync` require `--acls` flag or ACLs are lost on restore. |
+| **Linux Capabilities (`setcap`)** | Grant a binary one kernel privilege (e.g., bind port 80) without full SUID `root`. | **Pros:** Dramatically smaller blast radius than `UID 0`. **Cons:** Stored in `security.capability` xattr (lost on `cp` without `-a` or `nosuid` mounts); `CAP_SYS_ADMIN` is nearly equivalent to `root`. |
+
+**The ACL `mask::` Mechanism:** When an extended ACL is present (`ls -l` shows `+`, e.g., `-rw-rwxr--+`), the classic **group** permission bits in `ls -l` actually display the **ACL `mask::`**. The `mask::` acts as an upper-bound ceiling on all named users, named groups, and owning group entries.
 
 ### 3.3 Linux Capabilities
+
 Key capabilities every systems engineer must know:
-- **`CAP_NET_BIND_SERVICE` (10):** Bind TCP/UDP ports `< 1024` (e.g., `nginx`, `haproxy`, `node_exporter`).
-- **`CAP_NET_ADMIN` (12):** Configure interfaces, routing tables, `iptables`/`nftables`, network namespaces.
-- **`CAP_NET_RAW` (13):** Open `SOCK_RAW` / `SOCK_PACKET` sockets (used by `ping`, `tcpdump`).
-- **`CAP_SYS_ADMIN` (21):** Broad administrative privilege (mount, namespaces, `bpf`, `quotactl` — effectively near-root).
-- **`CAP_DAC_OVERRIDE` / `CAP_DAC_READ_SEARCH`:** Bypass file `rwx` checks (used by backup agents).
+- **`CAP_NET_BIND_SERVICE` (10):** Bind TCP/UDP ports `< 1024` (e.g., `nginx`, `haproxy`).
+- **`CAP_NET_ADMIN` (12):** Configure interfaces, routing tables, `nftables`, network namespaces.
+- **`CAP_NET_RAW` (13):** Open `SOCK_RAW` / `SOCK_PACKET` sockets (`ping`, `tcpdump`).
+- **`CAP_SYS_ADMIN` (21):** Broad administrative privilege (mount, namespaces, `bpf`, `quotactl`—avoid unless strictly necessary).
+- **`CAP_DAC_OVERRIDE` / `CAP_DAC_READ_SEARCH`:** Bypass file `rwx` checks (backup agents).
+
+**Five Per-Thread Sets:** Each thread tracks **Permitted** (`CapPrm`, ceiling of capabilities it can activate), **Effective** (`CapEff`, currently active for kernel checks), **Inheritable** (`CapInh`, preserved across `execve`), **Bounding** (`CapBnd`, hard cap on what can ever be gained), and **Ambient** (`CapAmb`, capabilities automatically inherited by unprivileged non-SUID `execve` children).
 
 ---
 
@@ -102,12 +113,6 @@ PAM evaluates four independent management groups (module types):
 3. **`password`**: Updates authentication tokens (`passwd`).
 4. **`session`**: Sets up/tears down environment (`pam_limits.so`, `pam_mkhomedir.so`, `pam_systemd.so`).
 
-Control flags determine stack flow:
-- **`required`**: Must succeed; if it fails, **continue** evaluating remaining modules in the stack before returning failure (prevents revealing which check failed).
-- **`requisite`**: Must succeed; if it fails, **abort immediately** and return failure.
-- **`sufficient`**: If it succeeds (and no prior `required` failed), **immediately succeed** the stack; if it fails, ignore and continue.
-- **`optional`**: Failure ignored unless it is the only module in the stack.
-
 ### 5.2 `sudo` Execution Flow
 1. User runs `sudo <cmd>`. `/usr/bin/sudo` has mode `4755` (SUID `root`).
 2. Kernel sets `EUID=0` upon `execve("/usr/bin/sudo")`.
@@ -127,79 +132,251 @@ Control flags determine stack flow:
 
 ## 7. Command-Line Interface
 
-### 7.1 `getfacl` (and `setfacl` / `getcap` / `setcap` context)
+### 7.0 13-Dimension Quick-Reference Summary
 
-1. **Binary identity**: `/usr/bin/getfacl` (and `/usr/bin/setfacl`); package `acl`. (Capability tools: `/usr/sbin/getcap`, `/usr/sbin/setcap` from `libcap2-bin` / `libcap`).
-2. **Purpose & problem solved**: Inspects (and `setfacl` modifies) POSIX Access Control Lists and default directory ACLs stored in inode extended attributes.
-3. **Syntax grammar**: `getfacl [-aceEsRLPtpndvh] file ...`
-4. **Options & modifiers**:
-   - `-p` / `--absolute-names`: Do not strip leading `/`.
-   - `-R`: Recursive traversal.
-   - `-n`: Print numeric UIDs/GIDs.
-   - `-c`: Omit the `# file:` / `# owner:` header comments.
-   - Companion `setfacl`: `-m u:alice:rwX` (modify), `-x u:alice` (remove entry), `-b` (remove all extended ACLs), `-d` (set default ACL on directory for inheritance).
-5. **Input**: File/directory paths (or `-` to read paths from `stdin`).
-6. **Output**: Human-readable ACL stanza (`user::`, `user:alice:`, `group::`, `mask::`, `other::`) to `stdout`.
-7. **Side effects**: `getfacl` is read-only; `setfacl` mutates inode `system.posix_acl_access` / `system.posix_acl_default` xattrs.
-8. **Permissions**: `getfacl` requires `x` on parent directories; `setfacl` requires file ownership or `CAP_FOWNER`.
-9. **Exit status**: `0` on success; `1` on error.
-10. **Verification**: `ls -l <file>` shows `+` after mode bits; `getfacl <file>` shows exact effective permissions (`#effective:...`).
-11. **Error diagnosis**: `Operation not supported` -> filesystem mounted with `noacl`. Effective permissions lower than expected -> `mask::` entry is restricting named users/groups (`setfacl -m m::rwx`).
-12. **Discovery**: `man 1 getfacl`, `man 1 setfacl`, `man 5 acl`, `man 8 getcap`, `man 8 setcap`.
-13. **Distribution/version notes**: On RHEL 8/9, `setcap`/`getcap` are in `/usr/sbin/` (not always in non-root `$PATH` on older setups); on Debian 12+, `/usr/sbin` is also outside default user `$PATH`.
+| Dimension | `getfacl` / `setfacl` | `getcap` / `setcap` | `visudo` |
+| :--- | :--- | :--- | :--- |
+| **1. Binary Identity** | `/usr/bin/getfacl`, `/usr/bin/setfacl`; pkg `acl` | `/usr/sbin/getcap`, `/usr/sbin/setcap`; `libcap2-bin`/`libcap` | `/usr/sbin/visudo`; pkg `sudo` |
+| **2. Purpose** | Inspect/modify POSIX ACLs & default dir ACLs | Inspect/set ELF file capabilities (`security.capability`) | Lock, edit, & syntax-validate `/etc/sudoers` |
+| **3. Syntax** | `getfacl [-Rn] file...` / `setfacl [-Rdmxb] spec file` | `getcap [-r] file...` / `setcap 'cap=ep' file` | `visudo [-c] [-f sudoers] [-s]` |
+| **4. Key Options** | `-m` (mod), `-x` (del), `-b` (strip), `-d` (default), `-R` | `-r` (recursive), `-v` (verify), `=ep` (eff+perm) | `-c` (check-only), `-f <file>`, `-s` (strict) |
+| **5. Input** | File/dir paths (or `-` from `stdin` for `getfacl`) | File/dir paths | `$VISUAL`/`$EDITOR` interactive buffer |
+| **6. Output** | ACL stanza (`user::`, `mask::`, `#effective:`) | `<path> cap_net_bind_service=ep` | `parsed OK` (`-c`) or error line + prompt |
+| **7. Side Effects** | `setfacl` writes `system.posix_acl_*` xattrs | `setcap` writes `security.capability` xattr | Atomic replace via `sudoers.tmp` |
+| **8. Permissions** | `getfacl`: `x` on parent; `setfacl`: owner or `CAP_FOWNER` | `getcap`: `x` on parent; `setcap`: `CAP_SETFCAP` (`root`) | `root` (`EUID == 0`) to write `0440` file |
+| **9. Exit Codes** | `0` OK; `1` error | `0` OK; `1` error | `0` valid; `1` lock/perm/syntax error |
+| **10. Verification** | `ls -l` (`+` suffix), `getfacl <file>` | `getcap <bin>`, `/proc/<PID>/status` `CapEff` | `sudo visudo -c`, `sudo -l -U <user>` |
+| **11. Error Diagnosis** | `#effective:r--` = `mask::` lowered by `chmod` | Ignored on `nosuid` mount or `NoNewPrivileges=yes` | `syntax error near line N` |
+| **12. Discovery** | `man 1 getfacl`, `man 1 setfacl`, `man 5 acl` | `man 8 getcap`, `man 8 setcap`, `man 7 capabilities` | `man 8 visudo`, `man 5 sudoers` |
+| **13. Distro Notes** | Identical across Debian and RHEL | `/usr/sbin/` outside non-root `$PATH` on some distros | Debian: `%sudo`/`nano`; RHEL: `%wheel`/`vi` |
 
-### 7.2 `visudo` (Safely Edit `/etc/sudoers`)
+---
 
-1. **Binary identity**: `/usr/sbin/visudo`; package `sudo`.
-2. **Purpose & problem solved**: Acquires an exclusive lock on `/etc/sudoers` (or `-f /etc/sudoers.d/file`), launches `$EDITOR`, and **validates syntax before committing**, preventing a typo from locking all administrators out of `sudo`.
-3. **Syntax grammar**: `visudo [-c] [-f sudoers] [-q] [-s] [-V]`
-4. **Options & modifiers**:
-   - `-c`: Check-only mode (validate existing `/etc/sudoers` and `#includedir /etc/sudoers.d` without editing).
-   - `-f <file>`: Edit or check a specific drop-in file (e.g., `visudo -f /etc/sudoers.d/appops`).
-   - `-s`: Strict mode (treats aliases used before definition as errors).
-5. **Input**: Interactive editor buffer (`VISUAL` / `EDITOR` env var; defaults to `nano` on Debian, `vi` on RHEL).
-6. **Output**: Syntax error line numbers and `What now? (e)dit, e(x)it without saving, (Q)uit and save` prompt on failure; `parsed OK` with `-c`.
-7. **Side effects**: Atomically replaces target file via temp file (`sudoers.tmp`) upon valid save.
-8. **Permissions**: Requires `root` (`EUID == 0`) to write `/etc/sudoers` (`0440`).
-9. **Exit status**: `0` on valid save/check; `1` on lock contention, permission error, or syntax failure with `-c`.
-10. **Verification**: `sudo visudo -c` and `sudo -l -U <username>` (lists effective privileges for a user).
-11. **Error diagnosis**: `visudo: /etc/sudoers busy, try again later` -> another admin is editing; `>>> /etc/sudoers.d/foo: syntax error near line 3 <<<`.
-12. **Discovery**: `man 8 visudo`, `man 5 sudoers`.
-13. **Distribution/version notes**: Debian configures `/etc/sudoers` with `%sudo ALL=(ALL:ALL) ALL` and `editor=nano` via `update-alternatives`; RHEL configures `%wheel ALL=(ALL) ALL` and `vi`.
+### 7.1 Primary Command Pedagogy: `getfacl` / `setfacl`
+
+#### A. Problem & Motivation
+Standard Unix permissions only allow one owner and one group per file. When two distinct teams (`webops` and `auditors`) need different access levels (`rw-` vs `r--`) on the same directory tree, `setfacl` and `getfacl` provide per-user and per-group ACLs plus automatic inheritance for newly created files.
+
+#### B. Command Identity
+- **Binaries:** `/usr/bin/getfacl` and `/usr/bin/setfacl`; package `acl`.
+
+#### C. Syntax Grammar
+```text
+getfacl [-aceEsRLPtpndvh] file ...
+setfacl [-bkndRLP] [{-m|-M|-x|-X} acl_spec] file ...
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+```bash
+sudo setfacl -R -d -m g:webops:rwX /srv/web-config
+```
+- `sudo`: Elevates to `root` (`CAP_FOWNER` needed if not file owner).
+- `setfacl`: Invokes `/usr/bin/setfacl`.
+- `-R`: Applies recursively to existing subdirectories.
+- `-d`: Sets the **default ACL** on directories (new files/subdirs created inside inherit this ACL automatically).
+- `-m`: Modify/add ACL entry (as opposed to `-x` remove).
+- `g:webops:rwX`: Grant group `webops` read (`r`), write (`w`), and **capital `X`** (execute/traverse *only* on directories or files that already have an `x` bit—prevents making regular text files executable!).
+- `/srv/web-config`: Target directory.
+
+#### E. Engineering Decision Analysis
+- **Capital `X` vs lowercase `x`:** Always use `rwX` when applying recursive ACLs to a directory tree so regular config files don't accidentally become executable.
+- **Note:** Setting `-d` alone only affects *future* files; run a second `setfacl -R -m g:webops:rwX /srv/web-config` (without `-d`) to update *existing* files.
+
+#### F. Input/Output Semantics
+- **Input:** Target file/directory paths.
+- **Output:** `setfacl` is silent on success. `getfacl` outputs `# file:`, `# owner:`, `# group:`, `user::`, named `user:`/`group:`, `mask::`, `other::`, and `default:` stanzas to `stdout`.
+
+#### G. Reproducible Execution & Observation
+```bash
+$ getfacl -c /srv/web-config
+user::rwx
+group::rwx
+other::---
+default:user::rwx
+default:group::rwx
+default:group:webops:rwx
+default:mask::rwx
+default:other::---
+```
+
+#### H. Variations & Counterexamples
+- **Strip all extended ACLs:** `setfacl -b /srv/web-config/doc.txt`.
+- **Counterexample (`chmod` after `setfacl`):** Running `chmod g-w doc.txt` on an ACL-enabled file does **not** just change the owning group—it lowers `mask::` to `r--`, silently stripping write access from every named ACL user and group (`#effective:r--`).
+
+#### I. Verification & Troubleshooting
+- `ls -l` shows a `+` after the mode string (`drwxrwx---+`).
+- If `getfacl` shows `user:bob:rw- #effective:r--`, raise the mask with `setfacl -m m::rwx <file>`.
+
+#### J. Discovery & Transfer
+- `man 1 getfacl`, `man 1 setfacl`, `man 5 acl`.
+
+---
+
+### 7.2 Primary Command Pedagogy: `getcap` / `setcap`
+
+#### A. Problem & Motivation
+Marking a web server or network probe SUID `root` (`4755`) so it can bind port 80 gives an attacker full `root` control if the binary is compromised. `setcap` and `getcap` attach fine-grained kernel capabilities to an ELF binary's `security.capability` extended attribute.
+
+#### B. Command Identity
+- **Binaries:** `/usr/sbin/getcap` and `/usr/sbin/setcap`; package `libcap2-bin` (Debian/Ubuntu) or `libcap` (RHEL-family).
+
+#### C. Syntax Grammar
+```text
+setcap [-q] [-v] [-n rootuid] {capabilities} filename
+getcap [-h] [-n] [-r] [-v] filename ...
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+```bash
+sudo setcap 'cap_net_bind_service=+ep' /opt/sea-tools/bin/webprobe
+```
+- `sudo`: Requires `CAP_SETFCAP` (`root`).
+- `setcap`: Invokes `/usr/sbin/setcap`.
+- `'cap_net_bind_service=+ep'`: Capability specification:
+  - `cap_net_bind_service`: Capability name (bind ports `< 1024`).
+  - `=`: Set (replaces any existing file capabilities; use `+` to add).
+  - `ep`: Places the capability in both the file **Effective** (`e`, auto-activated on `execve`) and **Permitted** (`p`, allowed to be held by the process) sets.
+- `/opt/sea-tools/bin/webprobe`: Target ELF binary (must be a regular file, **not** a symlink or `#!` script!).
+
+#### E. Engineering Decision Analysis
+- **File `setcap` vs `systemd` `AmbientCapabilities=`:** For services managed by `systemd`, prefer `AmbientCapabilities=CAP_NET_BIND_SERVICE` in the unit file over `setcap` on the binary. Why? `setcap` grants the capability to *any* local user who executes the binary, whereas `AmbientCapabilities=` grants it *only* to that specific `systemd` service instance!
+
+#### F. Input/Output Semantics
+- **Input:** Capability string + file path.
+- **Output:** `setcap` is silent on success; `getcap` prints `<path> cap_net_bind_service=ep` to `stdout`.
+
+#### G. Reproducible Execution & Observation
+```bash
+$ getcap /opt/sea-tools/bin/webprobe
+/opt/sea-tools/bin/webprobe cap_net_bind_service=ep
+```
+
+#### H. Variations & Counterexamples
+- **Remove all file capabilities:** `sudo setcap -r /opt/sea-tools/bin/webprobe`.
+- **Counterexample (interpreted scripts):** `sudo setcap 'cap_net_bind_service=+ep' /usr/local/bin/myscript.py` either fails or is ignored at runtime—the kernel executes `/usr/bin/python3`, not `myscript.py`.
+
+#### I. Verification & Troubleshooting
+- Verify live process capabilities: `grep Cap /proc/<PID>/status` and decode the hex mask with `capsh --decode=0000000000000400`.
+- If `setcap` is ignored at runtime, check `findmnt -T <bin>` for `nosuid`, or `systemctl show <unit> -p NoNewPrivileges`.
+
+#### J. Discovery & Transfer
+- `man 8 setcap`, `man 8 getcap`, `man 7 capabilities`, `capsh(1)`.
+
+---
+
+### 7.3 Primary Command Pedagogy: `visudo`
+
+#### A. Problem & Motivation
+`/etc/sudoers` is **fail-closed**: a single syntax typo in `/etc/sudoers` or `/etc/sudoers.d/*` causes `sudo` to reject *all* privilege escalations on the host, locking administrators out. `visudo` acquires an exclusive lock, edits a temporary copy, and validates syntax before committing.
+
+#### B. Command Identity
+- **Binary:** `/usr/sbin/visudo`; package `sudo`.
+
+#### C. Syntax Grammar
+```text
+visudo [-c] [-f sudoers_file] [-q] [-s] [-V]
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+```bash
+sudo visudo -c -f /etc/sudoers.d/webops
+```
+- `sudo`: Elevates to `root` to read `0440` sudoers files.
+- `visudo`: Invokes `/usr/sbin/visudo`.
+- `-c`: Check-only mode (validates syntax without opening an editor).
+- `-f /etc/sudoers.d/webops`: Targets a specific drop-in file instead of `/etc/sudoers` (running `sudo visudo -c` without `-f` checks `/etc/sudoers` AND all `@includedir` files).
+
+#### E. Engineering Decision Analysis
+- **Drop-ins vs editing `/etc/sudoers`:** Never edit `/etc/sudoers` directly in automation. Deploy modular drop-ins to `/etc/sudoers.d/<team>` with mode `0440`, and validate with `visudo -c -f` before moving into `/etc/sudoers.d/`.
+
+#### F. Input/Output Semantics
+- **Input:** Interactive `$EDITOR` buffer (or existing file with `-c`).
+- **Output:** `parsed OK` with `-c`; on syntax error during interactive edit, prints line number and prompts `What now? (e)dit, e(x)it without saving, (Q)uit and save`.
+
+#### G. Reproducible Execution & Observation
+```bash
+$ sudo visudo -c -f /etc/sudoers.d/webops
+/etc/sudoers.d/webops: parsed OK
+```
+
+#### H. Variations & Counterexamples
+- **Strict alias checking:** `sudo visudo -c -s`.
+- **Counterexample (bypassing `visudo` with `tee`):** Writing `broken line` directly to `/etc/sudoers.d/test` with `tee` immediately breaks `sudo` for all users (`>>> /etc/sudoers.d/test: syntax error near line 1 <<<`).
+
+#### I. Verification & Troubleshooting
+- Verify effective privileges for a user: `sudo -l -U alice`.
+- Remember `@includedir /etc/sudoers.d` **silently ignores** filenames containing `.` (dots, like `app.conf`!) or ending in `~`. Name drop-ins `/etc/sudoers.d/webops`, not `webops.conf`.
+
+#### J. Discovery & Transfer
+- `man 8 visudo`, `man 5 sudoers`.
 
 ---
 
 ## 8. Configuration Language
 
 ### 8.1 PAM (`/etc/pam.d/*`)
-- **Purpose & parser:** Read dynamically by `libpam` whenever a PAM-aware service authenticates a user.
-- **Lexical & syntactic structure:** 4 whitespace-separated fields per line (`#` comments):
-  `<module_type> <control_flag> <module_path> [module_arguments]`
-- **Scope & inheritance:** Per-service files (`/etc/pam.d/sshd`, `/etc/pam.d/sudo`) include shared stacks via `include` or `substack`:
-  - Debian/Ubuntu: `@include common-auth`, `@include common-account`, `@include common-session` (managed by `pam-auth-update`).
-  - RHEL-family: `auth include system-auth` / `password-auth` (managed by `authselect`).
-- **Validation:** No standalone offline linter; test cautiously while keeping an active root shell open, or inspect with `pamtester` if installed.
-- **Error behavior:** **Fail-closed** — a missing module or syntax error denies authentication (`PAM_ABORT` / `PAM_AUTH_ERR`) and logs to `/var/log/auth.log` (Debian) or `/var/log/secure` (RHEL).
+
+**Character-Level & Semantic-Level Grammar:**
+Each non-comment (`#`) line has **4 whitespace-separated fields**:
+
+```text
+<module_type>  <control_flag>                <module_path>      [module_arguments...]
+auth           required                      pam_env.so
+auth           [success=1 default=ignore]    pam_unix.so        nullok
+-session       optional                      pam_systemd.so
+```
+
+- **Field 1 (`module_type`):** `auth`, `account`, `password`, or `session`. A leading hyphen (`-session`) tells `libpam` to silently ignore the line if the `.so` module is not installed.
+- **Field 2 (`control_flag`):**
+  - **Simple keywords:**
+    - `required`: Must succeed; if it fails, **continue** evaluating remaining modules before returning failure (prevents leaking which check failed).
+    - `requisite`: Must succeed; if it fails, **abort immediately** and return failure.
+    - `sufficient`: If it succeeds (and no prior `required` failed), **immediately succeed** the stack; if it fails, ignore and continue.
+    - `optional`: Failure ignored unless it is the only module in the stack.
+  - **Bracketed jump syntax (`[status=action ...]`):** Gives exact control-flow jumping:
+    - `[success=1 default=ignore]`: If the module returns `PAM_SUCCESS`, skip the next `1` module in the stack (`success=1`); for any other return code (`default`), ignore it and proceed to the next line.
+    - `[success=done new_authtok_reqd=done default=die]`: `done` exits the stack with success; `die` aborts the stack with failure.
+- **Scope & Inheritance:**
+  - **Debian/Ubuntu:** `@include common-auth` (managed by `pam-auth-update`).
+  - **RHEL-family:** `auth include system-auth` / `substack` (managed by `authselect`).
+- **Validation & Error Behavior:** **Fail-closed**—a missing module (without `-`) or syntax error denies authentication and logs to `/var/log/auth.log` (Debian) or `/var/log/secure` (RHEL). Always keep an active `root` shell open when testing PAM edits!
 
 ### 8.2 NSS (`/etc/nsswitch.conf`)
-- **Purpose & parser:** Read by `glibc` on first name-service lookup per process.
-- **Lexical & syntactic structure:** `<database>: <source1> [<action>] <source2> ...`
-  Example: `passwd: files systemd sss`
-  `hosts: files dns`
-- **Data types & primitives:** Databases (`passwd`, `group`, `shadow`, `hosts`, `services`), sources (`files`, `sss`, `systemd`, `dns`, `myhostname`), status reactions (`[NOTFOUND=return]`, `[SUCCESS=return]`).
-- **Validation:** `getent passwd <user>` and `getent hosts <host>` prove NSS resolution end-to-end.
-- **Error behavior:** Unknown sources are skipped; unreachable `sss` falls through to next source if configured, or delays until timeout.
+
+**Character-Level & Semantic-Level Grammar:**
+Each line maps a `<database>:` (colon-terminated) to an ordered list of `<source>` backends, optionally separated by `[STATUS=action]` reactions:
+
+```text
+passwd:     files systemd sss
+group:      files systemd sss
+hosts:      files dns myhostname
+```
+
+- **Status Reactions:** `[NOTFOUND=return]` stops searching if the preceding source authoritatively reported "not found" (instead of falling through to the next source). Valid statuses: `SUCCESS`, `NOTFOUND`, `UNAVAIL`, `TRYAGAIN`; actions: `return`, `continue`, `merge`.
+- **Validation:** `getent passwd <user>` and `getent hosts <host>`.
 
 ### 8.3 Sudoers (`/etc/sudoers` and `/etc/sudoers.d/*`)
-- **Purpose & parser:** Parsed by `sudo` on every invocation.
-- **Lexical & syntactic structure:**
-  - `Defaults` directives (`Defaults env_reset`, `Defaults logfile="/var/log/sudo.log"`).
-  - Aliases (`User_Alias`, `Runas_Alias`, `Host_Alias`, `Cmnd_Alias` — ALL CAPS).
-  - User specification rule: `<who> <where>=(<as_whom>:<as_group>) [NOPASSWD:] <what_commands>`
-  - Drop-ins: `@includedir /etc/sudoers.d` (modern syntax; `#includedir` is not a comment—it's a directive!). Files with `.` or `~` in the name are ignored by `@includedir`.
-- **Scope & precedence:** **Last match wins** — if a user matches multiple rules, the last matching rule overrides earlier `NOPASSWD:` / command entries.
-- **Validation:** `visudo -c` (mandatory!).
-- **Error behavior:** **Fail-closed** — a syntax error in `/etc/sudoers` causes `sudo` to refuse all privilege escalations immediately.
+
+**Character-Level & Semantic-Level Grammar:**
+
+```sudoers
+# 1. Defaults (global or per-user/host)
+Defaults env_reset, mail_badpass
+
+# 2. Aliases (MUST be UPPERCASE)
+User_Alias  WEB_ADMINS = alice, %webops
+Cmnd_Alias  NGINX_CMDS = /usr/bin/systemctl reload nginx, /usr/sbin/nginx -t
+
+# 3. User Specification Rule:
+# <who>      <hosts>=(<runas_user>:<runas_group>) [TAG:]      <commands>
+WEB_ADMINS   ALL=(root:root)                      NOPASSWD:   NGINX_CMDS
+```
+
+- **Prefix `%`:** `%webops` matches a Unix **group** (`webops`); without `%`, it matches a username.
+- **Runas `(<user>:<group>)`:** `(ALL:ALL)` allows running as any user and any group; `(root)` allows running as `root` only.
+- **Tags:** `NOPASSWD:` skips the password prompt; `NOEXEC:` blocks `execve()` from child processes (prevents `:!bash` shell escapes inside `less`/`vim`).
+- **Precedence:** **Last match wins**—if a user matches multiple rules, the last matching rule overrides earlier tags (`NOPASSWD:` vs `PASSWD:`).
+- **Drop-in directive:** `@includedir /etc/sudoers.d` (historically `#includedir`, which is **not** a comment!). Remember: files containing `.` or `~` are ignored.
 
 ---
 
@@ -301,18 +478,18 @@ sudo -l -U alice
 2. **Required knowledge:** Sections 3, 5, 7, 8, and 11.
 3. **Required environment:** Linux VM/container with `acl`, `libcap2-bin`/`libcap`, `sudo`, `python3`.
 4. **System topology:** Single-host local userspace + kernel DAC/Capabilities.
-5. **Naming plan:** `/tmp/sea-lab-b3/` and test user `sea_op` (or current user + test group).
+5. **Naming plan:** `/tmp/sea-lab-b3/` and test user `nobody`.
 6. **Initial conditions:** Root/sudo access available.
 7. **Tasks:**
    - **Task A (POSIX ACL & Mask):** Create `/tmp/sea-lab-b3/shared/doc.txt`, grant `nobody` `rw-` via `setfacl -m u:nobody:rw`, then run `chmod g-w doc.txt` and inspect `getfacl doc.txt`.
-   - **Task B (Capabilities):** Copy `/usr/bin/python3` (or `/usr/bin/nc` / `socat`) to `/tmp/sea-lab-b3/pycap` (note: only if not symlink; use `cp -L`), test binding port `88` as unprivileged user (fails), then apply `sudo setcap 'cap_net_bind_service=+ep' /tmp/sea-lab-b3/pycap` and re-test.
+   - **Task B (Capabilities):** Copy `/usr/bin/python3` to `/tmp/sea-lab-b3/pycap` (using `cp -L`), test binding port `88` as unprivileged user (fails), then apply `sudo setcap 'cap_net_bind_service=+ep' /tmp/sea-lab-b3/pycap` and re-test.
    - **Task C (Sudoers drop-in):** Create `/etc/sudoers.d/sea_test` with `visudo -f` and verify with `visudo -c`.
 8. **Expected behavior:** `chmod g-w` lowers the ACL `mask::` to `r--`, causing `getfacl` to display `#effective:r--` for `nobody`. `pycap` binds port `88` after `setcap`.
 9. **Verification commands & expected outputs:**
    - `getfacl /tmp/sea-lab-b3/shared/doc.txt` -> shows `mask::r--` and `user:nobody:rw- #effective:r--`.
    - `getcap /tmp/sea-lab-b3/pycap` -> `cap_net_bind_service=ep`.
 10. **Failure scenarios (Fault Injection):**
-    - Fault 1: Write an invalid line (`broken syntax here`) into `/etc/sudoers.d/sea_bad` (directly via `tee`, bypassing `visudo`), run `sudo -l` -> observe `sudo` failing closed! Fix immediately with `rm` from your open root shell or `pkexec`.
+    - Fault 1: Write an invalid line (`broken syntax here`) into `/etc/sudoers.d/sea_bad` (directly via `tee`, bypassing `visudo`), run `sudo -l` -> observe `sudo` failing closed! Fix immediately with `rm` from your open root shell.
     - Fault 2: Mount `/tmp/sea-lab-b3/nosuid_mnt` with `mount -t tmpfs -o nosuid tmpfs ...`, copy `pycap` into it, and observe `cap_net_bind_service` being ignored.
 11. **Systematic troubleshooting guide:** Inspect `getfacl`, `getcap`, `findmnt -T`, and `visudo -c` in sequence.
 12. **Cleanup and recovery:** `sudo rm -f /etc/sudoers.d/sea_test /etc/sudoers.d/sea_bad`, `sudo umount /tmp/sea-lab-b3/nosuid_mnt 2>/dev/null || true`, `rm -rf /tmp/sea-lab-b3`.

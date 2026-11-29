@@ -1,6 +1,6 @@
 # B1: Linux Architecture, Filesystem Hierarchy, and Shell Internals
 
-> **Module Status:** `Drafting` | **Domain:** B — Linux Fundamentals and Kernel Internals | **Prerequisites:** Domain A (Computing & OS Foundations)
+> **Module Status:** `Published` | **Domain:** B — Linux Fundamentals and Kernel Internals | **Prerequisites:** Domain A (Computing & OS Foundations)
 
 ---
 
@@ -8,13 +8,16 @@
 
 A modern general-purpose computer must multiplex finite physical hardware—CPUs, volatile RAM, block storage, and network interfaces—across hundreds of concurrent, mutually untrusting programs while providing a stable, portable programming and operator interface. Without an operating system kernel enforcing hardware-backed privilege boundaries, any application bug or malicious instruction could overwrite kernel memory, corrupt disk blocks, or monopolize CPU cores. Conversely, without a well-structured userspace environment and command interpreter, operators and automation pipelines would have no composable mechanism to inspect state, orchestrate processes, or manage configuration.
 
-Linux solves this dual problem through a strict **monolithic-yet-modular kernel** paired with a **POSIX-compliant userspace** (primarily GNU coreutils and the Bourne-Again Shell, `bash`). The kernel arbitrates all hardware access in privileged ring 0 (on x86_64) or EL1 (on ARM64), exposing a narrow **system call (syscall) ABI** to unprivileged userspace processes running in ring 3 / EL0. Userspace tools and shells translate human intent and automation scripts into sequences of `fork()`, `execve()`, `openat()`, `read()`, `write()`, and `wait4()` syscalls.
+Linux solves this dual problem through a strict **monolithic-yet-modular kernel** paired with a **POSIX-compliant userspace** (primarily GNU Coreutils and the Bourne-Again Shell, `bash`). The kernel arbitrates all hardware access in privileged ring 0 (on x86_64) or EL1 (on ARM64), exposing a narrow **system call (syscall) ABI** to unprivileged userspace processes running in ring 3 / EL0. Userspace tools and shells translate human intent and automation scripts into sequences of `fork()`/`clone()`, `execve()`, `openat()`, `read()`, `write()`, and `wait4()` syscalls.
 
-### Why This Problem Exists and Alternatives
+### Why This Problem Exists and Engineering Trade-offs
 
-- **Unikernels / Bare-metal embedded firmware:** Eliminate the kernel/userspace boundary for minimal latency, at the cost of losing multi-process isolation, dynamic tooling, and interactive administration.
-- **Microkernels (e.g., MINIX 3, seL4, QNX):** Push device drivers and filesystems into unprivileged userspace servers communicating via IPC. This minimizes the trusted computing base (TCB) but introduces context-switch and IPC overhead compared to Linux's monolithic in-kernel VFS and driver model.
-- **Proprietary Unix / Windows NT:** Solve the same multiplexing problem with different ABIs (e.g., Win32/NT native API), different filesystem semantics (drive letters and ACLs vs. single rooted VFS tree), and different administrative shells (PowerShell object pipelines vs. POSIX byte-stream pipelines).
+| Architecture | Mechanism | Engineering Trade-off |
+| :--- | :--- | :--- |
+| **Linux (Monolithic + Loadable Modules)** | Kernel subsystems (VFS, scheduler, network stack, drivers) share ring 0 address space; drivers load dynamically as `.ko` modules. | **Pros:** Fast in-kernel data paths (zero IPC overhead between VFS and block drivers). **Cons:** A bug in a ring 0 driver can panic the entire kernel. |
+| **Microkernels (MINIX 3, seL4, QNX)** | Only minimal IPC, scheduling, and address-space primitives run in ring 0; filesystems and drivers run as unprivileged userspace servers. | **Pros:** Tiny Trusted Computing Base (TCB); a driver crash does not crash the kernel. **Cons:** Frequent context switches and IPC marshaling overhead on I/O-heavy workloads. |
+| **Unikernels / Bare-Metal Firmware** | Application and minimal library OS compile into a single ring 0 image. | **Pros:** Ultra-low latency and minimal attack surface. **Cons:** No multi-process isolation, no interactive shell, no dynamic runtime inspection. |
+| **Windows NT / Proprietary Unix** | Hybrid kernel with Win32/NT native API, drive-letter namespaces (`C:\`), binary Registry, and object-pipeline shells (PowerShell). | **Pros:** Rich typed object pipelines. **Cons:** Less uniform across heterogeneous devices than POSIX byte streams and a single-rooted VFS tree. |
 
 ---
 
@@ -32,8 +35,8 @@ Linux solves this dual problem through a strict **monolithic-yet-modular kernel*
 
 | Term | Expansion / Definition |
 | :--- | :--- |
-| **Kernel Space** | Privileged execution mode (CPU ring 0 / supervisor mode) where the kernel has unrestricted access to physical memory, MMU page tables, and hardware I/O. |
-| **Userspace** | Unprivileged execution mode (CPU ring 3 / user mode) where processes run in isolated virtual address spaces and must invoke syscalls for OS services. |
+| **Kernel Space** | Privileged execution mode (CPU ring 0 / EL1) where the kernel has unrestricted access to physical memory, MMU page tables, and hardware I/O. |
+| **Userspace** | Unprivileged execution mode (CPU ring 3 / EL0) where processes run in isolated virtual address spaces and must invoke syscalls for OS services. |
 | **ABI** | *Application Binary Interface* — machine-level contract (register usage, calling conventions, syscall numbers, struct layouts) between compiled userspace binaries and the kernel. |
 | **POSIX** | *Portable Operating System Interface* (IEEE Std 1003.1) — standard defining OS APIs, shell grammar, and core utility behavior. |
 | **GNU Coreutils** | *GNU Core Utilities* — canonical suite providing `ls`, `cp`, `mv`, `rm`, `stat`, `chmod`, `cat`, etc. |
@@ -45,27 +48,42 @@ Linux solves this dual problem through a strict **monolithic-yet-modular kernel*
 
 ## 3. Fundamentals
 
-### 3.1 The Linux Philosophy
+### 3.1 The Linux Philosophy (From Problem to Mechanism)
 
-- **Single Rooted Namespace:** Unlike Windows drive letters (`C:\`, `D:\`), Linux mounts all local disks, network shares, and virtual kernel filesystems into a single tree rooted at `/`.
-- **Text Streams as Universal Interface:** Utilities read from standard input (`fd 0`), write data to standard output (`fd 1`), and emit diagnostics to standard error (`fd 2`), enabling arbitrary composition via pipes (`|`).
-- **Configuration in Plain Text:** System state and policy reside in human-readable, version-controllable files under `/etc` rather than an opaque binary registry.
-- **Separation of Mechanism and Policy:** The kernel provides mechanisms (syscalls, namespaces, permissions); userspace distributions and administrators define policy (init units, shell profiles, package layout).
+**Problem:** How do you let thousands of independent tools cooperate without writing custom integration code for every pair of programs?
+
+**Mental Model:** Think of Linux programs as Unix plumbing fixtures connected by standardized pipes carrying raw byte streams, operating inside a single unified directory tree, and configured by plain text files.
+
+1. **Single Rooted Namespace:** Unlike Windows drive letters (`C:\`, `D:\`), Linux mounts all local disks, network shares, and virtual kernel filesystems into a single tree rooted at `/`. An application opening `/var/log/app.log` does not care whether `/var/log` is on the root NVMe partition, a separate XFS volume, or an NFS mount.
+2. **Text Streams as Universal Interface:** Every process starts with three standard file descriptors: `0` (`stdin`), `1` (`stdout`), and `2` (`stderr`). Utilities read bytes from `fd 0`, write results to `fd 1`, and emit diagnostics to `fd 2`. Because `stderr` is separate from `stdout`, you can pipe `cmd1 | cmd2` without error messages corrupting the data stream.
+   - *Minimal example:* `cut -d: -f1 /etc/passwd | sort | head -n 5` composes three unrelated utilities into a query pipeline.
+   - *Failure mode:* Parsing human-formatted output (like `ls -l`) in scripts breaks when filenames contain spaces or newlines. Prefer structured output (`stat -c`, `find -print0`) when automating.
+3. **Configuration in Plain Text:** System state and policy reside in human-readable files under `/etc` rather than an opaque binary registry. Operators can diff, version-control (`git`), and template them with standard text tools.
+4. **Separation of Mechanism and Policy:** The kernel provides **mechanisms** (syscalls, namespaces, permission bits); userspace distributions and administrators define **policy** (init units, shell profiles, package layout).
 
 ### 3.2 Kernel vs. Userspace Boundary
 
-Every userspace program—from `bash` to `nginx`—links against the C standard library (`glibc` on Debian/RHEL, `musl` on Alpine). When a program calls `open("/etc/passwd", O_RDONLY)`, `glibc` places the syscall number (`__NR_openat` on x86_64) and arguments into CPU registers (`rax`, `rdi`, `rsi`, `rdx`, `r10`, `r8`, `r9`) and executes the `syscall` instruction. The CPU traps into kernel mode, executes `entry_SYSCALL_64`, validates pointers and permissions, performs the VFS lookup, and returns a file descriptor (or `-errno`) via `sysretq`.
+**Problem:** If a userspace program could directly read disk sectors or write to hardware registers, any bug would corrupt the entire machine. Yet programs constantly need to read files and allocate memory.
 
-### 3.3 Filesystem Hierarchy Standard (FHS 3.0)
+**Mechanism:** Every userspace program—from `bash` to `nginx`—links against the C standard library (`glibc` on Debian/RHEL, `musl` on Alpine). When a program calls `open("/etc/passwd", O_RDONLY)`:
+1. `glibc` places the syscall number (`__NR_openat` on x86_64) into `rax` and arguments (`AT_FDCWD`, pointer to `"/etc/passwd"`, `O_RDONLY`, `0`) into `rdi`, `rsi`, `rdx`, `r10`.
+2. The CPU executes the `syscall` instruction, which hardware-switches privilege from ring 3 to ring 0 and jumps to the kernel's `entry_SYSCALL_64` handler.
+3. The kernel validates that the userspace pointer is actually in the process's virtual address space, checks DAC/MAC permissions, performs the VFS lookup, allocates a file descriptor in the process's `files_struct`, and returns the integer FD (or `-errno`, e.g., `-ENOENT` / `-EACCES`) via `sysretq`.
 
-Modern distributions (Debian 12+, Ubuntu 22.04+, RHEL 8/9, Rocky/AlmaLinux 8/9) implement **UsrMerge**, where `/bin`, `/sbin`, `/lib`, and `/lib64` are symbolic links into `/usr/bin`, `/usr/sbin`, `/usr/lib`, and `/usr/lib64`.
+**Engineering Trade-off (Syscall Overhead & Buffering):** Crossing the ring 3 ↔ ring 0 boundary costs CPU cycles (especially with Spectre/Meltdown mitigations enabled). Calling `write(fd, &byte, 1)` one million times issues one million syscalls; `glibc`'s `stdio` (`fwrite`, `printf`) buffers 4 KiB–8 KiB in userspace before issuing a single `write()` syscall.
+
+### 3.3 Filesystem Hierarchy Standard (FHS 3.0) and UsrMerge
+
+**Problem:** Historically, UNIX systems split binaries between `/bin` (needed in single-user mode before `/usr` was mounted) and `/usr/bin` (the rest of userland). Today, the `initramfs` mounts both `/` and `/usr` before PID 1 starts, making that split obsolete and error-prone (scripts hardcoding `/bin/python` vs `/usr/bin/python`).
+
+**Mechanism:** Modern distributions (Debian 12+, Ubuntu 22.04+, RHEL 8/9, Rocky/AlmaLinux 8/9) implement **UsrMerge**, where `/bin`, `/sbin`, `/lib`, and `/lib64` are symbolic links pointing into `/usr/bin`, `/usr/sbin`, `/usr/lib`, and `/usr/lib64`.
 
 | Directory | Purpose & Lifecycle | Mount / Persistence Characteristics |
 | :--- | :--- | :--- |
-| **`/`** | Root of the VFS hierarchy; must contain everything needed to boot and mount other filesystems. | Persistent block/NVMe storage (or overlay/initramfs during early boot). |
+| **`/`** | Root of the VFS hierarchy; must contain everything needed to boot and mount other filesystems. | Persistent block/NVMe storage. |
 | **`/etc`** | Host-specific static system configuration (plain text files, symlinks). No architecture-specific binaries. | Persistent; backed up and managed by configuration management. |
-| **`/usr`** | Shareable, read-only-capable OS userland: binaries (`/usr/bin`), admin binaries (`/usr/sbin`), libraries (`/usr/lib`), docs (`/usr/share`), local builds (`/usr/local`). | Persistent; can be mounted read-only in hardened appliances. |
-| **`/var`** | Variable data modified during normal operation: logs (`/var/log`), package caches (`/var/cache`), mail/print spools (`/var/spool`), databases (`/var/lib`). | Persistent; frequently placed on a separate partition/LV to prevent log floods from filling `/`. |
+| **`/usr`** | Shareable, read-only-capable OS userland: binaries (`/usr/bin`), admin binaries (`/usr/sbin`), libraries (`/usr/lib`), docs (`/usr/share`), local builds (`/usr/local`). | Persistent; can be mounted read-only (`ro`) in hardened appliances. |
+| **`/var`** | Variable data modified during normal operation: logs (`/var/log`), package caches (`/var/cache`), spools (`/var/spool`), databases (`/var/lib`). | Persistent; frequently placed on a separate partition/LV so runaway logs cannot fill `/`. |
 | **`/opt`** | Add-on third-party application packages installed outside distro package trees (e.g., `/opt/vendor/app`). | Persistent. |
 | **`/run`** | Volatile runtime state since last boot: PID files, UNIX domain sockets, systemd runtime state, lock files. Replaces legacy `/var/run`. | **`tmpfs` (RAM-backed)**; cleared automatically on every reboot. |
 | **`/tmp`** | Temporary files created by applications and users (sticky bit `1777`). | Disk-backed or `tmpfs` (default `tmpfs` on Fedora/RHEL 10/systemd-default; disk on Debian unless `tmp.mount` enabled). |
@@ -78,9 +96,11 @@ Modern distributions (Debian 12+, Ubuntu 22.04+, RHEL 8/9, Rocky/AlmaLinux 8/9) 
 | **Release Model** | Debian Stable (2-year cycle, conservative); Ubuntu LTS (2-year cycle, 5-year standard support). | RHEL / clones (3-year major cycle, 10-year lifecycle with ABI stability). |
 | **Package Format & Manager** | `.deb` archives; low-level `dpkg`, high-level `apt` / `apt-get`. | `.rpm` archives; low-level `rpm`, high-level `dnf` (formerly `yum`). |
 | **Service Activation on Install** | Packages typically **auto-enable and start** services immediately upon installation (`policy-rc.d` overrides). | Packages install unit files **disabled** by default; administrator must explicitly run `systemctl enable --now`. |
-| **Mandatory Access Control** | **AppArmor** enabled by default. | **SELinux** in `enforcing` mode by default. |
-| **Network Configuration** | `/etc/network/interfaces` (Debian) or **Netplan** (`/etc/netplan/*.yaml` on Ubuntu) -> `systemd-networkd` / `NetworkManager`. | **NetworkManager** (`/etc/NetworkManager/system-connections/*.nmconnection` keyfiles). |
+| **Default `/bin/sh`** | **`dash`** (strictly POSIX, minimal memory, fast script startup). | **`bash`** (running in POSIX mode when invoked as `sh`). |
+| **Mandatory Access Control** | **AppArmor** enabled by default (pathname-based). | **SELinux** in `enforcing` mode by default (inode-label-based). |
 | **Admin Group (`sudo`)** | `sudo` group. | `wheel` group. |
+
+**Engineering Trade-off (`/bin/sh`):** Debian chose `dash` for `/bin/sh` because boot scripts run ~2–3x faster than with `bash`. The trade-off is that scripts with `#!/bin/sh` using Bashisms (`[[ ... ]]`, `source`, arrays) succeed on RHEL and crash with syntax errors on Debian/Ubuntu.
 
 ---
 
@@ -94,8 +114,8 @@ flowchart TB
         CORE["GNU Coreutils (ls, stat, cp, ...)"]
         GLIBC["C Standard Library (glibc)"]
         CLI --> BASH
-        BASH -->|fork + execve| CORE
-        BASH -->|builtins / syscalls| GLIBC
+        BASH -->|"fork + execve"| CORE
+        BASH -->|"builtins / syscalls"| GLIBC
         CORE --> GLIBC
     end
 
@@ -116,11 +136,12 @@ flowchart TB
     DRV --> HW
 ```
 
-### Shell Execution Architecture
+### Shell Execution Architecture: The Four Shell Modes
 
-When you type a command into `bash`, the shell operates as a **Read-Eval-Print Loop (REPL)** combined with a POSIX job controller:
-1. **Interactive vs. Non-Interactive:** An interactive shell reads from a TTY (`isatty(0) == 1`), enables line editing (`readline`), job control (`set -m`), and aliases. A non-interactive shell (running a script) disables job control and alias expansion by default.
-2. **Login vs. Non-Login:** A login shell (invoked with `argv[0]` starting with `-`, e.g., `-bash`, or `--login`) initializes the session environment by reading `/etc/profile` and user login profiles before spawning subshells.
+When you start `bash`, its behavior changes dramatically along two independent axes: **Interactive vs. Non-Interactive** and **Login vs. Non-Login**.
+
+1. **Interactive vs. Non-Interactive:** An interactive shell reads from a terminal (`isatty(0) == 1` or `-i`), enables `readline` line editing, job control (`set -m`), and alias expansion. A non-interactive shell (e.g., `bash script.sh`) disables job control and aliases by default so scripts behave deterministically.
+2. **Login vs. Non-Login:** A login shell is invoked with a leading hyphen in `argv[0]` (e.g., `-bash` in `ps -ef`, set by `sshd` or `login`) or with `--login` (`-l`). It initializes the session environment by reading `/etc/profile` and user login profiles. An interactive subshell spawned inside a terminal emulator or by typing `bash` is **interactive non-login** and reads `~/.bashrc` instead.
 
 ---
 
@@ -128,7 +149,9 @@ When you type a command into `bash`, the shell operates as a **Read-Eval-Print L
 
 ### 5.1 Bash Command-Line Parsing Order
 
-Understanding the **exact order** in which `bash` parses and expands a command line is critical to preventing quoting bugs, command-injection vulnerabilities, and unexpected globbing. Bash processes every simple command in the following strict sequence:
+**Problem:** Why does `N=3; echo {1..$N}` print `{1..3}` literally instead of `1 2 3`, while `f="my file.txt"; ls $f` fails looking for two separate files `my` and `file.txt`?
+
+**Mental Model:** Bash does not evaluate a command line all at once. It pushes the raw text through a strict, one-way **12-stage assembly line**. Once a stage finishes, Bash never goes back to an earlier stage (unless you explicitly force re-evaluation with `eval`, which is dangerous).
 
 ```
 Raw Input Line
@@ -176,24 +199,34 @@ Raw Input Line
     - External binary: fork() -> dup2() redirections -> execve(path, argv, envp)
 ```
 
-> [!IMPORTANT]
-> Notice that **Brace Expansion** (step 3) happens *before* **Variable Expansion** (step 5), so `{1..$N}` does **not** work in Bash. Conversely, **Word Splitting** (step 8) and **Globbing** (step 9) happen *after* variable expansion, which is why unquoted `$var` containing spaces or `*` causes catastrophic bugs—always double-quote `"$var"`.
+#### Deconstruction of Two Classic Traps
+
+1. **Trap 1 (`N=3; echo {1..$N}`):**
+   - At **Step 3 (Brace Expansion)**, `$N` has *not* been expanded yet. Bash sees `{1..$N}`, which is not a valid integer range, so it leaves `{1..$N}` untouched.
+   - At **Step 5 (Variable Expansion)**, `$N` expands to `3`, producing `{1..3}`. Bash does *not* loop back to Step 3!
+   - *Fix:* Use `seq 1 "$N"` or a C-style loop `for ((i=1; i<=N; i++)); do ...`.
+2. **Trap 2 (`f="my *.txt"; ls $f` vs `ls "$f"`):**
+   - **Unquoted `$f`:** Step 5 replaces `$f` with `my *.txt`. Step 8 (Word Splitting) splits on space (`$IFS`) into two words: `my` and `*.txt`. Step 9 (Globbing) expands `*.txt` against the current directory!
+   - **Double-quoted `"$f"`:** Step 5 replaces `$f` inside quotes. Steps 8 and 9 **skip** quoted strings. Step 10 removes the `"` delimiters. `ls` receives exactly one argument: `my *.txt`.
 
 ### 5.2 Environment Variables vs. Shell Variables
 
-- **Shell variables** (`FOO=bar`) exist only in the current shell process's heap.
-- **Exported environment variables** (`export FOO=bar`) are placed into the `char *envp[]` array passed to `execve(pathname, argv, envp)` whenever the shell forks and executes a child process.
-- A child process **cannot** modify the parent shell's environment variables (this is why `cd` and `export` must be shell builtins rather than external `/usr/bin/cd` binaries).
-- Inspecting another running process's initial environment: `/proc/<PID>/environ` (null-byte delimited; inspect with `tr '\0' '\n' < /proc/<PID>/environ`).
+- **Shell variables** (`FOO=bar`) exist only in the current shell process's heap memory.
+- **Exported environment variables** (`export FOO=bar`) are copied into the `char *envp[]` array passed to `execve(pathname, argv, envp)` whenever the shell forks and executes a child process.
+- **Why `cd` and `export` must be builtins:** If `/usr/bin/cd` were an external binary, `bash` would `fork()` a child, the child would call `chdir("/tmp")` on *its own* `task_struct`, and then exit—leaving the parent shell's working directory completely unchanged.
+- **Inspecting live process environment:** Every running process exposes its initial environment at `/proc/<PID>/environ` (null-byte `\0` delimited; inspect with `tr '\0' '\n' < /proc/<PID>/environ`).
 
 ### 5.3 Exit Codes and Signal Termination
 
-When a process terminates via `exit(status)` or `_exit(status)`, the kernel stores the exit code in the process's `task_struct` until the parent calls `wait4()`.
+When a process terminates via `exit(status)` or is killed by a signal, the kernel stores a 16-bit wait status in `task_struct` until the parent calls `wait4()`. Bash translates this into `$?` (`0`–`255`):
+
 - **`0`**: Success.
-- **`1`–`125`**: Command-specific failure (conventionally `1` general error, `2` misuse of shell builtins / CLI syntax error).
+- **`1`–`125`**: Command-specific failure (`1` general error, `2` misuse of shell builtins / CLI syntax error).
 - **`126`**: Command found in `$PATH`, but not executable (`EACCES` or `ENOEXEC`).
 - **`127`**: Command not found (`ENOENT`).
 - **`128 + N`**: Process was terminated by signal `N` (e.g., `130` = `128 + 2` for `SIGINT`/Ctrl+C; `137` = `128 + 9` for `SIGKILL`; `143` = `128 + 15` for `SIGTERM`).
+
+**Pipeline Exit Status:** By default, `cmd1 | cmd2` returns the exit code of `cmd2` only—masking a crash in `cmd1`. Enabling `set -o pipefail` makes the pipeline return the exit status of the rightmost failing command, and `${PIPESTATUS[@]}` preserves every stage's exit code as an array.
 
 ---
 
@@ -201,8 +234,8 @@ When a process terminates via `exit(status)` or `_exit(status)`, the kernel stor
 
 A functional Linux CLI and userspace environment depends on:
 1. **Linux Kernel (`vmlinuz`)**: Provides `execve`, `fork`/`clone`, `pipe2`, `openat`, `statx`, and VFS mount namespace.
-2. **Dynamic Linker & C Library (`ld-linux-x86-64.so.2`, `libc.so.6` from `glibc`)**: Dynamically linked binaries (`bash`, `ls`, `stat`) fail with `ENOENT` from `execve` if the ELF interpreter (`PT_INTERP`) is missing.
-3. **GNU `coreutils` & `bash` packages**: Provide POSIX utilities and the default interactive/script interpreter (`/bin/sh` is `dash` on Debian/Ubuntu for faster script startup, and `bash` on RHEL-family).
+2. **Dynamic Linker & C Library (`ld-linux-x86-64.so.2`, `libc.so.6` from `glibc`)**: Dynamically linked binaries (`bash`, `ls`, `stat`) fail with `ENOENT` from `execve` if the ELF interpreter (`PT_INTERP`) is missing—even when the binary itself exists!
+3. **GNU `coreutils` & `bash` packages**: Provide POSIX utilities and the default interactive/script interpreter.
 4. **Terminal Database (`ncurses-base` / `terminfo`)**: Required for `TERM=xterm-256color` cursor control, `clear`, and `readline` line editing.
 5. **Locale Data (`locales` / `glibc-langpack-en`)**: Governs sorting order (`LC_COLLATE`), character encoding (`UTF-8`), and error message translation.
 
@@ -210,98 +243,155 @@ A functional Linux CLI and userspace environment depends on:
 
 ## 7. Command-Line Interface
 
-### 7.1 `bash` (GNU Bourne-Again Shell)
+### 7.0 13-Dimension Quick-Reference Summary
 
-1. **Binary identity**: `/usr/bin/bash` (symlinked from `/bin/bash`); package `bash` (both Debian/Ubuntu and RHEL-family).
-2. **Purpose & problem solved**: POSIX-superset command interpreter and scripting language for interactive administration and process orchestration.
-3. **Syntax grammar**: `bash [GNU long options] [options] [command_string | file] [arg ...]`
-4. **Options & modifiers**:
-   - `-c string`: Execute commands from `string` (non-interactive).
-   - `-l` / `--login`: Act as a login shell (sources `/etc/profile`).
-   - `-i`: Force interactive mode.
-   - `-x` (`set -x`): Xtrace; print each expanded command to `stderr` prefixed by `$PS4` before execution.
-   - `-e` (`set -e`): Errexit; abort script on non-zero simple command status (with documented exceptions in `if`/`while`/`||`).
-   - `-u` (`set -u`): Nounset; treat unset variables as errors.
-   - `-o pipefail`: Pipeline returns the exit status of the rightmost failing command rather than the last command.
-5. **Input**: Interactive TTY, script file path, `stdin` (when no file/`-c` given), and environment variables (`PATH`, `IFS`, `HOME`, `PS1`, `BASH_ENV`).
-6. **Output**: `stdout` from builtins/subcommands; `stderr` for syntax errors, `set -x` traces, and job control messages.
-7. **Side effects**: Spawns child processes, mutates working directory (`cd`), opens/truncates files via redirections, writes command history (`~/.bash_history` on exit).
-8. **Permissions**: Runs as invoking user's UID/GID; refuses to source certain environment variables (`BASH_ENV`, `ENV`) when running with elevated effective UID (`euid != uid`).
-9. **Exit status**: Returns exit status of the last command executed; `0` if no commands executed; `2` on syntax error; `126`/`127` on execution failure.
-10. **Verification**: `echo "$BASH_VERSION"`, `echo $-` (active shell flags), `type -a <cmd>` (resolution order), `declare -p VAR`.
-11. **Error diagnosis**:
-    - `bash: foo: command not found` → `$PATH` missing directory or binary not installed (`exit 127`).
-    - `bash: ./script.sh: Permission denied` → Missing `+x` bit or filesystem mounted `noexec` (`exit 126`).
-    - `bash: ./script.sh: /bin/bash^M: bad interpreter: No such file or directory` → CRLF Windows line endings (`\r\n`) in shebang.
-12. **Discovery**: `help <builtin>` (for builtins like `help set` or `help test`), `man bash`, `info bash`, `type <cmd>`.
-13. **Distribution/version notes**: On Debian/Ubuntu, `/bin/sh` points to `dash` (strictly POSIX, faster, no `[[ ]]` or arrays). On RHEL/Rocky/AlmaLinux, `/bin/sh` is a symlink to `bash` (running in POSIX mode when invoked as `sh`).
+| Dimension | `bash` | `ls` | `stat` |
+| :--- | :--- | :--- | :--- |
+| **1. Binary Identity** | `/usr/bin/bash` (`/bin/bash`); pkg `bash` | `/usr/bin/ls`; pkg `coreutils` | `/usr/bin/stat`; pkg `coreutils` |
+| **2. Purpose** | POSIX-superset command interpreter & scripting | List directory entries & basic metadata | Display exact inode (`statx`) or FS (`statfs`) metadata |
+| **3. Syntax** | `bash [options] [cmd_string \| file] [arg...]` | `ls [OPTION]... [FILE]...` | `stat [OPTION]... FILE...` |
+| **4. Key Options** | `-c`, `-l`, `-i`, `-x`, `-e`, `-u`, `-o pipefail` | `-l`, `-a`/`-A`, `-i`, `-d`, `-h`, `-t`, `-Z` | `-L` (deref), `-f` (FS), `-c FORMAT`, `--printf` |
+| **5. Input** | TTY, script file, `stdin`, env vars (`PATH`, `IFS`) | Path args (default `.`), `LS_COLORS` | Path args (no `stdin` without `xargs`) |
+| **6. Output** | `stdout` (commands); `stderr` (errors, `-x` trace) | Formatted columns/lines to `stdout` | Multi-line metadata or formatted string to `stdout` |
+| **7. Side Effects** | Forks children, mutates `cwd`/FDs, writes history | None (read-only) | None (read-only) |
+| **8. Permissions** | Invoking UID/GID; ignores `BASH_ENV` if `euid != uid` | `r` on dir to list names; `x` on dir for `-l` | `x` on all ancestor dirs (`r` on target not needed) |
+| **9. Exit Codes** | Last cmd status; `2` syntax; `126`/`127` exec fail | `0` OK; `1` minor; `2` serious | `0` OK; `1` error (`ENOENT`, `EACCES`) |
+| **10. Verification** | `echo "$BASH_VERSION"`, `echo $-`, `type -a` | `stat <file>`, `find -maxdepth 1 -ls` | `ls -li --full-time` |
+| **11. Error Diagnosis** | `127` missing; `126` no `+x`/`noexec`; `^M` CRLF | `?????????` = `r` without `x` on parent dir | `Permission denied` = missing `x` on ancestor dir |
+| **12. Discovery** | `help <builtin>`, `man bash`, `type <cmd>` | `ls --help`, `man 1 ls` | `stat --help`, `man 1 stat`, `man 2 statx` |
+| **13. Distro Notes** | `/bin/sh` is `dash` (Debian) vs `bash` (RHEL) | RHEL aliases `ls --color=auto` by default | GNU `-c` format vs BSD/macOS `-f` format |
 
-### 7.2 `ls` (List Directory Contents)
+---
 
-1. **Binary identity**: `/usr/bin/ls`; package `coreutils` (GNU Coreutils).
-2. **Purpose & problem solved**: Inspects directory entries (`getdents64`) and file metadata (`statx`) in human- or script-readable form.
-3. **Syntax grammar**: `ls [OPTION]... [FILE]...`
-4. **Options & modifiers**:
-   - `-l`: Long listing (type, permissions, link count, owner, group, size, mtime, name).
-   - `-a` / `-A`: Include dotfiles (`.`, `..` with `-a`; omit `.`, `..` with `-A`).
-   - `-i`: Print inode number.
-   - `-d`: List directory entry itself rather than its contents.
-   - `-h`: Human-readable sizes (`1K`, `234M`, `2G`).
-   - `-t` / `-S` / `-r`: Sort by mtime / size / reverse order.
-   - `-Z`: Display SELinux security context (RHEL-family / SELinux-enabled kernels).
-5. **Input**: Positional file/directory arguments (defaults to `.`), `LS_COLORS` / `TIME_STYLE` env vars.
-6. **Output**: Formatted columns or long lines to `stdout`; `stderr` for inaccessible paths.
-7. **Side effects**: None (read-only metadata inspection; may update `atime` on directory if not `relatime`/`noatime`).
-8. **Permissions**: Requires `r` (read) on a directory to list filenames; requires `x` (execute/traverse) on a directory to `stat` inodes for `-l`.
-9. **Exit status**: `0` if OK; `1` if minor problems (e.g., cannot access subdirectory); `2` if serious trouble (e.g., invalid option or inaccessible CLI argument).
-10. **Verification**: Cross-check with `stat <file>` or `find <dir> -maxdepth 1 -ls`.
-11. **Error diagnosis**: `ls: cannot access 'foo': No such file or directory` (broken symlink or missing path); `?????????` in `-l` output indicates `r` permission without `x` permission on the parent directory.
-12. **Discovery**: `ls --help`, `man 1 ls`, `info coreutils 'ls invocation'`.
-13. **Distribution/version notes**: Aliases differ—Debian often leaves `ls` unaliased or minimal in `/etc/skel/.bashrc`; RHEL aliases `ls='ls --color=auto'`.
+### 7.1 Primary Command Pedagogy: `bash`
 
-### 7.3 `stat` (Display File or Filesystem Status)
+#### A. Problem & Motivation
+Operators and automation pipelines need a deterministic interpreter to compose utilities, manage jobs, redirect file descriptors, and enforce fail-fast error handling—without writing and compiling C programs for every administrative task.
 
-1. **Binary identity**: `/usr/bin/stat`; package `coreutils` (GNU Coreutils).
-2. **Purpose & problem solved**: Exposes exact kernel inode metadata (`statx()` syscall) or filesystem metadata (`statfs()` syscall) without the ambiguity of `ls` formatting.
-3. **Syntax grammar**: `stat [OPTION]... FILE...`
-4. **Options & modifiers**:
-   - `-L` / `--dereference`: Follow symbolic links and report target metadata instead of the symlink itself.
-   - `-f` / `--file-system`: Display filesystem status (`statfs`) instead of file status (block size, free blocks, inodes, FS type).
-   - `-c FORMAT` / `--format=FORMAT`: Custom format string (e.g., `-c '%a %U:%G %i %n'` for octal mode, owner:group, inode, name).
-   - `--printf=FORMAT`: Like `-c` but interprets `\n`, `\t` escapes and omits trailing newline.
-5. **Input**: File/directory paths (cannot read paths from `stdin` without `xargs`).
-6. **Output**: Multi-line metadata report (Size, Blocks, IO Block, Device, Inode, Links, Access/Uid/Gid, Context, Access/Modify/Change/Birth timestamps) to `stdout`.
-7. **Side effects**: None (read-only).
-8. **Permissions**: Requires `x` (search/traverse) permission on all parent directories leading to `FILE`; does **not** require `r` on `FILE` itself.
-9. **Exit status**: `0` on success; `1` on any error (e.g., `ENOENT`, `EACCES`).
-10. **Verification**: Compare inode and timestamps against `ls -li --full-time` or `debugfs` (for ext4).
-11. **Error diagnosis**: `stat: cannot statx 'file': Permission denied` → Missing `x` bit on an ancestor directory.
-12. **Discovery**: `stat --help`, `man 1 stat`, `man 2 statx`.
-13. **Distribution/version notes**: Linux `stat` (GNU coreutils) uses `-c` for format; macOS/BSD `stat` uses `-f` for format (a classic cross-platform scripting trap).
+#### B. Command Identity
+- **Binary:** `/usr/bin/bash` (symlinked from `/bin/bash` via UsrMerge); package `bash`.
+- **Execution context:** Runs as a normal userspace process; implements ~60 builtins (`cd`, `export`, `set`, `declare`, `type`, `exec`) internally.
+
+#### C. Syntax Grammar
+```text
+bash [GNU long options] [short options] [-c command_string [command_name [arg ...]] | script_file [arg ...]]
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+Consider this production-safe invocation:
+```bash
+bash -euo pipefail -c 'stat -- "$1"' _ "/var/log/syslog"
+```
+- `bash`: Invokes `/usr/bin/bash` via `$PATH` lookup.
+- `-euo pipefail`: Combines three safety flags:
+  - `-e` (`errexit`): Exit immediately if a simple command exits non-zero.
+  - `-u` (`nounset`): Treat unset variables as an error instead of expanding to `""`.
+  - `-o pipefail`: Make pipelines return the exit code of the rightmost failing command.
+- `-c`: Instructs `bash` to read commands from the next string argument instead of `stdin` or a file.
+- `'stat -- "$1"'`: Single-quoted command string so the *outer* shell does not expand `$1` prematurely. Inside the inner `bash`, `--` ends option parsing and `"$1"` safely quotes the first positional parameter.
+- `_`: Assigned to `$0` (the script/command name used in error messages). *Trap:* If you omit `_`, `"/var/log/syslog"` becomes `$0` and `$1` is empty!
+- `"/var/log/syslog"`: Assigned to `$1`.
+
+#### E. Engineering Decision Analysis
+- **When to use `bash` vs `/bin/sh` (`dash`):** Use `#!/usr/bin/env bash` when you need arrays, `[[ ... ]]`, `set -o pipefail`, or process substitution `<(...)`. Use `#!/bin/sh` only when strict POSIX portability (e.g., minimal Alpine/BusyBox containers without `bash`) is required.
+- **Builtin vs External:** Always prefer Bash builtins (`[[ ]]`, `${var##*/}`) over external forks (`[`, `basename`) inside loops.
+
+#### F. Input/Output Semantics
+- **Input:** Reads commands from `script_file`, `-c string`, or `stdin` (interactive TTY or pipe). Behavior is modulated by `$PATH`, `$IFS`, `$BASH_ENV` (non-interactive), and `$PS4` (`set -x` prefix).
+- **Output:** Command outputs go to `stdout` (`fd 1`); syntax errors, `set -x` traces, and job-control notices go to `stderr` (`fd 2`).
+
+#### G. Reproducible Execution & Observation
+```bash
+$ bash -euo pipefail -c 'echo "shell=$0 arg1=$1"' my_runner "hello world"
+shell=my_runner arg1=hello world
+$ echo $?
+0
+```
+
+#### H. Variations & Counterexamples
+- **Debugging trace:** `PS4='+${LINENO}: ' bash -x ./deploy.sh` prints each command after expansion with its line number.
+- **Counterexample (forgetting `$0` placeholder with `-c`):**
+  ```bash
+  $ bash -eu -c 'echo "$1"' "hello"
+  bash: line 1: $1: unbound variable   # "hello" was assigned to $0, leaving $1 unset!
+  ```
+
+#### I. Verification & Troubleshooting
+- Check active options: `echo $-` (e.g., `himBHs` means interactive, job control, brace expansion, hashall).
+- Check command resolution order: `type -a ls` reveals if an alias or function is shadowing `/usr/bin/ls`.
+- Syntax-check without executing: `bash -n script.sh`.
+
+#### J. Discovery & Transfer
+- `help set` (builtin docs—much faster than searching `man bash`), `man 1 bash`, `info bash`.
+
+---
+
+### 7.2 Primary Command Pedagogy: `stat`
+
+#### A. Problem & Motivation
+`ls -l` rounds file sizes, truncates timestamps, obscures symlink targets vs. target metadata, and mixes human-friendly formatting that breaks scripts. Engineers need a tool that exposes the kernel's exact `statx(2)` inode structure and `statfs(2)` filesystem metadata deterministically.
+
+#### B. Command Identity
+- **Binary:** `/usr/bin/stat`; package `coreutils` (GNU Coreutils).
+
+#### C. Syntax Grammar
+```text
+stat [OPTION]... FILE...
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+```bash
+stat -L -c '%a %U:%G %i %F %n' /bin/sh
+```
+- `stat`: Invokes `/usr/bin/stat`.
+- `-L` (`--dereference`): Follows symbolic links and reports metadata of the *target* file rather than the symlink itself (without `-L`, `/bin/sh` reports `symbolic link`).
+- `-c '%a %U:%G %i %F %n'`: Custom machine-parseable format string:
+  - `%a`: Octal access rights (e.g., `755`).
+  - `%U:%G`: Owner username and group name.
+  - `%i`: Inode number.
+  - `%F`: File type (`regular file`, `directory`, `symbolic link`).
+  - `%n`: Filename.
+- `/bin/sh`: Target path argument.
+
+#### E. Engineering Decision Analysis
+- **When to use `stat` vs `ls -l`:** Always use `stat -c` in scripts and incident forensics when you need exact octal modes, inode numbers, link counts (`%h`), or nanosecond timestamps (`%y`, `%z`). Use `stat -f` to inspect filesystem block size and free inodes (`%c`, `%d`) on a mountpoint.
+
+#### F. Input/Output Semantics
+- **Input:** One or more positional file/directory paths (does not read paths from `stdin` unless paired with `xargs`).
+- **Output:** Without `-c`, prints a multi-line human report (`Size`, `Blocks`, `IO Block`, `Device`, `Inode`, `Links`, `Access`, `Uid`, `Gid`, `Access/Modify/Change/Birth` timestamps) to `stdout`. Errors go to `stderr`.
+
+#### G. Reproducible Execution & Observation
+```bash
+$ stat -c '%a %U:%G %i %F %n' /bin/sh
+777 root:root 12345 symbolic link /bin/sh
+$ stat -L -c '%a %U:%G %i %F %n' /bin/sh
+755 root:root 67890 regular file /bin/sh
+```
+
+#### H. Variations & Counterexamples
+- **Filesystem inspection:** `stat -f -c '%T %b %f %c %d' /var` shows FS type (`ext2/ext3` for ext4), total blocks, free blocks, total inodes, and free inodes.
+- **Counterexample (BSD/macOS trap):** On macOS/FreeBSD, `stat -f` sets the *format string* and `-c` does not exist. Portable cross-OS scripts must detect OS or avoid `stat -c`.
+
+#### I. Verification & Troubleshooting
+- `stat: cannot statx '/dir/file': Permission denied` → You have `r` or no permissions, but are missing `x` (traverse) on one of the ancestor directories. Verify with `namei -l /dir/file`.
+- Compare `Modify` (`mtime` — file data changed) vs `Change` (`ctime` — inode metadata/permissions/links changed).
+
+#### J. Discovery & Transfer
+- `stat --help`, `man 1 stat`, `man 2 statx`, `info coreutils 'stat invocation'`.
 
 ---
 
 ## 8. Configuration Language: Shell Startup & Environment Files
 
-### 8.1 Purpose & Parser
-Read directly by `bash` (and `pam_env.so` for `/etc/environment`) during session initialization to set `PATH`, `UMASK`, `PS1`, aliases, and functions.
+### 8.1 Problem & Mental Model
 
-### 8.2 Lexical & Syntactic Structure
-- **Line-oriented POSIX shell script** (`/etc/profile`, `/etc/profile.d/*.sh`, `~/.bash_profile`, `~/.bashrc`, `/etc/bash.bashrc` or `/etc/bashrc`):
-  - Comments begin with `#` (outside quotes).
-  - Assignments: `NAME=VALUE` (no spaces around `=`).
-  - Conditionals: `if [ -d "$HOME/bin" ]; then ... fi`.
-- **Key-value environment file** (`/etc/environment`, parsed by `pam_env.so`, **not** by `bash`):
-  - Strictly `KEY=VALUE` or `KEY="VALUE"`; **no** variable expansion (`$PATH`), **no** `export` keyword, **no** shell conditionals.
+When a user logs in over SSH, opens a GUI terminal, or runs a cron job, `bash` needs to know where to find binaries (`$PATH`), what prompt to display (`$PS1`), and what aliases or environment variables to set. Because different invocation contexts have different needs (e.g., a non-interactive `scp` session will break if a startup file prints `"Welcome!"` to `stdout`), Bash splits startup configuration across multiple files based on whether the shell is **login** or **interactive**.
 
-### 8.3 Data Types & Primitives
-All shell variables are strings by default (unless declared with `declare -i` for integer arithmetic or `declare -a` / `declare -A` for indexed/associative arrays). Colon-delimited lists (`PATH=/usr/local/bin:/usr/bin`) are standard for search paths.
-
-### 8.4 Scope & Precedence (Startup Order)
+### 8.2 Startup Precedence & Execution Flow
 
 ```mermaid
 flowchart LR
-    A["Login Shell (-bash)"] --> B["/etc/profile"]
+    A["Login Shell (-bash / bash -l)"] --> B["/etc/profile"]
     B --> C["/etc/profile.d/*.sh"]
     C --> D{"First found in ~:"}
     D --> E["~/.bash_profile"]
@@ -313,18 +403,61 @@ flowchart LR
     J["Interactive Non-Login Shell (bash)"] --> H
 ```
 
-- **Non-interactive shell** (e.g., `bash script.sh`): Reads **none** of the above; only reads the file specified in `$BASH_ENV` if set.
-- **Precedence**: Later assignments overwrite earlier ones; user files (`~/.bashrc`) override system-wide files (`/etc/profile`).
+- **Non-interactive shell** (`bash script.sh`): Reads **none** of the files above; only reads the file named in `$BASH_ENV` if set.
+- **Precedence:** Files sourced later overwrite variables set earlier. User files (`~/.bashrc`) override system-wide files (`/etc/profile`).
 
-### 8.5 Validation & Error Behavior
-- Syntax validation: `bash -n /etc/profile` (parses without executing).
-- **Error behavior**: A syntax error in `/etc/profile` or `~/.bashrc` prints to `stderr` and aborts sourcing that file, potentially leaving `PATH` incomplete, though the login shell still starts (fail-open for interactive recovery). A stray `exit 1` in `~/.bashrc` will immediately terminate SSH/login sessions!
+### 8.3 Character-Level & Semantic-Level Grammar
+
+#### 1. POSIX Shell Startup Files (`/etc/profile`, `/etc/profile.d/*.sh`, `~/.bashrc`, `~/.bash_profile`)
+Parsed directly by `bash` (or `dash` for `/etc/profile` in some minimal login managers—so `/etc/profile.d/*.sh` should stick to POSIX syntax!).
+
+```bash
+# Character-level rules:
+# 1. Comments: '#' starts a comment ONLY at the start of a word (after whitespace/newline).
+# 2. Variable assignment: NAME=VALUE — NO spaces permitted around '='!
+#    Wrong: PATH = "/opt/bin:$PATH"   -> Bash tries to run command 'PATH' with arg '='!
+#    Right: export PATH="/opt/bin:${PATH}"
+# 3. Quoting:
+#    '...' -> literal (no $ expansion)
+#    "..." -> expands $VAR and $(cmd), prevents word splitting
+# 4. Idempotent PATH guard (prevents duplicate entries on nested login shells):
+case ":${PATH}:" in
+    *:"/opt/sea-tools/bin":*) ;;
+    *) export PATH="/opt/sea-tools/bin:${PATH}" ;;
+esac
+```
+
+- **Deconstruction of `case ":${PATH}:" in *:"/opt/sea-tools/bin":*)`:**
+  - Wrapping `${PATH}` in colons (`:${PATH}:`) ensures that a directory at the very beginning or very end of `$PATH` still has colons on both sides, preventing false matches (e.g., `/opt/sea-tools/bin2` matching `/opt/sea-tools/bin`).
+  - `;;` terminates the matching branch (no-op if already present).
+  - `*)` is the wildcard fallback that prepends the directory and `export`s it.
+
+#### 2. PAM Environment File (`/etc/environment`)
+Parsed by `pam_env.so` during PAM session setup—**NOT** by `bash`.
+
+```text
+# Character-level rules for /etc/environment:
+# - Strictly KEY=VALUE or KEY="VALUE" (one per line).
+# - NO 'export' keyword.
+# - NO variable expansion ($PATH is treated as literal characters '$PATH'!).
+# - NO shell conditionals (if/case) or command substitution.
+LANG="en_US.UTF-8"
+HTTP_PROXY="http://proxy.internal:3128"
+```
+
+### 8.4 Validation, Alternatives, and Failure Modes
+
+- **Validation:** Run `bash -n /etc/profile.d/sea-tools.sh` to check syntax without executing.
+- **Alternatives:** For systemd user/system services, `/etc/profile` and `/etc/environment` are **not** read by system services—use `Environment=` or `EnvironmentFile=` in the systemd unit instead.
+- **Failure Modes:**
+  1. **Stray `exit 1` in `~/.bashrc`:** Terminates SSH login sessions immediately after authentication.
+  2. **Printing to `stdout` in `~/.bashrc`:** Breaks `scp`, `sftp`, and `rsync` over SSH because they expect binary protocol frames on `stdout`, not `"Welcome to server!"`. Always guard interactive-only output with `[[ $- == *i* ]] || return`.
 
 ---
 
 ## 9. Installation and Implementation
 
-On any minimal Linux system, `bash` and `coreutils` are part of the base OS image (`Essential: yes` on Debian; `@core` group on RHEL). However, setting up a deterministic, FHS-compliant environment for a custom application or operator account illustrates manual implementation:
+On any minimal Linux system, `bash` and `coreutils` are part of the base OS image (`Essential: yes` on Debian; `@core` group on RHEL). Setting up a deterministic, FHS-compliant environment for a custom tool illustrates manual implementation:
 
 ```bash
 # 1. Create FHS-compliant directories for a custom tool
@@ -426,17 +559,17 @@ findmnt -n -o FSTYPE,OPTIONS /run
 5. **Naming plan:** Working directory `/tmp/sea-lab-b1` (non-persistent scratch) and `/opt/sea-tools/bin` (from Section 9).
 6. **Initial conditions:** Standard unprivileged user account with `sudo` access.
 7. **Tasks:**
-   - **Task A (Expansion order):** Run `N=3; echo {1..$N}` vs `eval echo {1..$N}` vs `seq 1 "$N"`. Document why `{1..$N}` prints literally.
-   - **Task B (Word splitting & quoting):** Create a file named `my report.txt` (`touch "/tmp/sea-lab-b1/my report.txt"`). Run `f="my report.txt"; ls -l $f` vs `ls -l "$f"`.
+   - **Task A (Expansion order):** Run `N=3; echo {1..$N}` vs `seq 1 "$N"`. Document why `{1..$N}` prints literally.
+   - **Task B (Word splitting & quoting):** Create a file named `my report.txt` (`mkdir -p /tmp/sea-lab-b1 && touch "/tmp/sea-lab-b1/my report.txt"`). Run `f="/tmp/sea-lab-b1/my report.txt"; ls -l $f` vs `ls -l "$f"`.
    - **Task C (Inode & stat inspection):** Create `/tmp/sea-lab-b1/orig` and symlink `link -> orig`. Compare `stat link` vs `stat -L link`.
-   - **Task D (Fault injection):** Create `/tmp/sea-lab-b1/broken.sh` with CRLF endings (`printf '#!/bin/bash\r\necho ok\r\n' > broken.sh && chmod +x broken.sh`) and execute `./broken.sh`.
+   - **Task D (Fault injection):** Create `/tmp/sea-lab-b1/broken.sh` with CRLF endings (`printf '#!/bin/bash\r\necho ok\r\n' > /tmp/sea-lab-b1/broken.sh && chmod +x /tmp/sea-lab-b1/broken.sh`) and execute `/tmp/sea-lab-b1/broken.sh`.
 8. **Expected behavior:** Task A prints `{1..3}` literally on the first command. Task B fails on unquoted `$f` with two `No such file` errors. Task C shows `symbolic link` for `stat link` and `regular file` for `stat -L link`. Task D fails with `bad interpreter`.
 9. **Verification commands & expected outputs:**
    - `stat -c '%F %i' /tmp/sea-lab-b1/link` -> `symbolic link <inode1>`
    - `stat -L -c '%F %i' /tmp/sea-lab-b1/link` -> `regular file <inode2>`
 10. **Failure scenarios (Fault Injection):**
     - Fault 1: `chmod -x /tmp/sea-lab-b1/broken.sh` -> observe exit code `126`.
-    - Fault 2: Prefix `PATH="/nonexistent:$PATH"` or clear `PATH=""` and invoke `ls` -> observe exit code `127`.
+    - Fault 2: Run `(PATH="/nonexistent"; ls)` -> observe exit code `127`.
     - Fault 3: Remove `x` bit from `/tmp/sea-lab-b1` (`chmod 644 /tmp/sea-lab-b1`) while keeping `r`, then run `ls -l /tmp/sea-lab-b1` -> observe `?????????` metadata failure.
 11. **Systematic troubleshooting guide:** Apply the 10-step method (Section 11): check `$?`, run `file` / `od -c`, run `stat` on parent directory, inspect `$PATH`.
 12. **Cleanup and recovery:** `chmod 755 /tmp/sea-lab-b1 && rm -rf /tmp/sea-lab-b1`.
@@ -452,7 +585,7 @@ findmnt -n -o FSTYPE,OPTIONS /run
 | **Level 2 (Comprehension)** | Why must `cd` and `export` be implemented as shell builtins rather than external binaries in `/usr/bin`? | External binaries run in a forked child process; a child cannot mutate its parent shell's working directory or `environ`. |
 | **Level 3 (Application)** | Write a safe Bash loop over all `.log` files in `/var/log` that handles filenames containing spaces and leading dashes. | `for f in /var/log/*.log; do [ -e "$f" ] || continue; stat -- "$f"; done` |
 | **Level 4 (Analysis)** | A script fails with `126` when invoked as `./deploy.sh`, even though `ls -l` shows `-rwxr-xr-x`. What are two possible root causes? | (1) Filesystem is mounted `noexec` (`findmnt -T .`); (2) ELF interpreter or shebang target is inaccessible/corrupt, or CRLF endings. |
-| **Level 5 (Synthesis)** | Design a shell startup and `/opt` deployment layout for a multi-tenant Debian + RHEL fleet that guarantees scripts work identically regardless of `/bin/sh` differences. | Explicit `#!/usr/bin/env bash` shebangs, `set -euo pipefail`, `/etc/profile.d/*.sh` drop-ins (not editing `/etc/profile` directly), and `/opt/<app>` + `/etc/<app>` + `/var/log/<app>` FHS separation. |
+| **Level 5 (Synthesis)** | Design a shell startup and `/opt` deployment layout for a multi-tenant Debian + RHEL fleet that guarantees scripts work identically regardless of `/bin/sh` differences. | Explicit `#!/usr/bin/env bash` shebangs, `set -euo pipefail`, `/etc/profile.d/*.sh` drop-ins (POSIX-safe with idempotent `case` PATH guard, not editing `/etc/profile` directly), and `/opt/<app>` + `/etc/<app>` + `/var/log/<app>` FHS separation. |
 
 ---
 

@@ -18,6 +18,16 @@ Running a few containers on a single host with `podman` or `docker` is straightf
 
 **Kubernetes (K8s)** solves these problems using a **declarative control-loop architecture**: operators declare *desired state* (YAML/JSON manifests), and distributed controllers continuously reconcile *actual state* toward *desired state*.
 
+### 1.2 Engineering Trade-off: Kubernetes vs. Single-Host Podman / Systemd
+| Dimension | Single-Host Podman (`Quadlet` + `systemd`) | Kubernetes (`kube-apiserver` + `etcd` + CNI) |
+| :--- | :--- | :--- |
+| **Operational Complexity** | **Minimal**: 1 host, native `systemd` units, `journalctl`, no control plane | **High**: `etcd` Raft quorum, CNI overlays, CoreDNS, RBAC, TLS rotation, ingress |
+| **Failure Domain** | Single host (host reboot = downtime unless HA pair) | Multi-node automatic rescheduling & rolling updates |
+| **Resource Overhead** | Near zero (~10 MB for `conmon`) | Control plane + `kubelet` + CNI + CoreDNS consume several GiB RAM |
+| **Best Use Case** | 1–20 services on 1–2 servers, edge appliances, small teams | Multi-node clusters, dynamic autoscaling, multi-team platform engineering |
+
+**Rule of Thumb**: Never adopt Kubernetes just to run 5 containers on a single VM—`podman` + `systemd` Quadlets (or `docker compose`) delivers 95% of the reliability at 5% of the operational cost. Adopt Kubernetes when you genuinely need multi-node scheduling, automated failover, or standardized multi-team APIs.
+
 ---
 
 ## 2. History and Terminology
@@ -39,17 +49,23 @@ Running a few containers on a single host with `podman` or `docker` is straightf
 ## 3. Fundamentals
 
 ### 3.1 Declarative State & Level-Triggered Reconciliation
-Instead of imperative scripts ("start 3 containers on node-2"), Kubernetes uses **level-triggered reconciliation**:
-1. User submits a `Deployment` (`replicas: 3`) to `kube-apiserver`, which persists it in `etcd`.
-2. `Deployment` controller notices no `ReplicaSet` exists → creates a `ReplicaSet` (`replicas: 3`).
-3. `ReplicaSet` controller notices 0 Pods match its label selector → creates 3 `Pod` objects with `spec.nodeName` unset.
-4. `kube-scheduler` watches for unscheduled Pods → binds each Pod to a suitable Node (`spec.nodeName = worker-1`).
-5. `kubelet` on `worker-1` watches for Pods assigned to `worker-1` → pulls images via CRI and starts containers.
+- **Problem**: Edge-triggered scripts ("when event X happens, run command Y") miss state changes if a network packet drops or a controller restarts mid-operation.
+- **Mental Model**: A **thermostat** (level-triggered). It does not care *why* the room is cold; it continuously compares `actual_temp` against `desired_temp` and acts until they match.
+- **Mechanism**:
+  1. User submits a `Deployment` (`replicas: 3`) to `kube-apiserver`, which persists it in `etcd`.
+  2. `Deployment` controller notices no `ReplicaSet` exists → creates a `ReplicaSet` (`replicas: 3`).
+  3. `ReplicaSet` controller notices 0 Pods match its label selector → creates 3 `Pod` objects with `spec.nodeName` unset.
+  4. `kube-scheduler` watches for unscheduled Pods → binds each Pod to a suitable Node (`spec.nodeName = worker-1`).
+  5. `kubelet` on `worker-1` watches for Pods assigned to `worker-1` → pulls images via CRI and starts containers.
+- **Failure Mode (Orphaned Pods / Selector Mismatch)**: If a `Deployment`'s `spec.selector.matchLabels` does not match `spec.template.metadata.labels`, the API server rejects it (`422`); if a `Service`'s `selector` mismatches Pod labels, the `Service` creates an empty `EndpointSlice` and drops all traffic.
 
 ### 3.2 The Pod Network Model
-Every Pod receives its own unique IP address routable across the entire cluster **without NAT** between Pods:
-- All containers inside a Pod share `localhost` (`127.0.0.1`) via a hidden **`pause` (infra) container** that holds the Pod's `net` and `ipc` namespaces open.
-- Every Pod on any node can reach any other Pod by IP directly (enforced by the CNI plugin).
+- **Problem**: On a single host, containers use `localhost` or port mapping (`-p 8080:80`). Across 50 nodes, port collisions make static host-port mapping unmanageable.
+- **Mental Model**: Every Pod is treated like a **tiny virtual host** with its own unique routable IP address, and all containers inside that Pod share the same NIC (`eth0`) and `127.0.0.1` loopback.
+- **Mechanism**:
+  - All containers inside a Pod share `localhost` (`127.0.0.1`) via a hidden **`pause` (infra) container** that holds the Pod's `net` and `ipc` namespaces open.
+  - Every Pod on any node can reach any other Pod by IP directly without NAT (enforced by the CNI plugin).
+- **Failure Mode**: Two containers in the *same* Pod cannot bind the same port (e.g., `8080`) because they share one network namespace—one will crash with `Address already in use`.
 
 ---
 
@@ -113,9 +129,11 @@ Because Pods are ephemeral, a **Service** provides a stable virtual IP (`Cluster
 
 ---
 
-## 7. Command-Line Interface
+## 7. Command-Line Interface (13-Dimension Reference + 10-Part Pedagogy)
 
-### 7.1 `kubectl` — 13-Dimension Analysis
+### 7.1 `kubectl`
+
+#### 13-Dimension Quick Reference
 1. **Binary identity**: `/usr/bin/kubectl` (or `/usr/local/bin/kubectl`), provided by the `kubectl` package from `pkgs.k8s.io`.
 2. **Purpose & problem solved**: Primary CLI client for inspecting, applying, debugging, and managing Kubernetes API objects via `kube-apiserver` REST calls.
 3. **Syntax grammar**: `kubectl [flags] <verb> <resource-type> [resource-name] [flags]` (e.g., `kubectl -n prod get pods -o wide`).
@@ -136,12 +154,46 @@ Because Pods are ephemeral, a **Service** provides a stable virtual IP (`Cluster
 12. **Discovery**: `kubectl --help`, `kubectl explain <resource>.spec`, `kubectl api-resources`.
 13. **Distribution/version notes**: `kubectl` is skew-supported within ±1 minor version of `kube-apiserver`.
 
+#### 10-Part Command Pedagogy: `kubectl`
+- **A. Problem & Motivation**: Applying unvalidated YAML directly to a production cluster risks overwriting fields owned by HPA/controllers or failing mid-deploy due to RBAC/admission webhook rejections. `kubectl apply --server-side --dry-run=server` validates the full API pipeline safely before persisting to `etcd`.
+- **B. Command Identity**: `/usr/bin/kubectl` (Go binary, package `kubectl`).
+- **C. Syntax Grammar**: `kubectl [-n <ns>] <verb> <-f file | resource [name]> [flags]`
+- **D. Token-by-Token Explanation**:
+  ```bash
+  kubectl -n prod apply --server-side --dry-run=server -f deployment.yaml
+  ```
+  - `-n prod` — Targets the `prod` namespace (overrides current context default namespace).
+  - `apply` — Declaratively creates or patches resources (unlike `create`, which fails if the object already exists).
+  - `--server-side` — Delegates field-ownership tracking (`managedFields`) to `kube-apiserver` instead of storing a giant `last-applied-configuration` annotation on the client.
+  - `--dry-run=server` — Sends the request through `kube-apiserver` authn, RBAC, OpenAPI validation, and admission webhooks, **without** writing to `etcd`.
+  - `-f deployment.yaml` — Reads YAML/JSON manifest(s) from file (or `-f -` for `stdin`).
+- **E. Engineering Decision Analysis**: Prefer `--dry-run=server` over `--dry-run=client` in CI/CD because `client` dry-run skips RBAC checks and mutating/validating admission webhooks (e.g., Pod Security Standards).
+- **F. Input/Output Semantics**: Reads `~/.kube/config` (or `$KUBECONFIG`) and `deployment.yaml`; issues HTTPS `PATCH` to `/apis/apps/v1/namespaces/prod/deployments/...`; prints `deployment.apps/web-api serverside-applied (server dry run)` to `stdout`.
+- **G. Reproducible Execution & Observation**:
+  ```bash
+  kubectl -n prod get pods -l app=web-api -o wide
+  kubectl -n prod rollout status deployment/web-api --timeout=60s
+  ```
+- **H. Variations & Counterexamples**:
+  - *Variation*: `kubectl diff -f deployment.yaml` shows a unified diff between live cluster state and your local YAML before applying.
+  - *Counterexample*: Running `kubectl apply` on a `Deployment` without `-n prod` when the YAML omits `metadata.namespace` deploys it into `default` (or whatever namespace your current `kubectx` points to!).
+- **I. Verification & Troubleshooting**: Use `kubectl get events -n prod --sort-by='.lastTimestamp'` and `kubectl describe pod <name>` when a Pod stays `Pending` or `CrashLoopBackOff`.
+- **J. Discovery & Transfer**: `kubectl explain deployment.spec.strategy`, `kubectl api-resources --namespaced=true`.
+
 ---
 
 ## 8. Configuration Language (Kubernetes YAML Manifests)
 
-### 8.1 Parser, Structure, and Validation
+### 8.1 Character-Level and Semantic Mechanics
 - **Parser**: `kube-apiserver` deserializes YAML/JSON into strongly typed Go structs (`Group/Version/Kind`), validates against OpenAPI v3 schemas, and runs **Server-Side Apply** (`kubectl apply --server-side`) field-ownership tracking.
+
+| Construct | Character-Level Mechanics | Semantic Effect & Pitfalls |
+| :--- | :--- | :--- |
+| **`---` (Document Separator)** | Three hyphens on their own line (`---`) between manifests in one file. | Allows bundling `Deployment`, `Service`, and `ConfigMap` in one `app.yaml` file processed sequentially by `kubectl apply -f app.yaml`. |
+| **`- name: api` (List item)** | Hyphen + space at the exact indentation of the list under `containers:`. | Every field belonging to that container (`image:`, `ports:`, `resources:`) must align with `name:`, **not** `-`. |
+| **`"100m"` / `"128Mi"` (Quantities)** | Quoted strings for CPU millicores (`100m` = 0.1 vCPU) and binary memory (`128Mi` = $128 \times 2^{20}$ bytes). | `128M` (decimal megabytes) != `128Mi` (mebibytes). Also, `env:` values like `value: "8080"` **must** be quoted strings (`"8080"`), whereas `containerPort: 8080` **must** be an unquoted integer! |
+| **`selector.matchLabels` vs `template.metadata.labels`** | Key-value pairs under two different blocks in a `Deployment`. | `selector.matchLabels` must be a **subset** of `template.metadata.labels`, otherwise `kube-apiserver` rejects the `Deployment` with `422 Unprocessable Entity`. |
+
 - **Top-level fields**: Every resource requires `apiVersion`, `kind`, `metadata` (`name`, `namespace`, `labels`, `annotations`), and `spec` (desired state). `status` is populated exclusively by controllers.
 - **Validation**: `kubectl apply --dry-run=server -f app.yaml` validates schema, RBAC, and admission webhooks without modifying cluster state.
 - **Error behavior**: Fail-closed per resource; an invalid field rejects the HTTP request (`422 Unprocessable Entity`).

@@ -1,6 +1,6 @@
 # B4: Boot Architecture, Systemd, Resource Isolation, and Kernel Security
 
-> **Module Status:** `Drafting` | **Domain:** B — Linux Fundamentals and Kernel Internals | **Prerequisites:** B1, B2, B3
+> **Module Status:** `Published` | **Domain:** B — Linux Fundamentals and Kernel Internals | **Prerequisites:** B1, B2, B3
 
 ---
 
@@ -52,6 +52,7 @@ flowchart LR
     E --> F["6. systemd Targets\n(local-fs -> sysinit -> basic -> multi-user)"]
 ```
 
+- **Why `initramfs` Exists:** The Linux kernel binary (`vmlinuz`) cannot include every RAID, NVMe, LUKS, and filesystem driver built-in without bloating RAM. `initramfs` is a tiny early-userspace root containing just the modules and tools (`cryptsetup`, `lvm`) needed to unlock and mount the real `/`, after which `switch_root` replaces it and executes PID 1.
 - **Debian/Ubuntu vs. RHEL `initramfs` Generators:**
   - **Debian/Ubuntu:** `update-initramfs -u -k all` (from `initramfs-tools`), configured in `/etc/initramfs-tools/`.
   - **RHEL/Rocky/AlmaLinux:** `dracut -f --regenerate-all` (from `dracut`), configured in `/etc/dracut.conf.d/*.conf`.
@@ -70,16 +71,16 @@ flowchart LR
 
 ### 3.3 Resource Limits: `ulimit` vs. cgroups v2
 
-- **`ulimit` (`setrlimit(2)` / `/etc/security/limits.conf`):** Per-**process** limits inherited across `fork()` (e.g., `nofile` open FDs, `nproc` processes, `memlock`, `core`). Note: `systemd` services **ignore** `/etc/security/limits.conf`—you must set `LimitNOFILE=`, `LimitNPROC=` in the unit file!
+- **`ulimit` (`setrlimit(2)` / `/etc/security/limits.conf`):** Per-**process** limits inherited across `fork()` (e.g., `nofile` open FDs, `nproc` processes, `memlock`, `core`). Note: `systemd` system services **ignore** `/etc/security/limits.conf`—you must set `LimitNOFILE=`, `LimitNPROC=` in the unit file!
 - **cgroups v2 (`/sys/fs/cgroup`):** Per-**group** (entire service slice, including all forked workers) accounting and hard enforcement (`MemoryMax=`, `CPUQuota=`, `TasksMax=`).
 
-### 3.4 SELinux vs. AppArmor
+### 3.4 SELinux vs. AppArmor (Engineering Trade-offs)
 
-| Feature | SELinux (RHEL / Rocky / AlmaLinux) | AppArmor (Debian / Ubuntu) |
+| Dimension | SELinux (RHEL / Rocky / AlmaLinux) | AppArmor (Debian / Ubuntu) |
 | :--- | :--- | :--- |
 | **Labeling Model** | **Inode-based** security contexts (`user:role:type:level`, e.g., `httpd_t` accessing `httpd_sys_content_t`). | **Pathname-based** profiles (`/etc/apparmor.d/usr.sbin.nginx`). |
 | **Enforcement Modes** | `Enforcing`, `Permissive`, `Disabled` (`getenforce`, `setenforce 0`). | `Enforce`, `Complain`, `Unconfined` (`aa-status`, `aa-complain`). |
-| **Common Pitfall** | Moving (`mv`) a file preserves its old SELinux label; copying (`cp`) inherits destination's label (`restorecon -Rv` fixes it). | Symlinks or hard links outside profile paths; `aa-logprof` updates profiles. |
+| **Engineering Trade-off** | **Pros:** Survives hard links, symlinks, and directory renames because policy binds to the inode. **Cons:** Moving (`mv`) a file preserves its old label (causing `403` errors until `restorecon -Rv` runs); steeper policy authoring curve. | **Pros:** Human-readable path rules; easy to learn and generate (`aa-logprof`). **Cons:** Hard links or bind-mounts outside profiled paths can bypass path-based assumptions. |
 
 ---
 
@@ -100,11 +101,14 @@ flowchart TB
 
 ## 5. Internal Mechanisms
 
-### 5.1 `systemd` Dependency & Activation Lifecycle
+### 5.1 `systemd` Dependency, Activation, and Restart Lifecycle
 - **Ordering (`Before=`, `After=`) vs. Requirement (`Requires=`, `Wants=`, `BindsTo=`):**
   - `Wants=network-online.target` pulls in the target, **without** failing if it fails; `Requires=` fails the dependent unit if the dependency fails.
   - **Crucial rule:** `Wants=`/`Requires=` do **not** imply ordering! Without `After=`, `systemd` starts both units in parallel.
 - **Socket Activation:** `systemd` binds the listening socket (e.g., `0.0.0.0:80`) at boot via `.socket`, holds incoming connections in the kernel backlog, and spawns `.service` on-demand when the first packet arrives—passing the pre-opened socket FD (`SD_LISTEN_FDS_START = 3`).
+- **Engineering Trade-off (`Restart=always` vs. `Restart=on-failure`):**
+  - `Restart=on-failure` restarts the daemon on non-zero exit codes, uncaught signals (`SIGKILL`/`SIGSEGV`), or watchdog timeouts—while respecting clean `exit 0` and manual `systemctl stop`.
+  - `Restart=always` restarts even on `exit 0`. Use `always` only for stateless supervisors that must never exit; otherwise, pair with `StartLimitIntervalSec=` / `StartLimitBurst=` to prevent tight CPU-burning crash loops.
 
 ### 5.2 eBPF Verification & Execution
 1. Userspace loader compiles C → eBPF bytecode and calls `bpf(BPF_PROG_LOAD, ...)`.
@@ -122,86 +126,216 @@ flowchart TB
 
 ## 7. Command-Line Interface
 
-### 7.1 `systemctl` (Control `systemd` Manager)
+### 7.0 13-Dimension Quick-Reference Summary
 
-1. **Binary identity**: `/usr/bin/systemctl`; package `systemd`.
-2. **Purpose & problem solved**: Manages `systemd` units, targets, cgroup slices, and boot state over D-Bus (`/run/systemd/private`).
-3. **Syntax grammar**: `systemctl [OPTIONS...] COMMAND [UNIT...]`
-4. **Options & modifiers**:
-   - `start` / `stop` / `restart` / `reload` / `status`: Runtime control.
-   - `enable [--now]` / `disable`: Manage `[Install]` symlinks in `/etc/systemd/system/`.
-   - `mask` / `unmask`: Symlink unit to `/dev/null` (prevents manual *and* dependency startup).
-   - `daemon-reload`: Re-parse unit files after edits.
-   - `edit <unit>` / `cat <unit>` / `show <unit>`: Create drop-in overrides (`override.conf`) / view merged unit / dump all properties.
-   - `list-units --failed` / `list-dependencies <unit>`.
-5. **Input**: Unit names (`.service` suffix optional), D-Bus responses.
-6. **Output**: Human status + recent journal lines (`status`), or key=value (`show`).
-7. **Side effects**: Starts/stops cgroups, creates/removes `/etc/systemd/system/` symlinks, mutates PID 1 state.
-8. **Permissions**: Read-only queries (`status`, `cat`, `show`) work unprivileged; state mutations require `root` (or `polkit` authorization).
-9. **Exit status**: `0` on success/active; `3` on `status`/`is-active` when inactive; `4` if unit not found.
-10. **Verification**: `systemctl is-active <unit>`, `systemctl is-enabled <unit>`, `systemd-analyze verify <unit>`.
-11. **Error diagnosis**: `Unit foo.service is masked` -> symlinked to `/dev/null`; `Failed with result 'exit-code'` -> check `journalctl -u foo.service`.
-12. **Discovery**: `man 1 systemctl`, `man 5 systemd.unit`, `man 5 systemd.service`.
-13. **Distribution/version notes**: Identical upstream tool across Debian and RHEL; `systemd-analyze security <unit>` scores unit sandboxing.
+| Dimension | `systemctl` | `journalctl` | `sysctl` |
+| :--- | :--- | :--- | :--- |
+| **1. Binary Identity** | `/usr/bin/systemctl`; pkg `systemd` | `/usr/bin/journalctl`; pkg `systemd` | `/usr/sbin/sysctl`; `procps`/`procps-ng` |
+| **2. Purpose** | Manage `systemd` units, targets, & cgroups | Query indexed binary logs from `journald` | Read/write kernel runtime tunables (`/proc/sys`) |
+| **3. Syntax** | `systemctl [OPTIONS...] COMMAND [UNIT...]` | `journalctl [OPTIONS...] [MATCHES...]` | `sysctl [options] [key[=value]] ...` |
+| **4. Key Options** | `start`, `stop`, `enable --now`, `mask`, `edit`, `cat` | `-u`, `-b [0\|-1]`, `-p err`, `-f`, `-k`, `-o json` | `-a`, `-w key=val`, `-p [file]`, `--system` |
+| **5. Input** | Unit names (`.service` optional), D-Bus | Binary journals + matches (`_PID=`, `_UID=`) | Dotted keys (`net.ipv4.ip_forward`) |
+| **6. Output** | Human status + journal tail, or `key=value` | Paginated text or JSON to `stdout` | `key = value` to `stdout`; `stderr` on error |
+| **7. Side Effects** | Starts/stops cgroups, creates/removes symlinks | Read-only (except `--vacuum-*`, `--rotate`) | Immediately alters kernel subsystem behavior |
+| **8. Permissions** | Queries: any user; mutations: `root`/`polkit` | `root` or `systemd-journal`/`adm` for all logs | Reads: any user; writes: `root` (`CAP_SYS_ADMIN`) |
+| **9. Exit Codes** | `0` active/OK; `3` inactive; `4` not found | `0` OK; `1` error | `0` OK; non-zero if key missing/denied |
+| **10. Verification** | `is-active`, `is-enabled`, `systemd-analyze verify` | `journalctl --disk-usage`, `--verify` | `sysctl <key>`, `cat /proc/sys/<path>` |
+| **11. Error Diagnosis** | `masked` = `/dev/null` symlink; `203/EXEC` | `No entries` for `-b -1` = volatile storage | `No such file` = kernel module not loaded yet |
+| **12. Discovery** | `man 1 systemctl`, `man 5 systemd.unit` | `man 1 journalctl`, `man 7 systemd.journal-fields` | `man 8 sysctl`, `man 5 sysctl.d` |
+| **13. Distro Notes** | Identical upstream tool on Debian and RHEL | Debian/RHEL 9 persist `/var/log/journal` | `/etc/sysctl.conf` deprecated for `/etc/sysctl.d/` |
 
-### 7.2 `journalctl` (Query `systemd-journald` Logs)
+---
 
-1. **Binary identity**: `/usr/bin/journalctl`; package `systemd`.
-2. **Purpose & problem solved**: Queries indexed, structured binary logs from `/run/log/journal` (volatile) and `/var/log/journal` (persistent).
-3. **Syntax grammar**: `journalctl [OPTIONS...] [MATCHES...]`
-4. **Options & modifiers**:
-   - `-u <unit>`: Filter by `_SYSTEMD_UNIT`.
-   - `-b [0|-1]`: Current boot (`0`) or previous boot (`-1`, requires persistent storage).
-   - `-p err` (or `0..7`): Filter by syslog priority (`emerg`..`debug`).
-   - `-f`: Follow live tail.
-   - `-k`: Kernel messages only (`dmesg`).
-   - `--since "10 minutes ago"` / `--until "2026-01-01 12:00"`.
-   - `-o json-pretty` / `-o short-iso`: Output format (`json` exposes all structured fields like `_PID`, `_UID`, `_COMM`).
-5. **Input**: Binary journal files + filter matches (`_PID=1234`, `SYSLOG_IDENTIFIER=sshd`).
-6. **Output**: Paginated text or JSON to `stdout`.
-7. **Side effects**: Read-only (except `--vacuum-size=`, `--vacuum-time=`, `--rotate` which prune old journals).
-8. **Permissions**: `root`, or members of `systemd-journal` (and `adm` on Debian/Ubuntu) can read all logs; unprivileged users see only their own UID's logs.
-9. **Exit status**: `0` on success; `1` on error.
-10. **Verification**: `journalctl --disk-usage`, `journalctl --verify` (checks cryptographic/CRC integrity).
-11. **Error diagnosis**: `No entries` for `-b -1` -> `/var/log/journal` directory does not exist (volatile logging only).
-12. **Discovery**: `man 1 journalctl`, `man 7 systemd.journal-fields`.
-13. **Distribution/version notes**: Debian/Ubuntu creates `/var/log/journal` by default on modern releases; RHEL 9 also persists by default (`Storage=auto`).
+### 7.1 Primary Command Pedagogy: `systemctl`
 
-### 7.3 `sysctl` (Configure Kernel Parameters at Runtime)
+#### A. Problem & Motivation
+Managing background daemons manually with PID files and SysV shell scripts leads to orphaned worker processes, race conditions on boot, and inconsistent overrides when package upgrades overwrite vendor scripts. `systemctl` controls PID 1 (`systemd`) over D-Bus (`/run/systemd/private`) to manage unit lifecycles, cgroup slices, and non-destructive drop-in overrides.
 
-1. **Binary identity**: `/usr/sbin/sysctl`; package `procps` (Debian) / `procps-ng` (RHEL).
-2. **Purpose & problem solved**: Reads and modifies kernel runtime tunable parameters exposed under `/proc/sys/`.
-3. **Syntax grammar**: `sysctl [options] [variable[=value]] ...`
-4. **Options & modifiers**:
-   - `-a`: Display all readable kernel parameters.
-   - `-w key=value`: Write parameter at runtime (non-persistent).
-   - `-p [file]`: Load settings from file (default `/etc/sysctl.conf`).
-   - `--system`: Load all `/etc/sysctl.d/*.conf`, `/run/sysctl.d/*.conf`, `/usr/lib/sysctl.d/*.conf` in standard precedence order.
-5. **Input**: Dotted key names (`net.ipv4.ip_forward` -> `/proc/sys/net/ipv4/ip_forward`).
-6. **Output**: `key = value` to `stdout`; `stderr` on unknown key or permission error.
-7. **Side effects**: Immediately alters kernel subsystem behavior (networking, VM, FS, security).
-8. **Permissions**: Reading most keys works unprivileged; writing requires `root` (`CAP_SYS_ADMIN` / `CAP_NET_ADMIN`).
-9. **Exit status**: `0` on success; non-zero if key missing or write denied.
-10. **Verification**: `sysctl <key>` or `cat /proc/sys/<path>`.
-11. **Error diagnosis**: `sysctl: cannot stat /proc/sys/net/bridge/...: No such file or directory` -> kernel module (`br_netfilter`) is not loaded yet!
-12. **Discovery**: `man 8 sysctl`, `man 5 sysctl.d`, kernel `Documentation/admin-guide/sysctl/`.
-13. **Distribution/version notes**: Both Debian 12+ and RHEL 9 deprecate `/etc/sysctl.conf` in favor of `/etc/sysctl.d/99-*.conf` applied by `systemd-sysctl.service`.
+#### B. Command Identity
+- **Binary:** `/usr/bin/systemctl`; package `systemd`.
+
+#### C. Syntax Grammar
+```text
+systemctl [OPTIONS...] COMMAND [UNIT...]
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+```bash
+sudo systemctl enable --now sea-worker.service
+```
+- `sudo`: Elevates to `root` to mutate PID 1 state and create `/etc/systemd/system/` symlinks.
+- `systemctl`: Invokes `/usr/bin/systemctl`.
+- `enable`: Reads the unit's `[Install]` section (`WantedBy=multi-user.target`) and creates a symlink in `/etc/systemd/system/multi-user.target.wants/sea-worker.service` so it starts on future boots.
+- `--now`: Immediately starts the unit in the current session (combines `enable` + `start` into one atomic operator action).
+- `sea-worker.service`: Target unit name (`.service` suffix is optional for service units, required for `.socket`/`.timer`).
+
+#### E. Engineering Decision Analysis
+- **`systemctl edit` vs. editing `/usr/lib/systemd/system/`:** Never edit vendor unit files in `/usr/lib/systemd/system/`—package updates silently overwrite them. Use `sudo systemctl edit <unit>` to create a drop-in `/etc/systemd/system/<unit>.d/override.conf` that survives upgrades.
+- **`disable` vs. `mask`:** `disable` only removes `[Install]` boot symlinks; another unit's `Wants=`/`Requires=` can still start it. `mask` symlinks the unit to `/dev/null`, blocking *all* manual and dependency startups.
+
+#### F. Input/Output Semantics
+- **Input:** Unit names and D-Bus messages from `systemd`.
+- **Output:** `status` prints cgroup PIDs, memory/CPU usage, and recent `journald` lines; `show` prints machine-parseable `Key=Value` properties.
+
+#### G. Reproducible Execution & Observation
+```bash
+$ systemctl is-enabled sea-worker.service
+enabled
+$ systemctl is-active sea-worker.service
+active
+```
+
+#### H. Variations & Counterexamples
+- **Inspect merged effective unit:** `systemctl cat sea-worker.service`.
+- **Find failed units:** `systemctl --failed`.
+- **Counterexample (forgetting `daemon-reload`):** Editing a `.service` file on disk without running `sudo systemctl daemon-reload` causes `systemctl restart` to keep running the *old* in-memory unit definition (`Warning: The unit file... changed on disk`).
+
+#### I. Verification & Troubleshooting
+- Validate unit syntax before starting: `sudo systemd-analyze verify /etc/systemd/system/sea-worker.service`.
+- `status=203/EXEC`: Binary in `ExecStart=` is missing, lacks `+x`, has a bad shebang, or is blocked by SELinux/AppArmor.
+
+#### J. Discovery & Transfer
+- `man 1 systemctl`, `man 5 systemd.unit`, `man 5 systemd.service`, `man 5 systemd.exec`.
+
+---
+
+### 7.2 Primary Command Pedagogy: `journalctl`
+
+#### A. Problem & Motivation
+Traditional `/var/log/messages` text logs lose structured metadata (exact PID, UID, cgroup unit, boot ID) and require fragile `grep`/`awk` pipelines across rotated `.gz` files. `journalctl` queries `systemd-journald`'s indexed binary logs by unit, boot, priority, and kernel fields in milliseconds.
+
+#### B. Command Identity
+- **Binary:** `/usr/bin/journalctl`; package `systemd`.
+
+#### C. Syntax Grammar
+```text
+journalctl [OPTIONS...] [MATCHES...]
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+```bash
+journalctl -u sshd.service -b -1 -p err -o json-pretty
+```
+- `journalctl`: Invokes `/usr/bin/journalctl`.
+- `-u sshd.service`: Filters for `_SYSTEMD_UNIT=sshd.service` (includes kernel/cgroup logs attributed to that unit).
+- `-b -1`: Restricts output to the **previous boot** (`0` = current boot, `-1` = previous boot; requires persistent `/var/log/journal/`).
+- `-p err`: Filters by syslog priority `err` (`3`) and higher (`emerg` `0`, `alert` `1`, `crit` `2`, `err` `3`).
+- `-o json-pretty`: Formats each log entry as pretty-printed JSON, exposing hidden fields like `_PID`, `_UID`, `_COMM`, and `_BOOT_ID`.
+
+#### E. Engineering Decision Analysis
+- **When to use `journalctl` vs `/var/log/*`:** Use `journalctl` for unit-scoped troubleshooting, boot-scoped forensics (`-b -1`), and kernel ring buffer correlation (`-k`). Export to `rsyslog` or a SIEM/log shipper when centralized off-host retention is required.
+
+#### F. Input/Output Semantics
+- **Input:** Indexed binary files in `/run/log/journal/` (volatile) and `/var/log/journal/` (persistent).
+- **Output:** Paginated text or JSON to `stdout` (add `--no-pager` in scripts).
+
+#### G. Reproducible Execution & Observation
+```bash
+$ journalctl -u systemd-journald -n 2 --no-pager -o short-iso
+2026-11-29T09:00:01+0700 host systemd-journald[512]: Runtime Journal (/run/log/journal/...) is 8.0M, max 128.0M.
+```
+
+#### H. Variations & Counterexamples
+- **Live tail:** `journalctl -u nginx -f`.
+- **Kernel messages only (replaces `dmesg`):** `journalctl -k -b 0`.
+- **Counterexample (`-b -1` returns `No entries`):** `/var/log/journal` does not exist (logs were stored only in `/run/log/journal` `tmpfs` and lost on reboot). Create `/var/log/journal` or set `Storage=persistent` in `journald.conf`.
+
+#### I. Verification & Troubleshooting
+- Check disk usage and integrity: `journalctl --disk-usage` and `sudo journalctl --verify`.
+- Prune oversized logs safely: `sudo journalctl --vacuum-size=500M`.
+
+#### J. Discovery & Transfer
+- `man 1 journalctl`, `man 7 systemd.journal-fields`, `man 5 journald.conf`.
+
+---
+
+### 7.3 Primary Command Pedagogy: `sysctl`
+
+#### A. Problem & Motivation
+Administrators frequently need to tune kernel networking, virtual memory, and security behavior (e.g., enabling IP forwarding for a router/container host or restricting kernel pointer leaks) without recompiling the kernel or rebooting. `sysctl` reads and writes `/proc/sys/` tunables at runtime and applies persistent `/etc/sysctl.d/*.conf` profiles.
+
+#### B. Command Identity
+- **Binary:** `/usr/sbin/sysctl`; package `procps` (Debian/Ubuntu) or `procps-ng` (RHEL-family).
+
+#### C. Syntax Grammar
+```text
+sysctl [options] [variable[=value]] ...
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+```bash
+sudo sysctl --system
+```
+- `sudo`: Elevates to `root` (`CAP_SYS_ADMIN`/`CAP_NET_ADMIN` required to write `/proc/sys/`).
+- `sysctl`: Invokes `/usr/sbin/sysctl`.
+- `--system`: Loads and applies all `.conf` files across `/etc/sysctl.d/*.conf`, `/run/sysctl.d/*.conf`, `/usr/local/lib/sysctl.d/*.conf`, `/usr/lib/sysctl.d/*.conf`, and `/etc/sysctl.conf` in standard lexical precedence order (matching `systemd-sysctl.service` at boot).
+
+#### E. Engineering Decision Analysis
+- **`sysctl -w` vs `/etc/sysctl.d/99-*.conf` + `--system`:** `sysctl -w key=val` takes effect immediately but **vanishes on reboot**. Always test with `-w`, then persist in `/etc/sysctl.d/99-custom.conf` and apply with `sysctl --system` so boot behavior is verified immediately.
+
+#### F. Input/Output Semantics
+- **Input:** Dotted key names (`net.ipv4.ip_forward` maps directly to `/proc/sys/net/ipv4/ip_forward`).
+- **Output:** `key = value` to `stdout`; `stderr` on unknown key or permission error.
+
+#### G. Reproducible Execution & Observation
+```bash
+$ sysctl vm.swappiness
+vm.swappiness = 60
+$ sudo sysctl -w vm.swappiness=10
+vm.swappiness = 10
+```
+
+#### H. Variations & Counterexamples
+- **Search all keys:** `sysctl -a | grep rp_filter`.
+- **Counterexample (`No such file or directory` for `net.bridge.bridge-nf-call-iptables`):** The `br_netfilter` kernel module is not loaded yet, so `/proc/sys/net/bridge/` does not exist. Load it first via `/etc/modules-load.d/br_netfilter.conf`.
+
+#### I. Verification & Troubleshooting
+- Verify a setting directly in `procfs`: `cat /proc/sys/vm/swappiness`.
+- Ignore missing keys in scripts if optional: `sysctl -e`.
+
+#### J. Discovery & Transfer
+- `man 8 sysctl`, `man 5 sysctl.d`, kernel `Documentation/admin-guide/sysctl/`.
 
 ---
 
 ## 8. Configuration Language
 
 ### 8.1 `systemd` Unit Files (`/etc/systemd/system/*.service`)
-- **Purpose & parser:** Parsed by PID 1 (`systemd`) at boot and on `systemctl daemon-reload`.
-- **Lexical & syntactic structure:** INI-style sections (`[Unit]`, `[Service]`, `[Install]`) with `Key=Value` directives; `#` or `;` comments. Assigning an empty value (`ExecStart=`) in a drop-in **clears** the previous list before appending!
-- **Data types:** Booleans (`yes`/`no`), durations (`5s`, `10min`), byte sizes (`512M`, `2G`), percentages (`50%`), absolute command paths (no shell `PATH` lookup; no shell pipelines unless invoked via `/bin/sh -c`).
-- **Scope & precedence:** `/etc/systemd/system/` (admin, highest) > `/run/systemd/system/` (runtime) > `/usr/lib/systemd/system/` (vendor packages). Drop-ins in `<unit>.d/*.conf` merge on top of the base unit.
-- **Validation:** `systemd-analyze verify /etc/systemd/system/myapp.service`.
-- **Error behavior:** Invalid directives are logged to `journald` and ignored; missing `ExecStart=` fails the unit.
 
-### 8.2 `sysctl.d` (`/etc/sysctl.d/*.conf`) & `journald.conf` (`/etc/systemd/journald.conf`)
-- **`sysctl.d`:** `key = value` pairs (`#` comments). Applied in lexical order (`99-custom.conf` overrides `10-default.conf`). Validated via `sysctl --system`.
-- **`journald.conf`:** INI `[Journal]` section (`Storage=persistent`, `SystemMaxUse=1G`, `MaxRetentionSec=1month`, `Compress=yes`). Reloaded via `systemctl restart systemd-journald`.
+**Character-Level & Semantic-Level Grammar:**
+INI-style `[Section]` headers (`[Unit]`, `[Service]`, `[Install]`) containing `Key=Value` directives; `#` or `;` at the start of a line denotes a comment.
+
+```ini
+[Unit]
+Description=SEA Worker Instance %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=
+ExecStart=/usr/bin/python3 -m http.server 8080 --bind 127.0.0.1
+Restart=on-failure
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target
+```
+
+- **Data Types & Quoting:** Booleans (`yes`/`no`/`true`/`false`), durations (`5s`, `10min`), byte sizes (`128M`, `2G`), percentages (`50%`). `ExecStart=` requires an **absolute path** (no `$PATH` lookup, no shell pipes `|` unless invoked via `/bin/sh -c '...'`).
+- **Empty-Value List Reset (`ExecStart=`):** Directives that accept lists (`ExecStart=`, `CapabilityBoundingSet=`, `ReadWritePaths=`) **append** across drop-ins. Assigning an empty value (`ExecStart=`) on its own line in a drop-in `/etc/systemd/system/foo.service.d/override.conf` **clears** the vendor `ExecStart=` before setting the new command!
+- **Specifiers (`%`):**
+  - `%i`: Escaped instance name in template units (`sea-worker@8080.service` → `8080`).
+  - `%I`: Unescaped instance name.
+  - `%n`: Full unit name (`sea-worker@8080.service`).
+  - `%u`: Configured `User=` name.
+- **Scope & Precedence:** `/etc/systemd/system/` (admin, highest) > `/run/systemd/system/` (runtime) > `/usr/lib/systemd/system/` (vendor packages). Drop-ins in `<unit>.d/*.conf` merge in lexical order on top of the base unit.
+- **Validation & Error Behavior:** `sudo systemd-analyze verify /etc/systemd/system/myapp.service`. Invalid directives are logged to `journald` and ignored; missing `ExecStart=` fails the unit.
+
+### 8.2 `sysctl.d` (`/etc/sysctl.d/*.conf`) & `journald.conf`
+
+- **`sysctl.d`:** Line-oriented `key = value` (whitespace around `=` optional; `#` or `;` comments). Dotted keys map `/` to `.` under `/proc/sys/`. Files across `/etc/sysctl.d/`, `/run/sysctl.d/`, and `/usr/lib/sysctl.d/` are merged in **lexical filename order** (`99-custom.conf` overrides `10-default.conf`). Validated via `sudo sysctl --system`.
+- **`journald.conf` (`/etc/systemd/journald.conf`):** INI `[Journal]` section (`Storage=persistent`, `SystemMaxUse=1G`, `MaxRetentionSec=1month`, `Compress=yes`). Reloaded via `sudo systemctl restart systemd-journald`.
 
 ---
 
@@ -293,7 +427,7 @@ sysctl vm.swappiness
 | **`systemd` service fails with `203/EXEC`** | `ExecStart=` binary missing, not executable, bad shebang, or blocked by SELinux/AppArmor. | Verify path, `+x`, and `restorecon` / `aa-status`. |
 | **Service killed with `OOMKilled` (`Result=oom-kill`)** | Exceeded `MemoryMax=` in cgroup v2 or host RAM exhausted. | Inspect `memory.events` (`oom_kill`), raise `MemoryMax=` or fix app memory leak. |
 | **Custom `nginx` docroot `/srv/web` returns `403 Forbidden` on RHEL** | SELinux context is `var_t` instead of `httpd_sys_content_t`. | `semanage fcontext -a -t httpd_sys_content_t "/srv/web(/.*)?" && restorecon -Rv /srv/web`. |
-| **`sysctl -p` fails on boot for `net.bridge.*`** | `br_netfilter` module loaded *after* `systemd-sysctl.service`. | Add `br_netfilter` to `/etc/modules-load.d/` so it loads before `sysctl`. |
+| **`sysctl --system` fails on boot for `net.bridge.*`** | `br_netfilter` module loaded *after* `systemd-sysctl.service`. | Add `br_netfilter` to `/etc/modules-load.d/` so it loads before `sysctl`. |
 
 ---
 

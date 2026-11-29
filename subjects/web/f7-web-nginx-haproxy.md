@@ -3,41 +3,41 @@
 > **Domain**: F — Identity, Mail, and Web Infrastructure  
 > **Module**: F7  
 > **Status**: Complete  
-> **Prerequisites**: A1 (Linux Architecture & Kernel), B1 (TCP/IP & Routing), B2 (DNS), D1 (TLS/PKI)
+> **Prerequisites**: A1 (Linux Architecture & Kernel), B1 (TCP/IP & Routing), B2 (DNS & Name Resolution), D1 (TLS/PKI & Cryptography)
 
 ---
 
 ## 1. Introduction and Problem Definition
 
 ### 1.1 What Is Web Infrastructure?
-Modern web infrastructure comprises the HTTP protocol stack, reverse proxies, application gateways, static content servers, and Layer 4/Layer 7 load balancers that sit between clients and backend application runtimes (PHP-FPM, Gunicorn, Node.js, Go, JVM).
+Modern web infrastructure is the edge and transport layer—comprising HTTP protocol stacks, reverse proxies, static asset servers, and Layer 4/Layer 7 load balancers—that sits between untrusted Internet clients and backend application runtimes (PHP-FPM, Gunicorn, Node.js, Go, JVM).
 
 ### 1.2 The Problem Solved
-Application servers are rarely exposed directly to the public Internet because:
-1. **Concurrency & C10K Problem**: Thread-per-connection application runtimes exhaust memory and context-switch budgets under thousands of slow or idle client connections. Event-driven proxies (Nginx, HAProxy) absorb slow clients in user-space event loops and feed backend pools over persistent connections.
-2. **TLS Termination & Certificate Lifecycle**: Centralizing TLS 1.2/1.3, OCSP stapling, and ALPN negotiation simplifies key management and offloads CPU-heavy handshakes.
-3. **High Availability & Horizontal Scaling**: A single backend process is a single point of failure. Load balancers distribute traffic across healthy backends using active health checks and pair with **VRRP (Keepalived)** to eliminate single points of failure at the load-balancer tier.
-4. **Security & Traffic Shaping**: Reverse proxies enforce rate limits, header sanitization, WAF rules, and IP access controls before requests reach application logic.
+Exposing an application runtime directly to the public Internet fails under real-world traffic and threat models for four reasons:
+1. **Concurrency & the C10K Problem**: Process- or thread-per-connection application servers exhaust RAM and kernel scheduler budgets when thousands of mobile clients hold slow or idle connections open. Event-driven proxies (**Nginx**, **HAProxy**) absorb slow clients inside single-process `epoll(7)` event loops and feed backend pools over fast, persistent local connections.
+2. **TLS Termination & Certificate Lifecycle**: Centralizing TLS 1.2/1.3 handshakes, ALPN (`h2`/`http/1.1`), OCSP stapling, and ACME certificate renewal at the edge eliminates duplicated key material and offloads asymmetric crypto from app servers.
+3. **High Availability & Horizontal Scaling**: A single app server—or a single load balancer—is a single point of failure. Load balancers distribute requests across healthy backends using active health checks and pair with **VRRP (Keepalived)** to eliminate single points of failure at the edge tier.
+4. **Security & Traffic Shaping**: Reverse proxies enforce rate limits, normalize HTTP framing (preventing request smuggling), strip spoofed headers, and block abusive clients before requests ever reach application code.
 
 ---
 
 ## 2. History and Terminology
 
 ### 2.1 Evolution
-- **1991–1999**: HTTP/0.9 → HTTP/1.0 (RFC 1945) → **HTTP/1.1** (RFC 2616, later RFC 7230–7235, now **RFC 9110 / 9112**). Introduced `Host` header (virtual hosting), persistent `Keep-Alive` connections, and chunked transfer encoding.
-- **2004**: Igor Sysoev released **Nginx** to solve the C10K problem that process/thread-based Apache `prefork`/`worker` struggled with.
-- **2000–Present**: Willy Tarreau created **HAProxy** for high-performance L4/L7 load balancing, stick tables, and zero-downtime reloads.
-- **2015**: **HTTP/2** (RFC 7540 → **RFC 9113**) introduced binary framing, stream multiplexing, and HPACK header compression.
-- **2022**: **HTTP/3** (**RFC 9114**) replaced TCP with **QUIC** (**RFC 9000**) over UDP/443, eliminating TCP head-of-line blocking.
+- **1991–1999**: HTTP/0.9 → HTTP/1.0 (RFC 1945) → **HTTP/1.1** (RFC 2616, later RFC 7230–7235, now **RFC 9110 / 9112**). Introduced the mandatory `Host` header (enabling name-based virtual hosting), persistent `Keep-Alive` connections, and chunked transfer encoding.
+- **2004**: Igor Sysoev released **Nginx** to solve the **C10K** (10,000+ concurrent connections) problem that process/thread-based Apache `prefork`/`worker` struggled with.
+- **2000–Present**: Willy Tarreau created **HAProxy** for ultra-low-latency L4/L7 load balancing, stick tables, and hitless zero-downtime reloads.
+- **2015**: **HTTP/2** (RFC 7540 → **RFC 9113**) replaced plaintext ASCII framing with binary multiplexed streams over a single TCP connection and **HPACK** header compression.
+- **2022**: **HTTP/3** (**RFC 9114**) replaced TCP with **QUIC** (**RFC 9000**) over UDP/443, eliminating TCP-level head-of-line blocking.
 
 ### 2.2 Canonical Vocabulary
-| Term | Definition |
+| Term | Engineering Definition |
 | :--- | :--- |
-| **Reverse Proxy** | Server-side intermediary accepting client requests and forwarding them to upstream backends on behalf of the origin. |
-| **L4 vs. L7 Load Balancing** | **L4** forwards raw TCP/UDP streams by IP/port; **L7** terminates TCP/TLS, parses HTTP headers/URIs, and routes per request. |
-| **SNI** | **Server Name Indication**: TLS extension allowing the client to declare the target hostname during `ClientHello` so one IP can serve many certificates. |
-| **ALPN** | **Application-Layer Protocol Negotiation**: TLS extension selecting `h2` (HTTP/2) or `http/1.1` during the handshake. |
-| **HoL Blocking** | **Head-of-Line Blocking**: Stall where one delayed packet/response blocks subsequent independent requests on the same connection. |
+| **Reverse Proxy** | Server-side intermediary accepting client connections and forwarding requests to internal upstream backends on behalf of the origin. |
+| **L4 vs. L7 Load Balancing** | **L4** forwards raw TCP/UDP streams by IP/port without inspecting HTTP; **L7** terminates TCP/TLS, parses HTTP headers/URIs, and routes per request. |
+| **SNI** | **Server Name Indication**: TLS extension allowing the client to send the target hostname in `ClientHello` so one IP:443 socket can serve multiple certificates. |
+| **ALPN** | **Application-Layer Protocol Negotiation**: TLS extension selecting `h2` (HTTP/2) or `http/1.1` during the TLS handshake without an extra round trip. |
+| **HoL Blocking** | **Head-of-Line Blocking**: Stall where one delayed packet or response blocks independent requests sharing the same connection. |
 | **VRRP** | **Virtual Router Redundancy Protocol** (RFC 5798): Active/backup failover protocol sharing a floating Virtual IP (VIP). |
 
 ---
@@ -47,30 +47,30 @@ Application servers are rarely exposed directly to the public Internet because:
 ### 3.1 HTTP/1.1 vs. HTTP/2 vs. HTTP/3
 | Feature | HTTP/1.1 (RFC 9112) | HTTP/2 (RFC 9113) | HTTP/3 (RFC 9114) |
 | :--- | :--- | :--- | :--- |
-| Transport | TCP (port 80/443) | TCP + TLS (port 443, ALPN `h2`) | **QUIC over UDP** (port 443, Alt-Svc / HTTPS DNS) |
-| Wire Format | Plaintext ASCII | Binary frames & multiplexed streams | QUIC encrypted frames & independent streams |
-| Header Compression | None (verbose) | **HPACK** | **QPACK** |
-| HoL Blocking | Application + TCP HoL | Application HoL solved; **TCP HoL remains** | **Both solved** (packet loss affects only 1 stream) |
+| Transport | TCP (port 80/443) | TCP + TLS (port 443, ALPN `h2`) | **QUIC over UDP** (port 443, `Alt-Svc`) |
+| Wire Format | Plaintext ASCII lines | Binary frames & multiplexed streams | QUIC encrypted frames & independent streams |
+| Header Compression | None (repeated verbose headers) | **HPACK** | **QPACK** |
+| HoL Blocking | Application + TCP HoL (1 req at a time per conn) | Application HoL solved; **TCP HoL remains** (1 lost TCP packet stalls all streams) | **Both solved** (packet loss stalls only the affected stream) |
 | Connection Setup | TCP (1 RTT) + TLS (1–2 RTT) | TCP + TLS 1.3 (2 RTT) | QUIC + TLS 1.3 integrated (**1 RTT / 0-RTT**) |
 
 ### 3.2 HTTP Methods, Status Codes, Headers, and Cookies
 - **Methods (RFC 9110)**:
-  - **Safe & Idempotent**: `GET`, `HEAD`, `OPTIONS`, `TRACE`.
-  - **Idempotent (not safe)**: `PUT`, `DELETE`.
+  - **Safe & Idempotent**: `GET`, `HEAD`, `OPTIONS`, `TRACE` (must not mutate server state).
+  - **Idempotent (not safe)**: `PUT`, `DELETE` (repeating the request produces the same final state).
   - **Non-idempotent**: `POST`, `PATCH`, `CONNECT`.
 - **Key Status Codes**:
   - `200 OK`, `201 Created`, `204 No Content`, `206 Partial Content`.
-  - `301 Moved Permanently` (cacheable, may change POST→GET), `302 Found`, `304 Not Modified`, `307 Temporary Redirect` / `308 Permanent Redirect` (preserve method).
-  - `400 Bad Request`, `401 Unauthorized` (unauthenticated), `403 Forbidden` (unauthorized), `404 Not Found`, `413 Content Too Large`, `429 Too Many Requests`.
-  - `500 Internal Server Error`, `502 Bad Gateway` (invalid upstream response/socket closed), `503 Service Unavailable`, `504 Gateway Timeout` (upstream did not respond in time).
+  - `301 Moved Permanently` (cacheable; clients may rewrite `POST`→`GET`), `302 Found`, `304 Not Modified`, `307 Temporary Redirect` / `308 Permanent Redirect` (strictly preserve HTTP method).
+  - `400 Bad Request`, `401 Unauthorized` (missing/invalid auth), `403 Forbidden` (authenticated but denied), `404 Not Found`, `413 Content Too Large`, `429 Too Many Requests`.
+  - `500 Internal Server Error`, `502 Bad Gateway` (upstream closed socket or returned invalid response), `503 Service Unavailable` (no healthy backends), `504 Gateway Timeout` (upstream did not respond before timeout).
 - **Critical Proxy & Security Headers**:
   - `Host`: Mandatory in HTTP/1.1; selects virtual host.
-  - `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Real-IP`, `Forwarded` (RFC 7239): Preserve client IP and original scheme behind proxies.
+  - `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Real-IP`, `Forwarded` (RFC 7239): Preserve client IP and original scheme (`https`) behind proxies.
   - `Cache-Control`, `ETag`, `Vary`: Control intermediate and browser caching.
   - `Strict-Transport-Security` (HSTS, RFC 6797), `Content-Security-Policy`, `X-Content-Type-Options: nosniff`.
 - **Cookies & Sessions (RFC 6265)**:
-  - `Set-Cookie: sid=...; Path=/; HttpOnly; Secure; SameSite=Lax`: `HttpOnly` blocks JS `document.cookie` access (XSS mitigation); `Secure` restricts to HTTPS; `SameSite=Lax|Strict` mitigates CSRF.
-  - **Session Architecture**: Avoid sticky sessions when possible by storing sessions in a shared **Redis** cluster or using stateless signed tokens; use HAProxy stick tables only for legacy stateful apps.
+  - `Set-Cookie: sid=...; Path=/; HttpOnly; Secure; SameSite=Lax`: `HttpOnly` blocks JavaScript `document.cookie` access (XSS mitigation); `Secure` restricts transmission to HTTPS; `SameSite=Lax|Strict` mitigates CSRF.
+  - **Session Architecture**: Prefer storing sessions in a shared **Redis** cluster or stateless signed tokens so any backend can serve any request; reserve HAProxy stick tables for legacy stateful applications.
 
 ---
 
@@ -80,7 +80,7 @@ Application servers are rarely exposed directly to the public Internet because:
 ```mermaid
 flowchart TB
     Clients["Clients<br/>(HTTP/1.1, HTTP/2, HTTP/3)"]
-    VIP["Floating VIP (Keepalived VRRP)<br/>203.0.113.10"]
+    VIP["Floating VIP (Keepalived VRRP)<br/>10.10.20.100"]
     HAP1["HAProxy Active<br/>(TLS Term + LB + Stick Tables)"]
     HAP2["HAProxy Backup<br/>(Standby VRRP)"]
     NGX1["Nginx Web/App Tier 1<br/>(Static + Cache + FastCGI)"]
@@ -97,35 +97,35 @@ flowchart TB
 ```
 
 ### 4.2 Nginx Process Architecture
-- **Master Process** (`root`): Reads `nginx.conf`, binds privileged ports (`80`, `443`), manages worker lifecycles, and handles zero-downtime binary upgrades (`USR2`/`WINCH`) and config reloads (`HUP`).
-- **Worker Processes** (`www-data` or `nginx`): Single-threaded, non-blocking, asynchronous event loops using `epoll(7)` on Linux. Each worker handles thousands of concurrent connections via `worker_connections` without spawning threads per request.
-- **Cache Manager / Loader**: Optional helper processes managing disk cache eviction (`proxy_cache_path`).
+- **Master Process** (`root`): Reads `nginx.conf`, binds privileged ports (`80`, `443`), manages worker lifecycles, and handles zero-downtime config reloads (`HUP`) and binary upgrades (`USR2`/`WINCH`).
+- **Worker Processes** (`www-data` or `nginx`): Single-threaded, non-blocking, asynchronous event loops using `epoll(7)` on Linux. Each worker handles thousands of concurrent connections (`worker_connections`) without spawning threads per request.
+- **Cache Manager / Loader**: Helper processes managing disk cache eviction (`proxy_cache_path`).
 
 ### 4.3 HAProxy Process Architecture
-- **Single-Process Multi-Threaded Event-Driven Model** (HAProxy 2.x/3.x): Master-worker mode spawns one worker process with `nbthread` threads (auto-tuned to CPU cores), each running an `epoll` loop with shared stick tables and lockless/fine-grained synchronization.
-- **Zero-Downtime Reloads**: `systemd` reload passes listening sockets across the master-worker boundary (`-x` socket transfer) so no SYN packets are dropped.
+- **Master-Worker Multi-Threaded Event-Driven Model** (HAProxy 2.x/3.x): Spawns a worker process with `nbthread` threads (auto-tuned to CPU cores), each running an `epoll` loop with shared stick tables.
+- **Zero-Downtime Reloads**: `systemd` reload passes listening file descriptors across the master-worker boundary (`expose-fd listeners` / `-x`) so zero `SYN` packets are dropped during config reloads.
 
 ---
 
 ## 5. Internal Mechanisms
 
 ### 5.1 Kernel Interactions & Performance Primitives
-- **`epoll(7)`**: Edge/level-triggered I/O readiness notification avoids `O(N)` `select`/`poll` scanning.
-- **`sendfile(2)`**: Zero-copy kernel transfer from page cache (file descriptor) directly to socket buffer—bypassing user-space `read()`/`write()` buffers for static files.
-- **`tcp_nopush` / `TCP_CORK` & `tcp_nodelay`**: Coalesces HTTP response headers with the first data frame, then disables Nagle's algorithm for low-latency streaming.
-- **`SO_REUSEPORT`**: Allows multiple worker sockets/threads to bind the same port so the kernel load-balances incoming `accept()` calls without lock contention.
+- **`epoll(7)`**: $O(1)$ I/O readiness notification avoids $O(N)$ `select`/`poll` file-descriptor scanning.
+- **`sendfile(2)`**: Zero-copy kernel transfer from page cache directly to the socket buffer—bypassing user-space `read()`/`write()` copies for static files.
+- **`tcp_nopush` (`TCP_CORK`) & `tcp_nodelay`**: Coalesces HTTP response headers with the first data frame, then disables Nagle's algorithm for low-latency streaming.
+- **`SO_REUSEPORT`**: Allows multiple worker sockets/threads to bind the same IP:port so the Linux kernel distributes incoming `accept()` calls without lock contention.
 
 ### 5.2 Nginx `location` Matching Precedence
-Given a normalized URI, Nginx evaluates `location` blocks in strict order:
-1. **`location = /exact`**: Exact string match → **stops immediately**.
-2. **`location ^~ /prefix`**: Longest matching prefix with `^~` → **stops regex search**.
-3. **`location ~ regex` / `location ~* regex`**: Case-sensitive (`~`) / insensitive (`~*`) regexes evaluated **in configuration file order** → **first match wins**.
-4. **`location /prefix`**: Longest standard prefix match (saved during step 2 if no regex matched).
+Given a normalized URI (e.g., `/app/index.php`), Nginx evaluates `location` blocks in **four strict phases**—not top-to-bottom file order:
+1. **`location = /exact`**: Exact string match → **stops immediately** and uses this block.
+2. **`location ^~ /prefix`**: Longest matching prefix with `^~` → **stops regex search** and uses this block.
+3. **`location ~ regex` / `location ~* regex`**: Case-sensitive (`~`) / insensitive (`~*`) regexes evaluated **in configuration file order** → **first matching regex wins**.
+4. **`location /prefix`**: Longest standard prefix match (remembered from step 2, used only if no regex matched).
 
 ### 5.3 HAProxy Health Checks, LB Algorithms, and Stick Tables
 - **LB Algorithms**: `roundrobin` (dynamic weights), `leastconn` (best for long-lived/variable requests), `source` (IP hash), `uri` (cache affinity).
-- **Active Health Checks**: `option httpchk GET /healthz` with `inter 3s fall 3 rise 2` removes failing backends from rotation automatically.
-- **Stick Tables**: In-memory fixed-size hash tables (`stick-table type ip size 100k expire 30s store http_req_rate(10s)`) enabling both sticky sessions and L7 rate-limiting/DDoS mitigation across threads.
+- **Active Health Checks**: `option httpchk GET /healthz` with `inter 3s fall 3 rise 2` automatically removes failing backends from rotation after 3 consecutive failures (9s) and restores them after 2 consecutive passes.
+- **Stick Tables**: In-memory fixed-size hash tables (`stick-table type ip size 100k expire 30s store http_req_rate(10s)`) powering both session persistence and L7 rate-limiting/DDoS mitigation across threads.
 
 ---
 
@@ -133,7 +133,7 @@ Given a normalized URI, Nginx evaluates `location` blocks in strict order:
 
 | Dependency | Purpose | Failure Impact |
 | :--- | :--- | :--- |
-| **Linux Kernel (`epoll`, `sendfile`, `netfilter`, `ip_nonlocal_bind`)** | Event I/O, zero-copy, VRRP VIP binding | Degraded throughput or Keepalived VIP bind failure |
+| **Linux Kernel (`epoll`, `sendfile`, `ip_nonlocal_bind`)** | Event I/O, zero-copy static serving, VRRP VIP binding | Degraded throughput or Keepalived VIP bind failure |
 | **OpenSSL (1.1.1 / 3.x)** | TLS 1.2/1.3, ALPN, QUIC crypto | HTTPS / HTTP/3 listeners fail to start |
 | **Upstream Runtimes (PHP-FPM, Gunicorn, Node)** | Dynamic content execution | `502 Bad Gateway` / `504 Gateway Timeout` |
 | **Keepalived** | VRRP active/backup VIP management | Single point of failure at load balancer |
@@ -143,71 +143,246 @@ Given a normalized URI, Nginx evaluates `location` blocks in strict order:
 
 ## 7. Command-Line Interface
 
-### 7.1 `nginx` (13-Dimension Analysis)
+### 7.1 `nginx`
+
+#### Quick Reference (13-Dimension Summary)
 1. **Binary identity**: `/usr/sbin/nginx`; package `nginx` (`nginx-core`/`nginx-full` on Debian).
-2. **Purpose & problem solved**: Starts, validates, reloads, and inspects the Nginx HTTP/reverse-proxy daemon.
+2. **Purpose**: Starts, validates, reloads, and inspects the Nginx HTTP/reverse-proxy daemon.
 3. **Syntax grammar**: `nginx [-t | -T | -s signal | -c file | -V]`
-4. **Options & modifiers**:
-   - `-t`: Test configuration syntax and file permissions (TLS certs, log dirs).
-   - `-T`: Test configuration **and** dump the entire resolved config (all `include`d files) to `stdout`.
-   - `-s <stop|quit|reload|reopen>`: Send signal to master process (`quit` = graceful drain, `reload` = `HUP`, `reopen` = log rotation).
-   - `-V`: Print version, compiler flags, and compiled-in modules (e.g., `--with-http_v3_module`).
-5. **Input**: `/etc/nginx/nginx.conf` (and included snippets).
+4. **Key options**: `-t` (test syntax/perms), `-T` (test + dump full effective config), `-s <stop|quit|reload|reopen>`, `-V` (version + compiled modules).
+5. **Input**: `/etc/nginx/nginx.conf` (and `include`d snippets).
 6. **Output**: `stdout`/`stderr` validation results; `-T` prints full effective config.
-7. **Side effects**: `-t`/`-T` are read-only (except checking/creating PID/temp paths); `-s reload` spawns new workers and gracefully drains old workers.
+7. **Side effects**: `-t`/`-T` are read-only; `-s reload` spawns new workers and gracefully drains old workers.
 8. **Permissions**: `root` required to bind ports `< 1024` and run `-t` when reading `0600` TLS keys.
 9. **Exit status**: `0` = valid/success; `1` = syntax, permission, or bind failure.
 10. **Verification**: `nginx -t && systemctl reload nginx`, `curl -I https://...`.
-11. **Error diagnosis**:
-    - `nginx: [emerg] bind() to 0.0.0.0:443 failed (98: Address already in use)` → another daemon (Apache/HAProxy) holds port 443.
-    - `nginx: [emerg] unknown directive` → missing module (e.g., Brotli) or missing semicolon `;`.
+11. **Error diagnosis**: `bind() failed (98: Address already in use)` → port conflict; `unknown directive` → missing module or missing `;`.
 12. **Discovery**: `man 8 nginx`, `nginx -h`, `nginx -V`.
-13. **Distribution notes**: Debian splits `/etc/nginx/sites-available/` + `sites-enabled/` and runs as `www-data`; RHEL uses `/etc/nginx/conf.d/` and runs as `nginx`.
+13. **Distribution notes**: Debian uses `/etc/nginx/sites-available/` + `sites-enabled/` and user `www-data`; RHEL uses `/etc/nginx/conf.d/` and user `nginx`.
 
-### 7.2 `haproxy` (13-Dimension Analysis)
+#### Full Command Pedagogy (A–J)
+
+**A. Problem & Motivation**  
+Reloading Nginx with a broken `nginx.conf` or an unreadable TLS key can fail silently if you don't test first, or leave you guessing which `include`d snippet actually owns a `server_name`. `nginx -t` and `nginx -T` run Nginx's real configuration parser before touching live workers.
+
+**B. Command Identity**  
+`/usr/sbin/nginx` (package `nginx`).
+
+**C. Syntax Grammar**
+```text
+nginx [-t | -T | -V | -s stop|quit|reload|reopen | -c conf_file]
+```
+
+**D. Token-by-Token Explanation**
+```bash
+sudo nginx -T | grep -E '(# configuration file|server_name|location )'
+```
+- `sudo`: Required so `nginx` can read `0600` TLS private keys during validation.
+- `nginx -T`: Tests configuration syntax **and** dumps the entire flattened configuration (every `include`d file) to `stdout` with `# configuration file /path:...` headers.
+- `grep -E ...`: Audits every active `server_name` and `location` across all included files in one pass.
+
+**E. Engineering Decision Analysis**
+- **`systemctl reload nginx` vs. `nginx -s quit` vs. `systemctl restart nginx`**: Never `restart` Nginx in production—it drops all active TCP/HTTP connections. Always run `sudo nginx -t && sudo systemctl reload nginx` (sends `SIGHUP` to master, which starts new workers and gracefully drains old ones).
+
+**F. Input/Output Semantics**
+- `-t` writes `syntax is ok` and `test is successful` to `stderr` and exits `0`, or exits `1` with the exact file and line number of the error.
+
+**G. Reproducible Execution & Observation**
+```bash
+$ sudo nginx -t
+nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
+nginx: configuration file /etc/nginx/nginx.conf test is successful
+```
+
+**H. Variations & Counterexamples**
+- **Check compiled-in modules (e.g., HTTP/3, realip)**: `nginx -V 2>&1 | tr ' ' '\n' | grep -E 'v3|realip|ssl'`.
+- **Counterexample**: Running `nginx -t` as an unprivileged user fails on `open() "/etc/letsencrypt/.../privkey.pem" failed (13: Permission denied)` even though the syntax is valid.
+
+**I. Verification & Troubleshooting**
+- If `nginx -t` passes but `reload` doesn't apply your change, check `nginx -T` to see if an earlier `server` block or `sites-enabled` symlink is shadowing your `server_name`.
+
+**J. Discovery & Transfer**
+`man 8 nginx`, `nginx -V`.
+
+---
+
+### 7.2 `haproxy`
+
+#### Quick Reference (13-Dimension Summary)
 1. **Binary identity**: `/usr/sbin/haproxy`; package `haproxy`.
-2. **Purpose & problem solved**: Runs the HAProxy L4/L7 load balancer and validates `haproxy.cfg`.
+2. **Purpose**: Runs the HAProxy L4/L7 load balancer and validates `haproxy.cfg`.
 3. **Syntax grammar**: `haproxy [-f cfgfile] [-c] [-V] [-vv] [-W]`
-4. **Options & modifiers**:
-   - `-c -f /etc/haproxy/haproxy.cfg`: Check configuration syntax and semantic rules without starting.
-   - `-V`: Verbose validation output.
-   - `-vv`: Show build options, OpenSSL version, and `epoll`/PCRE support.
-   - `-W`: Master-worker mode (used by `systemd` unit).
-5. **Input**: `/etc/haproxy/haproxy.cfg` (or directory `-f /etc/haproxy/conf.d`).
-6. **Output**: `stdout`/`stderr` warnings (`[WARNING]`) and alerts (`[ALERT]`).
+4. **Key options**: `-c -f /etc/haproxy/haproxy.cfg` (validate), `-V` (verbose), `-vv` (build/OpenSSL info), `-W` (master-worker mode).
+5. **Input**: `/etc/haproxy/haproxy.cfg` (or `-f /etc/haproxy/conf.d`).
+6. **Output**: `stdout`/`stderr` `[WARNING]` and `[ALERT]` diagnostics.
 7. **Side effects**: `-c` is strictly read-only.
-8. **Permissions**: `root` required for privileged port binds and reading TLS PEM bundles; drops to `user haproxy` / `group haproxy` in `global`.
-9. **Exit status**: `0` = valid; `1` = `[ALERT]` fatal config error.
-10. **Verification**: `haproxy -c -f /etc/haproxy/haproxy.cfg`, Runtime API via `socat /run/haproxy/admin.sock -` (`show stat`, `show servers state`).
-11. **Error diagnosis**:
-    - `[ALERT] parsing [...] : 'server web1' : could not resolve address` → DNS failure at startup (use `resolvers` + `init-addr libc,none`).
-    - `cannot bind socket [203.0.113.10:443]` → VRRP VIP not yet local (`net.ipv4.ip_nonlocal_bind = 1` needed).
+8. **Permissions**: `root` required for privileged ports and TLS PEM bundles; drops to `user haproxy` in `global`.
+9. **Exit status**: `0` = valid; `1` = `[ALERT]` fatal error.
+10. **Verification**: `haproxy -c -f /etc/haproxy/haproxy.cfg`, Runtime API (`echo "show stat" | socat stdio /run/haproxy/admin.sock`).
+11. **Error diagnosis**: `could not resolve address` → DNS failure at startup; `cannot bind socket` → VRRP VIP not local (`ip_nonlocal_bind = 1`).
 12. **Discovery**: `man 1 haproxy`, `/usr/share/doc/haproxy/`.
-13. **Distribution notes**: Both Debian and RHEL use `/etc/haproxy/haproxy.cfg`; RHEL enforces SELinux (`setsebool -P haproxy_connect_any 1` often required for non-standard backend ports).
+13. **Distribution notes**: Both use `/etc/haproxy/haproxy.cfg`; RHEL SELinux often requires `setsebool -P haproxy_connect_any 1` for non-standard backend ports.
+
+#### Full Command Pedagogy (A–J)
+
+**A. Problem & Motivation**  
+HAProxy enforces strict semantic validation (unknown backend names, invalid ACL keywords, missing timeouts, unreadable PEM bundles). Testing with `haproxy -c` catches `[ALERT]` errors before `systemd` attempts a reload.
+
+**B. Command Identity**  
+`/usr/sbin/haproxy` (package `haproxy`).
+
+**C. Syntax Grammar**
+```text
+haproxy -c [-V] -f /etc/haproxy/haproxy.cfg
+```
+
+**D. Token-by-Token Explanation**
+```bash
+sudo haproxy -c -V -f /etc/haproxy/haproxy.cfg
+```
+- `sudo`: Needed to read TLS PEM files in `/etc/haproxy/certs/`.
+- `-c`: Check-only mode (parses config and exits without binding sockets or forking).
+- `-V`: Verbose mode (prints `Configuration file is valid` on success).
+- `-f /etc/haproxy/haproxy.cfg`: Target configuration file (can be passed multiple times or point to a directory).
+
+**E. Engineering Decision Analysis: TLS Termination at HAProxy vs. TLS Passthrough to Backend**
+| Model | How It Works | Pros | Cons | When to Choose |
+| :--- | :--- | :--- | :--- | :--- |
+| **TLS Termination at HAProxy** (`mode http`, `bind :443 ssl crt ...`) | HAProxy terminates TLS, inspects/routes HTTP (L7), injects `X-Forwarded-For`, and forwards HTTP (or re-encrypted HTTPS) to backends | Enables L7 routing, rate limiting, stick tables, WAF/header sanitization, HTTP/2 ALPN, and centralized cert management | HAProxy sees plaintext in memory; requires trusting internal LAN (or re-encrypting to backends) | **Default for 95% of web architectures** |
+| **TLS Passthrough** (`mode tcp`, `tcp-request inspect-delay`, `req.ssl_sni`) | HAProxy forwards encrypted TCP bytes untouched based on SNI to backends | True end-to-end encryption (zero plaintext on LB); backend handles client mTLS certs directly | **No L7 inspection**, no `X-Forwarded-For` (unless `send-proxy` PROXY protocol is enabled), no HTTP rate limiting | Strict compliance (mTLS/PCI) where backends must terminate TLS |
+
+**F. Input/Output Semantics**
+- `[WARNING]` lines are non-fatal (exit `0`); `[ALERT]` lines are fatal (exit `1`).
+
+**G. Reproducible Execution & Observation**
+```bash
+$ sudo haproxy -c -V -f /etc/haproxy/haproxy.cfg
+Configuration file is valid
+```
+
+**H. Variations & Counterexamples**
+- **Check OpenSSL & QUIC support**: `haproxy -vv | grep -E 'HAProxy version|OpenSSL|USE_QUIC'`.
+- **Counterexample**: Missing `timeout connect`/`timeout client`/`timeout server` in `defaults` triggers `[WARNING]` and can cause hung idle sockets to exhaust `maxconn`.
+
+**I. Verification & Troubleshooting**
+- Query live backend health via Runtime API: `echo "show stat" | sudo socat stdio /run/haproxy/admin.sock | cut -d, -f1,2,18`.
+
+**J. Discovery & Transfer**
+`man 1 haproxy`, `man 5 haproxy` (or online `docs.haproxy.org`).
+
+---
+
+### 7.3 `curl`
+
+#### Quick Reference (13-Dimension Summary)
+1. **Binary identity**: `/usr/bin/curl`; package `curl`.
+2. **Purpose**: CLI HTTP/1.1, HTTP/2, HTTP/3, and TLS transfer/diagnostic client.
+3. **Syntax grammar**: `curl [options] <URL>`
+4. **Key options**: `-I` (HEAD), `-i` (include headers), `-v` (verbose TLS/HTTP trace), `-H "Key: Val"` (header), `-k` (skip TLS verify), `--resolve host:port:ip`, `--http2`, `--http3`, `-sS` (silent + show errors).
+5. **Input**: CLI flags, `-d`/`--data`, `-T` (upload), `~/.curlrc`.
+6. **Output**: Response body on `stdout`; `-v` protocol trace on `stderr`.
+7. **Side effects**: Depends on HTTP method (`GET` read-only; `POST`/`PUT`/`DELETE` mutate).
+8. **Permissions**: Unprivileged user.
+9. **Exit status**: `0` = transfer succeeded (even on HTTP `404`/`500` unless `-f`/`--fail` is set!); `6` = DNS, `7` = TCP connect refused, `28` = timeout, `60` = TLS cert error.
+10. **Verification**: `curl -fsS -o /dev/null -w "%{http_code} %{time_total}\n" https://...`.
+11. **Error diagnosis**: Exit `60` = untrusted/expired TLS cert; HTTP `502`/`503`/`504` = proxy/upstream failure.
+12. **Discovery**: `man 1 curl`, `curl --help all`.
+13. **Distribution notes**: Identical across Debian and RHEL; HTTP/3 (`--http3`) requires curl built with `nghttp3`/`quiche`/OpenSSL 3.5+.
+
+#### Full Command Pedagogy (A–J)
+
+**A. Problem & Motivation**  
+Browsers cache redirects, DNS, and HSTS aggressively, hiding what the server actually sent on the wire. `curl` gives you an uncached, scriptable, byte-accurate view of DNS resolution, TCP connect, TLS/SNI/ALPN negotiation, HTTP request/response headers, and timing.
+
+**B. Command Identity**  
+`/usr/bin/curl` (package `curl`, backed by `libcurl`).
+
+**C. Syntax Grammar**
+```text
+curl [protocol/tls-opts] [header/method-opts] [output-opts] <URL>
+```
+
+**D. Token-by-Token Explanation**
+```bash
+curl -v --http2 --resolve app.example.org:443:10.10.20.100 -I https://app.example.org/healthz
+```
+- `curl`: Invokes the HTTP client.
+- `-v`: Verbose mode—prints TCP connect, TLS handshake (`ALPN`, `subject`, `issuer`), outgoing `>` headers, and incoming `<` headers to `stderr`.
+- `--http2`: Requests HTTP/2 via ALPN (`h2`).
+- `--resolve app.example.org:443:10.10.20.100`: Overrides DNS locally so `curl` connects to `10.10.20.100` while still sending `SNI=app.example.org` and `Host: app.example.org` (essential for testing a VIP before public DNS cutover!).
+- `-I`: Sends an HTTP `HEAD` request and prints response headers.
+- `https://app.example.org/healthz`: Target URL.
+
+**E. Engineering Decision Analysis**
+- **`--resolve host:port:ip` vs. `curl -H "Host: ..." https://10.10.20.100`**: Using `-H "Host: ..."` against a raw IP sends the IP in TLS `SNI`, causing TLS certificate SAN mismatches! Always use `--resolve` so both TLS `SNI` and HTTP `Host:` match the production hostname.
+
+**F. Input/Output Semantics**
+- **Gotcha**: By default, `curl` exits `0` on HTTP `404` or `500` because the HTTP transfer itself succeeded. Add `-f` (`--fail`) in health-check scripts so `4xx`/`5xx` returns exit code `22`.
+
+**G. Reproducible Execution & Observation**
+```bash
+$ curl -sS -o /dev/null -w "code=%{http_code} proto=%{http_version} ttfb=%{time_starttransfer}s\n" https://app.example.org/healthz
+code=200 proto=2 ttfb=0.004120s
+```
+
+**H. Variations & Counterexamples**
+- **Test rate-limiting (429)**: `for i in {1..120}; do curl -s -o /dev/null -w "%{http_code}\n" https://app.example.org/healthz; done | sort | uniq -c`.
+- **Counterexample**: Using `-I` (`HEAD`) against an API endpoint that only accepts `GET` or `POST` can return `405 Method Not Allowed` even when `GET` works.
+
+**I. Verification & Troubleshooting**
+- Exit `60` (`SSL certificate problem`) → check `-v` output for `subject:` / `expire date:` / `CAfile:`.
+
+**J. Discovery & Transfer**
+`man 1 curl`, `curl --version`.
 
 ---
 
 ## 8. Configuration Language
 
-### 8.1 `nginx.conf` Grammar
-- **Structure**: Hierarchical contexts `{ ... }` with semicolon-terminated simple directives (`directive arg1 arg2;`). Comments start with `#`.
+### 8.1 `nginx.conf` at Character Level and Semantic Level
+
+#### Character-Level Lexical Rules
+- **Context Blocks `{ ... }`**: Brace-delimited scopes (`events { ... }`, `http { ... }`, `server { ... }`, `location / { ... }`).
+- **Simple Directives (`;`)**: Every simple directive **must** end with a semicolon `;` (e.g., `worker_processes auto;`). Forgetting `;` causes Nginx to parse the next line as an argument to the current directive, producing confusing `unexpected "}"` errors!
+- **Comments (`#`)**: `#` to end of line.
+- **Variables (`$`)**: `$remote_addr`, `$binary_remote_addr`, `$uri`, `$document_root`, `$fastcgi_script_name`.
+
+#### Semantic-Level Rules: Contexts, Inheritance, and `location` Precedence
 - **Context Hierarchy**:
   - `main`: `user`, `worker_processes`, `error_log`, `pid`.
   - `events`: `worker_connections`, `use epoll;`.
-  - `http`: Global HTTP settings, `upstream` blocks, `limit_req_zone`, `proxy_cache_path`, `gzip`/`brotli`.
+  - `http`: Global HTTP settings, `upstream` pools, `limit_req_zone`, `proxy_cache_path`.
   - `server`: Virtual host (`listen`, `server_name`, `ssl_certificate`).
   - `location`: URI-scoped routing (`root`, `alias`, `try_files`, `proxy_pass`, `fastcgi_pass`).
-- **Inheritance & Gotcha**: Array-type directives (`add_header`, `proxy_set_header`) inherit from outer blocks **only if none are defined in the inner block**—defining one `add_header` inside a `location` wipes out all `add_header` directives from `server`/`http`.
-- **Validation**: `nginx -t` (fail-closed on reload: invalid config keeps old workers serving).
+- **Array-Directive Inheritance Gotcha**: Directives like `add_header` and `proxy_set_header` inherit from outer blocks **only if zero directives of that same name exist in the inner block**. Defining a single `add_header Cache-Control ...;` inside a `location` **silently wipes out** all `add_header` security headers (HSTS, CSP) declared in `server` or `http`!
+- **`location` Precedence Trace**:
+  Suppose a `server` block has:
+  ```nginx
+  location = /app        { ... }   # (1) Exact
+  location ^~ /static/   { ... }   # (2) Prefix stop-regex
+  location ~ \.php$      { ... }   # (3) Regex (case-sensitive)
+  location /app          { ... }   # (4) Standard prefix
+  ```
+  - Request `/app` → matches `(1) = /app` immediately.
+  - Request `/static/logo.php` → matches `(2) ^~ /static/`, **stopping** before `(3) ~ \.php$` (critical security defense: prevents uploaded files in `/static/` from executing as PHP!).
+  - Request `/app/index.php` → `(1)` fails; `(4) /app` is remembered as longest prefix; `(3) ~ \.php$` matches → **`(3)` wins**.
+- **Validation & Reload**: `nginx -t` validates syntax/permissions; `systemctl reload nginx` is fail-closed (invalid config keeps old workers serving).
 
-### 8.2 `haproxy.cfg` Grammar
-- **Structure**: Flat, section-delimited blocks (`global`, `defaults`, `frontend`, `backend`, `listen`, `resolvers`). Indentation is conventional, not syntactically required; `#` starts comments.
-- **Section Scope**:
-  - `global`: Process-wide limits (`maxconn`, `nbthread`, `ssl-default-bind-ciphersuites`, `stats socket`).
-  - `defaults`: Inherited defaults (`mode http`, `timeout connect 5s`, `timeout client 30s`, `timeout server 30s`, `option httplog`).
-  - `frontend`: Client-facing listeners (`bind`, `acl`, `http-request`, `use_backend`, `default_backend`).
-  - `backend`: Upstream pools (`balance`, `option httpchk`, `server`).
-  - `listen`: Combined frontend+backend shorthand (commonly used for `stats` or simple TCP/LDAP balancing).
+### 8.2 `haproxy.cfg` at Character Level and Semantic Level
+
+#### Character-Level Lexical Rules
+- **Flat Section Headers**: `global`, `defaults [name]`, `frontend <name>`, `backend <name>`, `listen <name>`. Unlike Nginx, HAProxy uses **no `{ }` braces** for sections—a new section keyword ends the previous section. Indentation is purely visual convention.
+- **Comments (`#`)**: `#` to end of line.
+- **Inline Anonymous ACLs (`{ ... }`)**: Curly braces *are* used inline for anonymous ACL expressions: `unless { ssl_fc }` or `if { sc_http_req_rate(0) gt 100 }`.
+
+#### Semantic-Level Rules: Section Inheritance & `http-request` / `http-response`
+- **Section Inheritance (`defaults`)**:
+  - `global`: Process-wide parameters (`maxconn`, `nbthread`, `stats socket`, `ssl-default-bind-options`)—never inherited.
+  - `defaults`: Every directive in `defaults` (`mode http`, `timeout connect 5s`, `timeout client 30s`, `timeout server 30s`, `option httplog`, `option forwardfor`) is **automatically inherited** by every `frontend`, `backend`, and `listen` defined *after* it, until overridden locally or replaced by a subsequent `defaults` section.
+- **`http-request` / `http-response` Evaluation**:
+  - Rules inside `frontend` (and then `backend`) are evaluated **top-to-bottom in strict file order**.
+  - Terminating actions (`redirect`, `deny`, `return`) stop evaluation immediately; non-terminating actions (`set-header`, `del-header`, `track-sc0`) mutate state and continue to the next rule.
+  - **Best practice for header security**: Put `http-request del-header X-Forwarded-For` before `option forwardfor` (or `http-request set-header X-Forwarded-For %[src]`) so clients cannot spoof their IP.
 - **Validation**: `haproxy -c -f /etc/haproxy/haproxy.cfg` (fail-closed).
 
 ---
@@ -220,11 +395,12 @@ Given a normalized URI, Nginx evaluates `location` blocks in strict order:
 | Nginx User | `www-data` | `nginx` |
 | Nginx Config Layout | `/etc/nginx/sites-available/` + `sites-enabled/` | `/etc/nginx/conf.d/*.conf` |
 | HAProxy Admin Socket | `/run/haproxy/admin.sock` | `/var/lib/haproxy/stats` |
-| SELinux Booleans | AppArmor (optional) | `httpd_can_network_connect`, `haproxy_connect_any` |
+| MAC Framework | AppArmor (optional) | SELinux (`httpd_can_network_connect`, `haproxy_connect_any`) |
 
 ### 9.2 HAProxy + Keepalived + Nginx Reference Implementation
 
 **1. Sysctl for Keepalived VIP binding (`/etc/sysctl.d/99-haproxy-vip.conf`)**:
+Allow HAProxy on the standby node to `bind()` to the floating VIP before Keepalived assigns it:
 ```ini
 net.ipv4.ip_nonlocal_bind = 1
 ```
@@ -397,7 +573,7 @@ server {
 2. **Required Knowledge**: F7 Sections 1–13, B1 (TCP/IP), D1 (TLS).
 3. **Required Environment**: 4 Linux VMs/containers (`lb1`, `lb2`, `web1`, `web2`).
 4. **Topology**:
-   ```
+   ```text
    [Client] --> [VIP 10.10.20.100 (lb1 MASTER / lb2 BACKUP)] --> [web1 / web2 (Nginx :8080 + PHP-FPM)]
    ```
 5. **Addressing & Naming**: `10.10.20.11` (`lb1`), `10.10.20.12` (`lb2`), `10.10.20.100` (VIP), `10.10.20.21` (`web1`), `10.10.20.22` (`web2`).

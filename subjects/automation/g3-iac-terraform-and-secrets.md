@@ -22,13 +22,15 @@ prerequisites:
 3. **Orchestration vs. Configuration Management Gap**: Ansible excels at configuring *inside* an OS, but provisioning the underlying VPCs, subnets, DNS records, IAM policies, and VMs requires a stateful dependency-graph orchestrator.
 4. **The "Secret Zero" & State-File Exposure Problem**: IaC and automation pipelines need credentials to run, and IaC state files often contain sensitive outputs (DB passwords, private keys) that must never be committed in plaintext.
 
-### Orchestration vs. Configuration Management
+### Orchestration vs. Configuration Management & Declarative vs. Imperative Trade-offs
 | Dimension | Infrastructure Orchestration (OpenTofu / Terraform) | Configuration Management (Ansible) |
 | :--- | :--- | :--- |
 | **Primary Layer** | Infrastructure & Cloud/Hypervisor APIs (VPCs, VMs, LB, DNS, IAM, K8s) | Operating System internals (packages, systemd units, `/etc` configs, users) |
-| **Execution Model** | **Stateful**: compares desired HCL against `.tfstate` + live APIs | **Stateless**: inspects live target host state over SSH at runtime |
+| **Execution Model** | **Stateful Declarative**: compares desired HCL against `.tfstate` + live APIs | **Stateless Convergent**: inspects live target host state over SSH at runtime |
 | **Lifecycle** | Full CRUD + dependency-ordered destruction (`destroy`) | Primarily convergence (Create/Update); deletion requires explicit `state: absent` |
 | **Best Practice** | Provision immutable base infrastructure & VMs, then hand off inventory to Ansible or `cloud-init` | Configure OS/middleware inside provisioned VMs or build golden Packer images |
+
+**Why Imperative Scripts Fail for Infrastructure**: If you write a Bash script calling `aws ec2 run-instances` and later delete that line from the script, re-running the script does **not** delete the orphaned VM—because an imperative script has no memory of what it previously created. OpenTofu/Terraform solves this by storing a `.tfstate` mapping between your HCL code and real-world resource IDs, so removing a `resource` block computes `- destroy`.
 
 ---
 
@@ -55,14 +57,22 @@ prerequisites:
 ## 3. Fundamentals
 
 ### 3.1 Declarative Reconciliation & The Three Worlds
-OpenTofu/Terraform reconciles three distinct representations of infrastructure:
-1. **Configuration (`.tf` HCL files)**: What the engineer *wants* (desired state in Git).
-2. **State (`.tfstate` JSON)**: What the engine *remembers* it last created.
-3. **Real World (Provider APIs)**: What *actually exists* right now.
-
-During `plan`, the engine performs a **Refresh** (queries Real World via Provider `Read` calls and compares with State to detect drift), then performs a **Diff** (compares Configuration against refreshed State) to produce an execution plan (`+ create`, `~ update in-place`, `-/+ destroy and recreate`, `- destroy`).
+- **Problem**: How does an IaC engine know whether to create a new VM, modify an existing VM's tags in-place, or destroy and recreate it?
+- **Mental Model**: OpenTofu/Terraform is a **three-way diff engine** reconciling three distinct representations of infrastructure:
+  1. **Configuration (`.tf` HCL files)**: What the engineer *wants* (desired state in Git).
+  2. **State (`.tfstate` JSON)**: What the engine *remembers* it last created (mapping `local_file.app` → file path/ID).
+  3. **Real World (Provider APIs)**: What *actually exists* right now.
+- **Mechanism**: During `plan`, the engine performs a **Refresh** (queries Real World via Provider `Read` calls and compares with State to detect drift), then performs a **Diff** (compares Configuration against refreshed State) to produce an execution plan:
+  - `+ create`: In Config, absent from State/Real World.
+  - `~ update in-place`: In Config & State, mutable attribute changed (e.g., `tags`).
+  - `-/+ destroy and recreate`: Immutable attribute changed (e.g., `availability_zone` or `ami`), forcing replacement.
+  - `- destroy`: Present in State, removed from Config.
+- **Failure Mode (Out-of-Band ClickOps)**: If an engineer manually deletes a security group rule in the AWS Console, `Refresh` updates the in-memory state to reflect the missing rule, and `Diff` plans `+ create` to restore what HCL declares. Conversely, if an engineer manually creates a *new* unmanaged VM in the console, `.tfstate` has no record of it—so OpenTofu will neither manage nor destroy it.
 
 ### 3.2 Secrets Management Models
+- **Problem**: Automation needs secrets (DB passwords, API tokens) at deploy time and runtime, but storing plaintext secrets in Git or `.tfstate` leaks them.
+- **Mental Model**: Separate **secrets at rest in Git** (solved by client-side envelope encryption: SOPS + `age`) from **dynamic runtime credentials** (solved by centralized lease-issuing servers: HashiCorp Vault / OpenBao).
+
 | Tool | Architecture | Key Mechanism | Best Fit |
 | :--- | :--- | :--- | :--- |
 | **SOPS + `age`** | **Client-side / GitOps** (stateless) | Encrypts leaf values in YAML/JSON/ENV using a data key wrapped by `age` X25519 / KMS keys | Static app secrets in Git, Kubernetes manifests, Ansible/IaC vars |
@@ -139,10 +149,11 @@ Core does **not** contain cloud API logic. At runtime, Core spawns each provider
 
 ---
 
-## 7. Command-Line Interface (13-Dimension Analysis)
+## 7. Command-Line Interface (13-Dimension Reference + 10-Part Pedagogy)
 
 ### 7.1 `tofu` / `terraform`
 
+#### 13-Dimension Quick Reference
 | Dimension | Analysis |
 | :--- | :--- |
 | **1. Binary identity** | `/usr/bin/tofu` (package `tofu`, OpenTofu) or `/usr/bin/terraform` (package `terraform`, HashiCorp). |
@@ -159,6 +170,33 @@ Core does **not** contain cloud API logic. At runtime, Core spawns each provider
 | **12. Discovery** | `tofu -help`, `tofu <subcommand> -help`, `man tofu` (where packaged). |
 | **13. Distribution notes** | Neither is in default Debian/RHEL base repos; install via official OpenTofu/HashiCorp `apt`/`dnf` repos or verified release tarballs. |
 
+#### 10-Part Command Pedagogy: `tofu` / `terraform`
+- **A. Problem & Motivation**: Running `apply` blindly risks destroying production databases due to a typo or TOCTOU drift between PR review and merge. Separating `plan -out=tfplan` from `apply tfplan` makes infrastructure mutations deterministic and auditable.
+- **B. Command Identity**: `/usr/bin/tofu` (OpenTofu, MPL-2.0) or `/usr/bin/terraform` (HashiCorp, BSL 1.1)—static Go binaries.
+- **C. Syntax Grammar**: `tofu [-chdir=DIR] <subcommand> [options] [plan_file]`
+- **D. Token-by-Token Explanation**:
+  ```bash
+  tofu -chdir=envs/prod plan -var-file=prod.tfvars -lock-timeout=2m -detailed-exitcode -out=prod.tfplan
+  ```
+  - `-chdir=envs/prod` — Switches working directory before reading `.tf` files and `.terraform/` (global flag: must appear *before* `plan`).
+  - `plan` — Subcommand that refreshes state, builds the DAG, and computes the diff without mutating real resources.
+  - `-var-file=prod.tfvars` — Loads environment-specific variable overrides.
+  - `-lock-timeout=2m` — Waits up to 2 minutes for another CI job's state lock instead of failing immediately.
+  - `-detailed-exitcode` — Returns `0` (no changes), `1` (error), or `2` (changes pending)—essential for CI drift alerts.
+  - `-out=prod.tfplan` — Serializes the exact computed plan into a binary file so `tofu apply prod.tfplan` executes *only* what was reviewed.
+- **E. Engineering Decision Analysis**: Never pass `-auto-approve` without a saved `tfplan` in CI/CD; `tofu apply -auto-approve` recomputes the plan at apply time and could destroy resources that drifted after PR approval.
+- **F. Input/Output Semantics**: Reads all `*.tf` files in `envs/prod` (merged lexically), `.tfstate` from backend, and provider APIs; writes human diff to `stdout` and binary plan to `prod.tfplan`.
+- **G. Reproducible Execution & Observation**:
+  ```bash
+  tofu -chdir=envs/prod init -backend=false && tofu -chdir=envs/prod validate
+  # Output: Success! The configuration is valid.
+  ```
+- **H. Variations & Counterexamples**:
+  - *Variation*: `tofu plan -refresh-only` checks for out-of-band drift without proposing HCL-driven changes.
+  - *Counterexample*: Placing `-chdir=envs/prod` *after* `plan` (`tofu plan -chdir=envs/prod`) fails with `Failed to parse command-line flags` because global options must precede the subcommand.
+- **I. Verification & Troubleshooting**: Inspect saved plan as JSON with `tofu show -json prod.tfplan | jq '.resource_changes'`; enable `TF_LOG=DEBUG` for raw provider gRPC/HTTP traces.
+- **J. Discovery & Transfer**: `tofu -help`, `tofu plan -help`. CLI flags and exit codes are 1:1 compatible between `tofu` and `terraform`.
+
 ### Secrets Toolchain Quick Reference (`sops`, `age`, `vault`)
 - **`age-keygen -o ~/.config/sops/age/keys.txt`**: Generates an X25519 keypair (`AGE-SECRET-KEY-1...` + `age1...` public key).
 - **`sops -e -i secrets.yaml`** / **`sops -d secrets.yaml`**: Encrypts in-place using `.sops.yaml` rules, or decrypts to `stdout`.
@@ -168,13 +206,20 @@ Core does **not** contain cloud API logic. At runtime, Core spawns each provider
 
 ## 8. Configuration Language
 
-### 8.1 HCL2 (HashiCorp Configuration Language) Grammar
-- **Lexical structure**: UTF-8, `#` or `//` single-line comments, `/* ... */` block comments, `{ ... }` blocks, `key = expr` arguments.
+### 8.1 HCL2 (HashiCorp Configuration Language) at Character and Semantic Levels
+
+| Construct | Character-Level Mechanics | Semantic Effect & Pitfalls |
+| :--- | :--- | :--- |
+| **`resource "type" "name" { ... }`** | Keyword `resource`, two double-quoted string labels (`"aws_vpc"`, `"main"`), opening `{`, newline-separated `key = expr` body, closing `}`. | Declares a managed infrastructure object. Its unique graph address is `type.name` (e.g., `aws_vpc.main`). Labels cannot be dynamic expressions. |
+| **`{ ... }` (Block vs. Map)** | Blocks (`resource ... { ... }`) have **no `=`** before `{`. Map/object values (`tags = { Env = "prod" }`) **require `=`** before `{`. | Confusing block syntax with map-attribute syntax is a common HCL error (`Blocks of type "tags" are not expected here` when `=` is omitted). |
+| **`=` (Assignment)** | Separates argument identifier from expression (`cidr_block = "10.0.0.0/16"`). | Unlike imperative languages, `=` inside HCL2 declares an attribute binding, not a sequential mutation; order of arguments or files (`*.tf`) does not matter. |
+| **`var.<name>` / `local.<name>`** | Dot-notation attribute lookup into declared `variable "name" {}` or `locals { name = ... }`. | `var.` values are inputs (set via `.tfvars` or `TF_VAR_*`); `local.` values are internal computed constants. |
+| **`for_each = toset([...])`** | Meta-argument taking a `set(string)` or `map(any)`, exposing `each.key` and `each.value` inside `{ ... }`. | Indexes state by map/set key (`aws_subnet.app["az1"]`) rather than integer index (`count`), so removing `"az1"` only destroys `"az1"` without recreating `"az2"`. |
+
 - **Top-level blocks**: `terraform {}` (backend, `required_providers`), `provider "name" {}`, `resource "type" "local_name" {}`, `data "type" "local_name" {}`, `variable "name" {}`, `output "name" {}`, `locals {}`, `module "name" {}`.
 - **Types**: Primitives (`string`, `number`, `bool`), Collections (`list(T)`, `map(T)`, `set(T)`), Structural (`object({...})`, `tuple([...])`), and `any`.
-- **Expressions & Meta-Arguments**: `for_each = toset(...)` (preferred over `count` because removing an item from a `list` with `count` shifts indices and destroys/recreates subsequent resources!), `dynamic "ingress" { for_each = ... content { ... } }`, conditional `var.env == "prod" ? 3 : 1`.
 
-### 8.2 `.sops.yaml` Creation Rules
+### 8.2 `.sops.yaml` Creation Rules (Character & Semantic Level)
 ```yaml
 creation_rules:
   - path_regex: \.prod\.ya?ml$
@@ -184,6 +229,8 @@ creation_rules:
     age: >-
       age1devpublickeyexample...
 ```
+- **Character-level**: `path_regex:` uses Go/RE2 regex syntax (`\.` escapes literal dot, `ya?ml$` matches `.yaml` or `.yml`); `>-` is a YAML folded block scalar that strips the final trailing newline from the `age1...` public key.
+- **Semantic**: SOPS evaluates `creation_rules` **top-to-bottom** and stops at the **first matching rule** (order most-specific rules first!).
 
 ### 8.3 Validation & Error Behavior
 - `tofu fmt -check` enforces canonical indentation and spacing.

@@ -20,27 +20,27 @@ prerequisites:
 **Cloud and Hybrid Infrastructure** encompasses the software-defined compute, networking, identity, and edge-routing primitives used to operate distributed systems across public cloud providers (AWS, Azure, GCP) and on-premises data centers. Rather than racking physical switches and configuring static VLANs manually, engineers define **Virtual Private Clouds (VPCs/VNets)**, **Identity and Access Management (IAM)** trust boundaries, **BGP-routed hybrid interconnects**, **Anycast global ingress**, and **declarative Infrastructure as Code (IaC)** control planes.
 
 ### What Problem It Solves
-1. **Elasticity & Capital Efficiency**: Provisions compute and network capacity via API in seconds rather than 8–12 week hardware procurement cycles.
-2. **Multi-Tenant Isolation**: Runs untrusted workloads on shared physical hypervisors and underlay networks with strict cryptographic and virtualized L2/L3 isolation.
-3. **Global Reach & Blast-Radius Containment**: Isolates faults to Availability Zones (AZs) and Regions while routing users to the nearest healthy edge Point of Presence (PoP).
-4. **Hybrid Continuity**: Bridges legacy on-premises data centers, regulated workloads, and cloud-native services over deterministic, encrypted, or dedicated private circuits.
+1. **Elasticity & Capital Efficiency:** Provisions compute and network capacity via API in seconds rather than 8–12 week hardware procurement cycles.
+2. **Multi-Tenant Isolation:** Runs untrusted workloads on shared physical hypervisors and underlay networks with strict cryptographic and virtualized L2/L3 isolation.
+3. **Global Reach & Blast-Radius Containment:** Isolates faults to Availability Zones (AZs) and Regions while routing users to the nearest healthy edge Point of Presence (PoP).
+4. **Hybrid Continuity:** Bridges legacy on-premises data centers, regulated workloads, and cloud-native services over deterministic, encrypted, or dedicated private circuits.
 
 ### Why That Problem Exists
 Multi-tenant data centers cannot give tenants raw L2 broadcast access to physical Top-of-Rack (ToR) switches or physical firewall appliances per customer. Instead, cloud providers decouple the **virtual overlay network** (VXLAN/GENEVE-like encapsulation, SDN flow tables) from the **physical underlay**, and replace physical network perimeters with **identity-centric control planes (IAM)** and **stateful virtual firewalls (Security Groups)**.
 
 ### Alternatives and Historical Motivation
-- **Colocation + Bare-Metal Provisioning**: Predictable unit economics at massive steady-state scale, but slow elasticity and high operational overhead for global Anycast/multi-region presence.
-- **On-Premises Private Cloud (OpenStack / VMware VCF)**: Brings cloud-like APIs on-premises, but still constrained by physical capacity ceilings and hardware lifecycle management.
-- **Public Cloud + Hybrid Interconnect**: Combines elastic public cloud APIs with dedicated private links (Direct Connect / ExpressRoute) and BGP/IPsec for regulated or latency-sensitive on-premises systems.
+- **Colocation + Bare-Metal Provisioning:** Predictable unit economics at massive steady-state scale, but slow elasticity and high operational overhead for global Anycast/multi-region presence.
+- **On-Premises Private Cloud (OpenStack / VMware VCF):** Brings cloud-like APIs on-premises, but still constrained by physical capacity ceilings and hardware lifecycle management.
+- **Public Cloud + Hybrid Interconnect:** Combines elastic public cloud APIs with dedicated private links (Direct Connect / ExpressRoute) and BGP/IPsec for regulated or latency-sensitive on-premises systems.
 
 ---
 
 ## 2. History and Terminology
 
 ### Historical Evolution
-- **2006–2009 — IaaS & VPC Emergence**: AWS launched EC2/S3 (2006) initially on a flat shared network ("EC2-Classic"), then introduced **Amazon VPC** (2009) to provide isolated RFC 1918 subnets, route tables, and VPN gateways.
-- **2010–2015 — SDN Overlays & Cloud IAM**: Providers replaced hardware L2/L3 appliances with custom SDN controllers (e.g., AWS Nitro/Hyperplane, Google Andromeda, Azure VFP) and fine-grained JSON/RBAC IAM with temporary STS credentials.
-- **2016–Present — Transit Hubs, Anycast & FinOps**: Transit Gateways replaced $O(N^2)$ VPC peering meshes; cloud providers deployed global Anycast edge networks (CloudFront, Cloudflare, GCP Global LB); **FinOps** emerged as a discipline as variable cloud egress and idle capacity overtook hardware CapEx.
+- **2006–2009 — IaaS & VPC Emergence:** AWS launched EC2/S3 (2006) initially on a flat shared network ("EC2-Classic"), then introduced **Amazon VPC** (2009) to provide isolated RFC 1918 subnets, route tables, and VPN gateways.
+- **2010–2015 — SDN Overlays & Cloud IAM:** Providers replaced hardware L2/L3 appliances with custom SDN controllers (e.g., AWS Nitro/Hyperplane, Google Andromeda, Azure VFP) and fine-grained JSON/RBAC IAM with temporary STS credentials.
+- **2016–Present — Transit Hubs, Anycast & FinOps:** Transit Gateways replaced $O(N^2)$ VPC peering meshes; cloud providers deployed global Anycast edge networks (CloudFront, Cloudflare, GCP Global LB); **FinOps** emerged as a discipline as variable cloud egress and idle capacity overtook hardware CapEx.
 
 ### Canonical Vocabulary & Abbreviations
 | Term | Definition |
@@ -70,22 +70,26 @@ Multi-tenant data centers cannot give tenants raw L2 broadcast access to physica
 | **Hypervisor, Network & Physical** | Customer | Provider | Provider | Provider |
 
 ### 3.2 Cloud Networking Primitives
-- **CIDR Planning**: Allocate non-overlapping RFC 1918 blocks (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) across regions, environments, and on-premises networks. Overlapping CIDRs break Transit Gateway routing and require complex NAT translation.
-- **Public vs. Private Subnets**: Determined solely by the **Route Table**:
-  - *Public Subnet*: Default route `0.0.0.0/0 -> Internet Gateway (IGW)`. Instances require a public IPv4/IPv6 to communicate externally.
-  - *Private Subnet*: Default route `0.0.0.0/0 -> NAT Gateway` (for outbound-only internet) or no `0.0.0.0/0` route (fully isolated).
-- **Security Groups vs. NACLs**:
-  - **Security Groups**: Stateful (return traffic automatically permitted), evaluate all rules together (allow-only), can reference other Security Group IDs (dynamic membership).
-  - **NACLs**: Stateless (must explicitly allow both inbound *and* ephemeral return ports `1024-65535`), evaluated in ascending rule-number order, support explicit `DENY` rules.
+- **CIDR Planning:** Allocate non-overlapping RFC 1918 blocks (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) across regions, environments, and on-premises networks. Overlapping CIDRs break Transit Gateway routing and require complex NAT translation.
+- **Public vs. Private Subnets:** Determined solely by the **Route Table**:
+  - *Public Subnet:* Default route `0.0.0.0/0 -> Internet Gateway (IGW)`. Instances require a public IPv4/IPv6 to communicate externally.
+  - *Private Subnet:* Default route `0.0.0.0/0 -> NAT Gateway` (for outbound-only internet) or no `0.0.0.0/0` route (fully isolated).
+- **Security Groups vs. NACLs:**
+  - **Security Groups:** Stateful (return traffic automatically permitted), evaluate all rules together (allow-only), can reference other Security Group IDs (dynamic membership).
+  - **NACLs:** Stateless (must explicitly allow both inbound *and* ephemeral return ports `1024-65535`), evaluated in ascending rule-number order, support explicit `DENY` rules.
 
 ### 3.3 Cloud IAM Fundamentals
 Modern cloud IAM evaluates authorization using a **Default Deny -> Explicit Deny -> Explicit Allow** model:
-1. **Authentication**: Verifies the principal (IAM Role, OIDC federated identity, Workload Identity). Long-lived static access keys are an anti-pattern; use **STS temporary credentials** (`AssumeRole` / IMDSv2).
-2. **Authorization**: Evaluates Identity-based policies, Resource-based policies (e.g., S3 bucket policy, KMS key policy), **Permission Boundaries**, and **Service Control Policies (SCPs)** at the organization level. An explicit `Deny` anywhere overrides all `Allow` statements.
+1. **Authentication:** Verifies the principal (IAM Role, OIDC federated identity, Workload Identity). Long-lived static access keys are an anti-pattern; use **STS temporary credentials** (`AssumeRole` / IMDSv2).
+2. **Authorization:** Evaluates Identity-based policies, Resource-based policies (e.g., S3 bucket policy, KMS key policy), **Permission Boundaries**, and **Service Control Policies (SCPs)** at the organization level. An explicit `Deny` anywhere overrides all `Allow` statements.
 
-### 3.4 Anycast & Global Load Balancing
-- **GeoDNS / Latency-Based DNS**: Authoritative DNS returns different A/AAAA records based on client resolver IP/EDNS Client Subnet (ECS). Subject to DNS TTL caching delays during failover.
-- **BGP Anycast**: Multiple edge PoPs announce the same `/24` IPv4 (or `/48` IPv6) prefix via BGP. Internet routers forward packets to the nearest PoP by AS-path length/IGP metric. Combined with health-checked L4/L7 proxies (e.g., GCP Global HTTP(S) LB, AWS Global Accelerator, Cloudflare), failover is near-instantaneous without waiting for DNS TTL expiration.
+### 3.4 Anycast BGP, ECMP, and Consistent Hashing
+- **GeoDNS / Latency-Based DNS:** Authoritative DNS returns different A/AAAA records based on client resolver IP/EDNS Client Subnet (ECS). Subject to DNS TTL caching delays during failover.
+- **BGP Anycast & ECMP:** Multiple edge PoPs announce the same `/24` IPv4 (or `/48` IPv6) prefix via BGP. Internet routers select the nearest PoP using the **BGP Best-Path Selection** tie-breaker chain:
+  1. Highest **Local Preference** (intra-AS) $\rightarrow$ 2. Shortest **AS-Path** $\rightarrow$ 3. Lowest **Origin** (`IGP < EGP < Incomplete`) $\rightarrow$ 4. Lowest **MED** (Multi-Exit Discriminator) $\rightarrow$ 5. **eBGP** preferred over iBGP $\rightarrow$ 6. Lowest **IGP metric** to next-hop $\rightarrow$ 7. Lowest **Router ID**.
+  When multiple equal-cost paths exist, routers apply **ECMP (Equal-Cost Multi-Path)** 5-tuple hashing:
+  $$\text{path\_index} = \text{hash}(\text{src\_ip},\; \text{dst\_ip},\; \text{proto},\; \text{src\_port},\; \text{dst\_port}) \bmod N$$
+  *Why Stateful TCP Needs Consistent Hashing (Maglev):* With naive modulo hashing ($\bmod N$), if $N$ changes from $10$ to $9$ (a router/backend fails or BGP flaps), $\sim 90\%$ of flows re-hash to different backends and drop TCP state (`RST`). **Consistent hashing** (such as Google's **Maglev** lookup table) ensures only $\sim 1/N$ flows move when a backend changes, preserving TCP connections across topology updates.
 
 ---
 
@@ -139,13 +143,15 @@ In a cloud VPC, guest VMs do not send raw Ethernet frames onto the physical fabr
 1. A VM sends an IP packet to its virtio/ENA NIC (`eth0`).
 2. The hypervisor's **virtual switch / Nitro card** intercepts the packet, looks up the VPC routing table and Security Group conntrack table in hardware/kernel space, and **encapsulates** the packet inside a **VXLAN/GENEVE-like UDP overlay header** addressed to the destination hypervisor's physical underlay IP.
 3. Because cloud VPCs emulate L3 routing on top of an SDN overlay, **L2 broadcast/multicast (ARP flooding)** is suppressed; the SDN control plane answers ARP requests locally at the hypervisor.
-4. **IMDSv2 (Instance Metadata Service)**: Hypervisors intercept link-local `169.254.169.254` HTTP requests and enforce session-token headers (`X-aws-ec2-metadata-token`) plus IP TTL=1 (`PUT` token) to prevent SSRF attacks from stealing IAM role credentials.
+4. **IMDSv2 (Instance Metadata Service):** Hypervisors intercept link-local `169.254.169.254` HTTP requests and enforce session-token headers (`X-aws-ec2-metadata-token`) plus IP TTL=1 (`PUT` token) to prevent SSRF attacks from stealing IAM role credentials.
 
-### 5.2 Hybrid Routing Mechanics (IPsec + BGP + ECMP)
-- **Site-to-Site IPsec (RFC 4301 / 7296)**: Negotiates **IKEv2** Phase 1 (control plane, UDP `500`/`4500` NAT-T) and Phase 2 **ESP** (data plane, IP protocol `50` or UDP-encapsulated `4500`) Security Associations (SAs).
-- **Route-Based VPN vs. Policy-Based VPN**: Route-based VPNs use **VTI (Virtual Tunnel Interface)** so standard routing daemons (`FRR`/`bgpd`) run **eBGP** over the tunnel, enabling automatic failover and **ECMP** across multiple tunnels.
-- **Direct Connect + VPN Failover**: Prefer Direct Connect over IPsec VPN using **AS-Path prepending** (shorter AS path on Direct Connect) or **Local Preference** (higher on Direct Connect) rather than relying solely on longest-prefix match, ensuring symmetric routing.
-- **MTU & MSS Clamping**: IPsec ESP + VXLAN encapsulation reduces effective path MTU (typically `1400–1446` bytes). Configure TCP **MSS clamping** (e.g., `1360` bytes) on edge routers to prevent silent black-holing when PMTUD ICMP `Fragmentation Needed` packets are dropped.
+### 5.2 Hybrid Routing Mechanics (IPsec + BGP + MTU Math)
+- **Site-to-Site IPsec (RFC 4301 / 7296):** Negotiates **IKEv2** Phase 1 (control plane, UDP `500`/`4500` NAT-T) and Phase 2 **ESP** (data plane, IP protocol `50` or UDP-encapsulated `4500`) Security Associations (SAs).
+- **Direct Connect + VPN Failover:** Prefer Direct Connect over IPsec VPN using **AS-Path prepending** (shorter AS path on Direct Connect) or **Local Preference** (higher on Direct Connect) rather than relying solely on longest-prefix match, ensuring symmetric routing.
+- **MTU & MSS Clamping Math:**
+  Standard Ethernet MTU is `1500` bytes. IPsec ESP with NAT-T adds:
+  $$20\text{B (outer IP)} + 8\text{B (UDP 4500)} + 8\text{B (ESP hdr)} + 8\text{B (IV)} + \le 15\text{B (padding)} + 16\text{B (GCM ICV)} \approx 75\text{ bytes}$$
+  Thus effective tunnel MTU is $\sim 1419\text{–}1425\text{ bytes}$. Subtracting `20B IP + 20B TCP` gives a safe **TCP MSS clamp of `1360` bytes** (`1360 + 40 = 1400 < 1419`), preventing silent black-holing when intermediate firewalls drop ICMP `Fragmentation Needed`.
 
 ---
 
@@ -161,70 +167,127 @@ In a cloud VPC, guest VMs do not send raw Ethernet frames onto the physical fabr
 
 ## 7. Command-Line Interface
 
-### 7.1 `aws` CLI (VPC & IAM Inspection — 13-Dimension Analysis)
-1. **Binary identity**: `/usr/local/bin/aws` (AWS CLI v2, standalone Python-bundled binary).
-2. **Purpose & problem solved**: Unified CLI for AWS control-plane APIs (VPCs, route tables, Transit Gateways, IAM, STS).
-3. **Syntax grammar**: `aws [global-options] <service> <operation> [parameters]` (e.g., `aws ec2 describe-route-tables`).
-4. **Options & modifiers**: `--region`, `--profile`, `--output json|table|text|yaml`, `--query` (JMESPath filtering), `--filters`, `--dry-run`.
-5. **Input**: CLI flags, `file://` JSON payloads, env vars (`AWS_PROFILE`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`/`AWS_SESSION_TOKEN`).
-6. **Output**: JSON by default on `stdout`; API errors on `stderr`.
-7. **Side effects**: Control-plane mutations (creating subnets, modifying routes, attaching policies) unless read-only `describe-*`/`get-*` or `--dry-run` is used.
-8. **Permissions**: Governed by the authenticated IAM Principal's policies (e.g., `ec2:Describe*`, `iam:SimulatePrincipalPolicy`).
-9. **Exit status**: `0` success; `255` AWS service/API error; `2` CLI syntax/parameter error; `252` unknown command.
-10. **Verification**: `aws sts get-caller-identity` (confirms active IAM identity), `aws ec2 describe-vpcs`, `aws ec2 describe-vpn-connections`.
-11. **Error diagnosis**:
-    - `AccessDenied` / `UnauthorizedOperation`: Missing IAM permission or blocked by SCP/Permission Boundary.
-    - `DryRunOperation`: Request would have succeeded without `--dry-run`.
-12. **Discovery**: `aws help`, `aws ec2 help`, `aws ec2 describe-route-tables help`.
-13. **Distribution/version notes**: Always prefer AWS CLI v2 (supports SSO/OIDC natively) over legacy v1 distro packages (`apt install awscli`).
+### 7.1 `swanctl` — Full 10-Part Command Pedagogy
 
-### 7.2 `swanctl` (strongSwan IPsec — 13-Dimension Analysis)
-1. **Binary identity**: `/usr/sbin/swanctl`; package `strongswan-swanctl` (Debian/Ubuntu) or `strongswan` (RHEL/EPEL).
-2. **Purpose & problem solved**: Controls the strongSwan `charon` IKEv2 daemon via VICI socket (`/var/run/charon.vici`), loading IPsec configs and inspecting live SAs.
-3. **Syntax grammar**: `swanctl --<command> [options]`
-4. **Options & modifiers**: `--load-all` (load conns/secrets), `--list-sas` (active IKE/ESP SAs), `--list-conns`, `--initiate --child <name>`, `--terminate --ike <name>`.
-5. **Input**: `/etc/swanctl/swanctl.conf` and `/etc/swanctl/conf.d/*.conf`.
-6. **Output**: SA state (`ESTABLISHED`, `INSTALLED`, packet/byte counters, SPIs) on `stdout`; VICI/parse errors on `stderr`.
-7. **Side effects**: Establishes/tears down kernel XFRM IPsec Security Associations (`ip xfrm state` / `ip xfrm policy`).
-8. **Permissions**: `root` (or user in `charon`/VICI socket group).
-9. **Exit status**: `0` success; non-zero on syntax error, unreachable VICI socket, or failed negotiation.
-10. **Verification**: `swanctl --list-sas` + `ip xfrm state` + `ip -s link show vti0`.
-11. **Error diagnosis**: `no proposal chosen` (IKE/ESP cipher/DH-group mismatch with cloud VPN gateway); `AUTHENTICATION_FAILED` (PSK or IKE ID mismatch).
-12. **Discovery**: `man swanctl`, `man swanctl.conf`, `swanctl --help`.
-13. **Distribution/version notes**: Replaces legacy `ipsec` (`starter`/`ipsec.conf`) interface in modern Debian 12 and RHEL 9 deployments.
+- **A. Problem & Motivation:** Legacy `ipsec` (`ipsec.conf`/`starter`) tools mixed configuration syntax with coarse status dumps. Modern Linux strongSwan separates the `charon` IKEv2 daemon from `swanctl`, which communicates over the binary **VICI** (Versatile IKE Control Interface) socket to atomically load configs, inspect Security Associations (SAs), and diagnose Phase 1/Phase 2 negotiation failures.
+- **B. Command Identity:** `/usr/sbin/swanctl` (`strongswan-swanctl` on Debian/Ubuntu; `strongswan` on RHEL/EPEL).
+- **C. Syntax Grammar:** `swanctl --<command> [options]`
+- **D. Token-by-Token Explanation:**
+  ```bash
+  sudo swanctl --list-sas --ike aws-tunnel1
+  ```
+  - `swanctl`: Invokes the VICI client CLI.
+  - `--list-sas`: Queries `charon` for all active IKEv2 (Phase 1) and CHILD_SA / ESP (Phase 2) tunnels.
+  - `--ike aws-tunnel1`: Filters output to the named IKE connection `aws-tunnel1` (defined in `/etc/swanctl/conf.d/*.conf`).
+- **E. Engineering Decision Analysis (IPsec VTI vs. GRE over IPsec vs. Policy-Based VPN):**
+  - **Policy-Based VPN:** Uses static XFRM traffic selectors (`local_ts = 10.100.0.0/16`, `remote_ts = 10.10.0.0/16`). Cannot run dynamic routing protocols (BGP) or ECMP cleanly.
+  - **GRE over IPsec:** Encapsulates IP inside GRE (adds 4–24 bytes extra overhead) and then encrypts the GRE packet in IPsec Transport Mode. Supports multicast/OSPF, but wastes MTU.
+  - **Route-Based IPsec VTI (Virtual Tunnel Interface — Preferred for Cloud):** Uses `0.0.0.0/0` wildcard traffic selectors bound to a kernel `vti0` interface via `if_id_in`/`if_id_out` XFRM marks. Standard routing daemons (`FRR`/`bgpd`) run eBGP directly over `vti0` with **zero GRE overhead** and native **ECMP** across dual tunnels.
+- **F. Input/Output Semantics:** Reads `/etc/swanctl/swanctl.conf` and `/etc/swanctl/conf.d/*.conf`; prints SA states (`ESTABLISHED`, `INSTALLED`), SPIs, and `bytes_i`/`bytes_o` counters to `stdout`; VICI/parse errors to `stderr`.
+- **G. Reproducible Execution & Observation:**
+  ```bash
+  sudo swanctl --load-all          # Atomically loads conns + PSKs/certs
+  sudo swanctl --list-sas          # Verify ESTABLISHED & INSTALLED
+  sudo ip xfrm state               # Cross-verify kernel SPIs and cipher suites
+  ```
+- **H. Variations & Counterexamples:**
+  - *Variation:* `sudo swanctl --initiate --child vti-child` (manually brings up a tunnel instead of waiting for `dpd_action=start` or interesting traffic).
+  - *Counterexample:* Editing `/etc/swanctl/conf.d/*.conf` and running `systemctl restart strongswan` instead of `swanctl --load-all`—drops all active tunnels unnecessarily.
+- **I. Verification & Troubleshooting:**
+  - `no proposal chosen` → IKE/ESP cipher, PRF, or DH-group mismatch with the cloud VPN gateway.
+  - `AUTHENTICATION_FAILED` → Pre-shared key (PSK) or IKE identity (`local.id` behind NAT) mismatch.
+- **J. Discovery & Transfer:** `man swanctl`, `man swanctl.conf`, `swanctl --help`.
 
-### 7.3 `vtysh` (FRRouting BGP — 13-Dimension Analysis)
-1. **Binary identity**: `/usr/bin/vtysh`; package `frr` (Debian/Ubuntu & RHEL).
-2. **Purpose & problem solved**: Integrated shell for FRRouting daemons (`zebra`, `bgpd`) to inspect and configure BGP peering with cloud VPN/Direct Connect gateways.
-3. **Syntax grammar**: `vtysh -c "<command>"` (batch) or interactive Cisco/IOS-like CLI.
-4. **Options & modifiers**: `-c` (execute single command), `-b` (apply `/etc/frr/frr.conf`), `-d <daemon>`.
-5. **Input**: `/etc/frr/frr.conf` or interactive TTY.
-6. **Output**: BGP neighbor tables, RIB/FIB routes, AS-paths on `stdout`.
-7. **Side effects**: Modifies live routing daemons and kernel routing table (`zebra` -> Netlink).
-8. **Permissions**: `root` or member of `frrvty` group.
-9. **Exit status**: `0` success; non-zero on daemon socket error or invalid syntax.
-10. **Verification**: `vtysh -c "show bgp summary"`, `vtysh -c "show ip bgp"`, `ip route show proto bgp`.
-11. **Error diagnosis**: BGP state stuck in `Active` or `Connect` (TCP `179` blocked, wrong peer IP, or `ebgp-multihop` missing when peering over loopback).
-12. **Discovery**: `man vtysh`, interactive `?` completion.
-13. **Distribution/version notes**: Enable `bgpd=yes` in `/etc/frr/daemons` before starting `frr.service`.
+### 7.2 `vtysh` — Full 10-Part Command Pedagogy
+
+- **A. Problem & Motivation:** FRRouting splits routing protocols into separate Linux daemons (`zebra` for kernel Netlink RIB/FIB, `bgpd` for BGP). `vtysh` provides a single unified Cisco/IOS-style CLI to inspect BGP neighbor states, prefix-lists, AS-paths, and live routes without restarting daemons.
+- **B. Command Identity:** `/usr/bin/vtysh` (package `frr` on Debian/Ubuntu & RHEL).
+- **C. Syntax Grammar:** `vtysh -c "<command>"` (batch/scripted) or `vtysh` (interactive TTY).
+- **D. Token-by-Token Explanation:**
+  ```bash
+  sudo vtysh -c "show bgp ipv4 unicast neighbors 169.254.10.1 received-routes"
+  ```
+  - `vtysh`: Invokes the FRR integrated shell.
+  - `-c "..."`: Executes a single non-interactive command and exits (ideal for scripts and verification).
+  - `show bgp ipv4 unicast`: Queries `bgpd` for the IPv4 unicast address family.
+  - `neighbors 169.254.10.1 received-routes`: Displays all prefixes advertised by the cloud VGW/TGW peer *before* inbound `route-map` filtering (requires `soft-reconfiguration inbound` or BGP Route Refresh).
+- **E. Engineering Decision Analysis (BGP Dynamic Routing vs. Static Routes):**
+  - **Static Routes:** Simple for a single link, but cannot detect silent upstream black-holes or automatically fail over between Direct Connect and backup IPsec VPN.
+  - **eBGP:** Detects peer failure via hold-timers (`keepalive 10s`, `hold 30s`) or BFD (sub-second), supports active/active **ECMP** across dual VPN tunnels, and controls symmetry via **AS-Path prepending** and **Local Preference**.
+- **F. Input/Output Semantics:** Reads `/etc/frr/frr.conf`; outputs BGP neighbor tables, RIB/FIB entries, and AS-paths to `stdout`. Exit `0` on success; non-zero on daemon socket error or invalid syntax.
+- **G. Reproducible Execution & Observation:**
+  ```bash
+  sudo vtysh -c "show bgp summary"
+  ip route show proto bgp          # Confirm zebra installed BGP routes into kernel FIB
+  ```
+- **H. Variations & Counterexamples:**
+  - *Variation:* `sudo vtysh -c "clear bgp 169.254.10.1 soft in"` (non-disruptive route-map re-evaluation without tearing down the TCP `179` session).
+  - *Counterexample:* Running `clear bgp *` (hard reset) in production—tears down all BGP sessions and drops traffic during reconvergence.
+- **I. Verification & Troubleshooting:** Neighbor stuck in `Active` or `Connect` → TCP `179` blocked by firewall/NACL, wrong peer IP, or missing `ebgp-multihop` when peering over loopbacks.
+- **J. Discovery & Transfer:** `man vtysh`, interactive `?` completion.
+
+---
+
+### Quick Reference (13-Dimension Summaries)
+- **`aws` CLI:** `/usr/local/bin/aws` (AWS CLI v2); `aws [global] <svc> <op> [params]`; `--region`, `--profile`, `--output`, `--query` (JMESPath), `--dry-run`; exit `0` ok, `255` API err, `2` syntax; `aws sts get-caller-identity`; `aws help`.
+- **`swanctl`:** `/usr/sbin/swanctl`; `swanctl --<cmd>`; `--load-all`, `--list-sas`, `--initiate`, `--terminate`; `/etc/swanctl/conf.d/*.conf`; `root`/VICI group; `man swanctl`.
+- **`vtysh`:** `/usr/bin/vtysh` (`frr`); `vtysh -c "<cmd>"`; `/etc/frr/frr.conf`; `root`/`frrvty` group; `man vtysh`.
 
 ---
 
 ## 8. Configuration Language
 
-### 8.1 Cloud IAM Policy Language (JSON)
-- **Purpose & parser**: Evaluated by cloud authorization engine on every API request.
-- **Structure**: JSON object with `Version` (`"2012-10-17"`) and `Statement` array. Each statement contains `Sid`, `Effect` (`"Allow"` | `"Deny"`), `Action` (e.g., `"s3:GetObject"`), `Resource` (ARN), and optional `Condition` (e.g., `IpAddress`, `StringEquals`, `Bool: aws:SecureTransport`).
-- **Scope & precedence**: Explicit `Deny` > Explicit `Allow` > Implicit `Deny`. Cross-account access requires *both* the identity policy and the target resource policy to allow the action.
-- **Validation**: `aws iam simulate-principal-policy`, IAM Access Analyzer, `cfn-lint` / `checkov`.
+### 8.1 AWS IAM Policy Language (Character-Level & Semantic Analysis)
+- **Parser:** Strict RFC 8259 JSON parser evaluated by the AWS IAM authorization engine on every API request.
+- **Character-Level Rules:**
+  - **Strict JSON:** Keys and string values **must** use double quotes (`"..."`; single quotes `'...'` are syntax errors). **Trailing commas** after the last element of an object `{...}` or array `[...]` are **forbidden** and fail validation. **Comments** (`#` or `//`) are **forbidden**.
+  - **ARN 6-Part Colon Syntax:** `arn:partition:service:region:account-id:resource` (e.g., `arn:aws:s3:::sea-prod-data/*`—note empty `region` and `account-id` for S3 bucket ARNs).
+  - **Wildcards & Policy Variables:** `*` matches zero or more characters; `?` matches a single character. Policy variables use `${...}` (e.g., `${aws:username}`).
+- **Semantic Rules (Evaluation Order & Precedence):**
+  1. **Implicit Deny** by default.
+  2. **Explicit `Deny`** in *any* applicable policy (SCP, Resource Policy, Permission Boundary, Identity Policy, Session Policy) **immediately terminates evaluation with `Deny`**—it can never be overridden by an `Allow`.
+  3. **Guardrail Intersection:** For an IAM Principal to succeed, the action must be allowed by the **intersection** of: Organization SCP $\cap$ Permission Boundary $\cap$ Identity Policy (or Resource Policy within the same account; cross-account requires *both* Identity and Resource policies to allow).
+- **Validation:** `aws iam simulate-principal-policy`, IAM Access Analyzer, `checkov`.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AllowReadProdBucket",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:ListBucket"
+      ],
+      "Resource": [
+        "arn:aws:s3:::sea-prod-data",
+        "arn:aws:s3:::sea-prod-data/*"
+      ]
+    },
+    {
+      "Sid": "DenyInsecureTransport",
+      "Effect": "Deny",
+      "Action": "s3:*",
+      "Resource": "arn:aws:s3:::sea-prod-data/*",
+      "Condition": {
+        "Bool": {
+          "aws:SecureTransport": "false"
+        }
+      }
+    }
+  ]
+}
+```
+*Note how `DenyInsecureTransport` overrides `AllowReadProdBucket` whenever `aws:SecureTransport` is `"false"` (plaintext HTTP).*
 
 ### 8.2 Infrastructure as Code — Terraform / OpenTofu HCL
-- **Purpose & parser**: Declarative graph-based HCL2 language compiled into a dependency DAG and reconciled against remote state (`terraform.tfstate`).
-- **Lexical & syntactic structure**: Blocks (`resource "aws_vpc" "main" { ... }`, `data`, `module`, `variable`, `output`), expressions, string interpolation (`"${var.env}-vpc"`), `#` or `//` comments.
-- **Data types**: Primitives (`string`, `number`, `bool`), collections (`list`, `map`, `set`), structural (`object`, `tuple`).
-- **Scope & precedence**: Variables resolved via precedence: CLI `-var` / `-var-file` > `*.auto.tfvars` > `terraform.tfvars` > `TF_VAR_*` env vars > `default`.
-- **Validation**: `terraform fmt -check`, `terraform validate`, `terraform plan -out=tfplan`.
-- **Error behavior**: Fail-closed on syntax/type errors; partial failures during `apply` leave already-created resources recorded in state, requiring idempotent re-run after fixing the failing resource.
+- **Purpose & parser:** Declarative graph-based HCL2 language compiled into a dependency DAG and reconciled against remote state (`terraform.tfstate`).
+- **Lexical & syntactic structure:** Blocks (`resource "aws_vpc" "main" { ... }`, `data`, `module`, `variable`, `output`), expressions, string interpolation (`"${var.env}-vpc"`), `#` or `//` comments.
+- **Data types:** Primitives (`string`, `number`, `bool`), collections (`list`, `map`, `set`), structural (`object`, `tuple`).
+- **Scope & precedence:** Variables resolved via precedence: CLI `-var` / `-var-file` > `*.auto.tfvars` > `terraform.tfvars` > `TF_VAR_*` env vars > `default`.
+- **Validation:** `terraform fmt -check`, `terraform validate`, `terraform plan -out=tfplan`.
+- **Error behavior:** Fail-closed on syntax/type errors; partial failures during `apply` leave already-created resources recorded in state, requiring idempotent re-run after fixing the failing resource.
 
 ---
 
@@ -233,11 +296,11 @@ In a cloud VPC, guest VMs do not send raw Ethernet frames onto the physical fabr
 ### Manual Deployment of a Hybrid IPsec + BGP Edge Gateway (Linux)
 Before automating with Terraform/Ansible, build a Linux hybrid router manually to understand kernel XFRM, VTI, and BGP mechanics.
 
-1. **Install Packages**:
-   - **Debian/Ubuntu**: `sudo apt-get update && sudo apt-get install -y strongswan-swanctl frr`
-   - **RHEL/Rocky**: `sudo dnf install -y epel-release && sudo dnf install -y strongswan frr`
+1. **Install Packages:**
+   - **Debian/Ubuntu:** `sudo apt-get update && sudo apt-get install -y strongswan-swanctl frr`
+   - **RHEL/Rocky:** `sudo dnf install -y epel-release && sudo dnf install -y strongswan frr`
 
-2. **Kernel Forwarding & Sysctl (`/etc/sysctl.d/99-hybrid-router.conf`)**:
+2. **Kernel Forwarding & Sysctl (`/etc/sysctl.d/99-hybrid-router.conf`):**
    ```ini
    net.ipv4.ip_forward = 1
    net.ipv4.conf.all.rp_filter = 0
@@ -246,7 +309,7 @@ Before automating with Terraform/Ansible, build a Linux hybrid router manually t
    ```
    *(Disabling `rp_filter` or using loose mode `2` is required for asymmetric multi-tunnel ECMP; `disable_policy` on VTI/physical interfaces prevents double-policy drops.)* Apply with `sudo sysctl --system`.
 
-3. **Create VTI Tunnel Interface**:
+3. **Create VTI Tunnel Interface:**
    ```bash
    sudo ip link add vti0 type vti local 203.0.113.10 remote 198.51.100.20 key 100
    sudo ip addr add 169.254.10.2/30 dev vti0
@@ -254,7 +317,7 @@ Before automating with Terraform/Ansible, build a Linux hybrid router manually t
    sudo sysctl -w net.ipv4.conf.vti0.disable_policy=1
    ```
 
-4. **Configure `swanctl` (`/etc/swanctl/conf.d/aws-vpn.conf`)**:
+4. **Configure `swanctl` (`/etc/swanctl/conf.d/aws-vpn.conf`):**
    ```hcl
    connections {
      aws-tunnel1 {
@@ -277,7 +340,7 @@ Before automating with Terraform/Ansible, build a Linux hybrid router manually t
    }
    ```
 
-5. **Configure FRR BGP (`/etc/frr/daemons` & `/etc/frr/frr.conf`)**:
+5. **Configure FRR BGP (`/etc/frr/daemons` & `/etc/frr/frr.conf`):**
    Enable `bgpd=yes` in `/etc/frr/daemons`, then configure `/etc/frr/frr.conf`:
    ```text
    router bgp 65010
@@ -299,48 +362,48 @@ Before automating with Terraform/Ansible, build a Linux hybrid router manually t
 
 ## 10. Verification
 
-1. **IPsec Tunnel & XFRM Verification**:
+1. **IPsec Tunnel & XFRM Verification:**
    ```bash
    sudo swanctl --list-sas
    sudo ip xfrm state | grep -E 'src|dst|spi'
    ```
-   *Expected*: `ESTABLISHED`, `INSTALLED`, non-zero `bytes_i` / `bytes_o` counters.
+   *Expected:* `ESTABLISHED`, `INSTALLED`, non-zero `bytes_i` / `bytes_o` counters.
 
-2. **BGP Peering & Route Exchange**:
+2. **BGP Peering & Route Exchange:**
    ```bash
    sudo vtysh -c "show bgp summary"
    ip route show proto bgp
    ```
-   *Expected*: Peer `169.254.10.1` in `Established` state (numeric `PfxRcd` count, not `Active`/`Idle`), and cloud VPC CIDR (`10.10.0.0/16`) installed via `dev vti0`.
+   *Expected:* Peer `169.254.10.1` in `Established` state (numeric `PfxRcd` count, not `Active`/`Idle`), and cloud VPC CIDR (`10.10.0.0/16`) installed via `dev vti0`.
 
-3. **Cloud Control-Plane & IAM Verification**:
+3. **Cloud Control-Plane & IAM Verification:**
    ```bash
    aws sts get-caller-identity
    aws ec2 describe-route-tables --filters Name=vpc-id,Values=vpc-0123456789abcdef0 --query 'RouteTables[].Routes'
    ```
-   *Expected*: Valid ARN/Account; route table shows `10.100.0.0/16` pointing to `tgw-*` or `vgw-*`.
+   *Expected:* Valid ARN/Account; route table shows `10.100.0.0/16` pointing to `tgw-*` or `vgw-*`.
 
-4. **End-to-End Data-Plane & MTU Probe**:
+4. **End-to-End Data-Plane & MTU Probe:**
    ```bash
    ping -M do -s 1372 -c 4 10.10.1.50
    ```
-   *Expected*: 0% packet loss without fragmentation.
+   *Expected:* 0% packet loss without fragmentation.
 
 ---
 
 ## 11. Troubleshooting
 
 ### 10-Step Structured Engineering Diagnostic Method
-1. **Define symptom**: Control-plane API error (`AccessDenied`), data-plane drop, or BGP route flap?
-2. **Establish scope**: Single subnet/ENI, single AZ, single region, or hybrid link?
-3. **Verify IAM & SCPs**: Check `aws sts get-caller-identity` and `iam simulate-principal-policy`.
-4. **Inspect Cloud Route Tables**: Verify longest-prefix match and target (`igw`, `nat`, `tgw`, `vgw`) on *both* source and destination subnets.
-5. **Inspect Stateful & Stateless Firewalls**: Check Security Groups (egress + ingress) and NACLs (both inbound and ephemeral `1024-65535` return).
-6. **Verify Hybrid Tunnel (IKE/ESP)**: `swanctl --list-sas`, `journalctl -u strongswan` (NAT-T UDP `4500`, DPD timeouts, proposal mismatch).
-7. **Verify BGP Control Plane**: `vtysh -c "show bgp summary"`, prefix-lists, AS-path prepending, and `max-routes` limits.
-8. **Check Kernel Forwarding & `rp_filter`**: `sysctl net.ipv4.ip_forward`, `net.ipv4.conf.*.rp_filter`, `ip xfrm state`.
-9. **Test MTU / MSS**: `ping -M do -s 1472` vs `1372` and `tcpdump -ni vti0` for dropped oversized TLS packets.
-10. **Trace with Cloud Flow Logs / Reachability Analyzer**: Enable VPC Flow Logs (`REJECT` vs `ACCEPT`) to distinguish firewall drops from missing return routes.
+1. **Define symptom:** Control-plane API error (`AccessDenied`), data-plane drop, or BGP route flap?
+2. **Establish scope:** Single subnet/ENI, single AZ, single region, or hybrid link?
+3. **Verify IAM & SCPs:** Check `aws sts get-caller-identity` and `iam simulate-principal-policy`.
+4. **Inspect Cloud Route Tables:** Verify longest-prefix match and target (`igw`, `nat`, `tgw`, `vgw`) on *both* source and destination subnets.
+5. **Inspect Stateful & Stateless Firewalls:** Check Security Groups (egress + ingress) and NACLs (both inbound and ephemeral `1024-65535` return).
+6. **Verify Hybrid Tunnel (IKE/ESP):** `swanctl --list-sas`, `journalctl -u strongswan` (NAT-T UDP `4500`, DPD timeouts, proposal mismatch).
+7. **Verify BGP Control Plane:** `vtysh -c "show bgp summary"`, prefix-lists, AS-path prepending, and `max-routes` limits.
+8. **Check Kernel Forwarding & `rp_filter`:** `sysctl net.ipv4.ip_forward`, `net.ipv4.conf.*.rp_filter`, `ip xfrm state`.
+9. **Test MTU / MSS:** `ping -M do -s 1472` vs `1372` and `tcpdump -ni vti0` for dropped oversized TLS packets.
+10. **Trace with Cloud Flow Logs / Reachability Analyzer:** Enable VPC Flow Logs (`REJECT` vs `ACCEPT`) to distinguish firewall drops from missing return routes.
 
 ### Common Real Failure Modes
 | Failure Mode | Symptom | Root Cause | Remediation |
@@ -354,11 +417,11 @@ Before automating with Terraform/Ansible, build a Linux hybrid router manually t
 
 ## 12. Security
 
-1. **Zero Standing Static Credentials**: Replace long-lived IAM user access keys with **OIDC federation** (GitHub Actions / Kubernetes IRSA / Workload Identity) and **IMDSv2** (`HttpTokens=required`).
-2. **Least Privilege & Guardrails**: Enforce Organization **SCPs** (deny disabling CloudTrail, deny public S3 buckets, restrict regions) and **Permission Boundaries** on developer-created roles.
-3. **Private Connectivity**: Use **PrivateLink / VPC Endpoints** so database, KMS, and object-storage traffic never traverses the public internet.
-4. **Hybrid Encryption**: Direct Connect / ExpressRoute circuits are physically private at L1/L2, **not encrypted** by default; layer **MACsec** (802.1AE) on the fiber link or **IPsec** over Direct Connect for end-to-end confidentiality.
-5. **IaC State Security**: Encrypt remote Terraform state at rest (KMS), restrict read access via IAM (state files often contain sensitive outputs), and run automated policy-as-code (`OPA`/`checkov`) in CI.
+1. **Zero Standing Static Credentials:** Replace long-lived IAM user access keys with **OIDC federation** (GitHub Actions / Kubernetes IRSA / Workload Identity) and **IMDSv2** (`HttpTokens=required`).
+2. **Least Privilege & Guardrails:** Enforce Organization **SCPs** (deny disabling CloudTrail, deny public S3 buckets, restrict regions) and **Permission Boundaries** on developer-created roles.
+3. **Private Connectivity:** Use **PrivateLink / VPC Endpoints** so database, KMS, and object-storage traffic never traverses the public internet.
+4. **Hybrid Encryption:** Direct Connect / ExpressRoute circuits are physically private at L1/L2, **not encrypted** by default; layer **MACsec** (802.1AE) on the fiber link or **IPsec** over Direct Connect for end-to-end confidentiality.
+5. **IaC State Security:** Encrypt remote Terraform state at rest (KMS), restrict read access via IAM (state files often contain sensitive outputs), and run automated policy-as-code (`OPA`/`checkov`) in CI.
 
 ---
 
@@ -366,10 +429,10 @@ Before automating with Terraform/Ansible, build a Linux hybrid router manually t
 
 ### FinOps & Architectural Cost Trade-offs
 Cloud network and compute pricing heavily penalizes naive distributed designs:
-- **Cross-AZ & Cross-Region Data Transfer**: Replication traffic (Kafka `acks=all` across 3 AZs, multi-AZ DBs, cross-region active-active) incurs per-GB transfer fees. Minimize cross-AZ chatter using **topology-aware routing** (e.g., Kubernetes `TopologyAwareHints`, Kafka `rack.awareness` / `client.rack` follower fetching).
-- **NAT Gateway vs. VPC Endpoints**: NAT Gateways charge per-hour *plus* per-GB processed. Routing high-volume S3/ECR pulls through S3 Gateway Endpoints eliminates NAT processing charges entirely.
-- **Compute Commitments**: Combine **Savings Plans / Reserved Instances** for baseline steady-state capacity with **Spot / Preemptible** instances (with graceful `SIGTERM` 2-minute interruption handlers) for stateless batch and autoscaling tiers.
-- **Anycast vs. GeoDNS**: Use BGP Anycast for DDoS absorption and sub-second PoP failover; remember that stateful TCP connections can break if BGP routes flap mid-flow unless the edge uses **Maglev/consistent-hashing** across backend PoP servers.
+- **Cross-AZ & Cross-Region Data Transfer:** Replication traffic (Kafka `acks=all` across 3 AZs, multi-AZ DBs, cross-region active-active) incurs per-GB transfer fees. Minimize cross-AZ chatter using **topology-aware routing** (e.g., Kubernetes `TopologyAwareHints`, Kafka `rack.awareness` / `client.rack` follower fetching).
+- **NAT Gateway vs. VPC Endpoints:** NAT Gateways charge per-hour *plus* per-GB processed. Routing high-volume S3/ECR pulls through S3 Gateway Endpoints eliminates NAT processing charges entirely.
+- **Compute Commitments:** Combine **Savings Plans / Reserved Instances** for baseline steady-state capacity with **Spot / Preemptible** instances (with graceful `SIGTERM` 2-minute interruption handlers) for stateless batch and autoscaling tiers.
+- **Anycast vs. GeoDNS:** Use BGP Anycast for DDoS absorption and sub-second PoP failover; remember that stateful TCP connections can break if BGP routes flap mid-flow unless the edge uses **Maglev/consistent-hashing** across backend PoP servers.
 
 ---
 
@@ -377,43 +440,43 @@ Cloud network and compute pricing heavily penalizes naive distributed designs:
 
 ### Lab L2-A: Multi-Subnet VPC, NACL Fault Injection, and Hybrid BGP/IPsec Simulation
 
-1. **Learning Objective**: Build a segmented network topology (simulated via Linux network namespaces or cloud VPC + Terraform), validate routing/firewall isolation, and diagnose injected NACL/MTU/BGP faults.
-2. **Required Knowledge**: `ip netns`, `nftables`, `strongSwan`/`vtysh`, CIDR subnetting, cloud VPC route/SG/NACL semantics.
-3. **Required Environment**: Linux host (VM) with `iproute2`, `nftables`, `frr`, `tcpdump`, and optionally an AWS/GCP sandbox account.
-4. **Topology**:
-   ```
+1. **Learning Objective:** Build a segmented network topology (simulated via Linux network namespaces or cloud VPC + Terraform), validate routing/firewall isolation, and diagnose injected NACL/MTU/BGP faults.
+2. **Required Knowledge:** `ip netns`, `nftables`, `strongSwan`/`vtysh`, CIDR subnetting, cloud VPC route/SG/NACL semantics.
+3. **Required Environment:** Linux host (VM) with `iproute2`, `nftables`, `frr`, `tcpdump`, and optionally an AWS/GCP sandbox account.
+4. **Topology:**
+   ```text
    [Client NS: 203.0.113.2] <--> [Edge/IGW NS] <--> [Public Subnet: 10.10.1.0/24]
                                                           |
                                                     (NACL + Router)
                                                           |
                                                     [Private Subnet: 10.10.2.0/24]
    ```
-5. **Addressing & Naming Plan**:
+5. **Addressing & Naming Plan:**
    - `ns-client`: `203.0.113.2/24` | `ns-router` (VPC Router/NACL): `203.0.113.1/24`, `10.10.1.1/24`, `10.10.2.1/24` | `ns-app`: `10.10.2.10/24`.
-6. **Initial Conditions**: Clean Linux VM with `ip_forward=1` inside `ns-router`.
-7. **Tasks**:
+6. **Initial Conditions:** Clean Linux VM with `ip_forward=1` inside `ns-router`.
+7. **Tasks:**
    - Step 1: Create the 3 namespaces and `veth` pairs connecting them, assigning IPs and default routes.
    - Step 2: Implement a **stateless NACL** in `ns-router` using `nftables` that allows inbound TCP `443` to `10.10.2.10` and outbound ephemeral `1024-65535`.
    - Step 3: Start a test listener (`python3 -m http.server 443` or `nc -l 443`) in `ns-app` and verify connectivity from `ns-client`.
    - Step 4: Execute the two fault injections below.
-8. **Expected Behavior**:
+8. **Expected Behavior:**
    - Baseline: `nc -zv 10.10.2.10 443` from `ns-client` succeeds.
    - Under Fault 1 & 2: Connection stalls at `SYN_SENT` or large transfers hang.
-9. **Verification Commands & Expected Outputs**:
+9. **Verification Commands & Expected Outputs:**
    ```bash
    sudo ip netns exec ns-client curl -v http://10.10.2.10:443
    # Expected: HTTP 200 OK
    ```
-10. **Failure Scenarios (Fault Injection)**:
-    - **Fault 1 (Stateless NACL Misconfiguration)**: Remove the outbound ephemeral `1024-65535` allow rule in `ns-router`'s `nftables` chain. Observe `SYN` arriving at `ns-app` and `SYN-ACK` being dropped at `ns-router`.
-    - **Fault 2 (MTU Blackhole)**: Lower the `veth` MTU on the intermediate link to `1300` (`ip netns exec ns-router ip link set veth-app mtu 1300`) and drop ICMP `type destination-unreachable code fragmentation-needed`. Attempt a 4KB HTTP response.
-11. **Systematic Troubleshooting Guide**:
+10. **Failure Scenarios (Fault Injection):**
+    - **Fault 1 (Stateless NACL Misconfiguration):** Remove the outbound ephemeral `1024-65535` allow rule in `ns-router`'s `nftables` chain. Observe `SYN` arriving at `ns-app` and `SYN-ACK` being dropped at `ns-router`.
+    - **Fault 2 (MTU Blackhole):** Lower the `veth` MTU on the intermediate link to `1300` (`ip netns exec ns-router ip link set veth-app mtu 1300`) and drop ICMP `type destination-unreachable code fragmentation-needed`. Attempt a 4KB HTTP response.
+11. **Systematic Troubleshooting Guide:**
     - Run `sudo ip netns exec ns-router tcpdump -ni any tcp port 443` to see asymmetric/dropped `SYN-ACK`.
     - Run `sudo ip netns exec ns-router nft list ruleset` to inspect stateless NACL counters.
     - Test path MTU with `sudo ip netns exec ns-client ping -M do -s 1400 10.10.2.10`.
-12. **Cleanup and Recovery**:
+12. **Cleanup and Recovery:**
     - Restore the ephemeral `1024-65535` rule, restore MTU to `1500` (or add TCP MSS clamping `1260`), or delete namespaces (`sudo ip netns del ns-client ns-router ns-app`).
-13. **Further Experiments**:
+13. **Further Experiments:**
     - Provision the exact same 3-tier VPC + Transit Gateway + S3 Gateway Endpoint in Terraform and run `terraform plan` to inspect the dependency DAG.
 
 ---
@@ -435,9 +498,10 @@ Cloud network and compute pricing heavily penalizes naive distributed designs:
 1. Rekhter, Y., Li, T., & Hares, S. (2006). *A Border Gateway Protocol 4 (BGP-4)*. IETF RFC 4271.
 2. Abley, J., & Lindqvist, K. (2006). *Operation of Anycast Services*. IETF RFC 4786.
 3. McPherson, D., et al. (2014). *Architectural Considerations of IP Anycast*. IETF RFC 7094.
-4. Kent, S., & Seo, K. (2005). *Security Architecture for the Internet Protocol (IPsec)*. IETF RFC 4301.
-5. Kaufman, C., et al. (2014). *Internet Key Exchange Protocol Version 2 (IKEv2)*. IETF RFC 7296.
-6. Mahalingam, M., et al. (2014). *Virtual eXtensible Local Area Network (VXLAN)*. IETF RFC 7348.
-7. Rekhter, Y., et al. (1996). *Address Allocation for Private Internets*. IETF RFC 1918.
-8. Official Documentation: [AWS VPC & Transit Gateway Documentation](https://docs.aws.amazon.com/vpc/), [AWS IAM Documentation](https://docs.aws.amazon.com/iam/), [strongSwan Documentation](https://docs.strongswan.org/), [FRRouting User Guide](https://docs.frrouting.org/), [OpenTofu / Terraform HCL Language](https://developer.hashicorp.com/terraform/language).
-9. Linux `man-pages`: `ip-netns(8)`, `ip-xfrm(8)`, `nft(8)`, `sysctl.conf(5)`.
+4. Eisenbud, D. E., et al. (2016). *Maglev: A Fast and Reliable Software Network Load Balancer*. USENIX NSDI '16.
+5. Kent, S., & Seo, K. (2005). *Security Architecture for the Internet Protocol (IPsec)*. IETF RFC 4301.
+6. Kaufman, C., et al. (2014). *Internet Key Exchange Protocol Version 2 (IKEv2)*. IETF RFC 7296.
+7. Mahalingam, M., et al. (2014). *Virtual eXtensible Local Area Network (VXLAN)*. IETF RFC 7348.
+8. Rekhter, Y., et al. (1996). *Address Allocation for Private Internets*. IETF RFC 1918.
+9. Official Documentation: [AWS VPC & Transit Gateway Documentation](https://docs.aws.amazon.com/vpc/), [AWS IAM Documentation](https://docs.aws.amazon.com/iam/), [strongSwan Documentation](https://docs.strongswan.org/), [FRRouting User Guide](https://docs.frrouting.org/), [OpenTofu / Terraform HCL Language](https://developer.hashicorp.com/terraform/language).
+10. Linux `man-pages`: `ip-netns(8)`, `ip-xfrm(8)`, `nft(8)`, `sysctl.conf(5)`.

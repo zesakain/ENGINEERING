@@ -10,62 +10,74 @@
 
 ## 1. Introduction and Problem Definition
 
-Understanding Netfilter hooks and `nftables` syntax is only half of firewall engineering. Production edge routers and multi-zone Linux gateways must solve four interconnected architectural problems:
+Understanding Netfilter hooks (E1) and `nftables` syntax (E2) is only half of firewall engineering. Production Linux edge routers and multi-zone gateways must solve four interconnected architectural problems simultaneously:
 
-1. **Address Translation & Port Forwarding (NAT)**: Translating private RFC 1918 addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) to public IPs, exposing DMZ services via DNAT, and handling internal clients reaching public VIPs (**hairpin NAT**).
-2. **Multi-Network Segmentation**: Enforcing least-privilege traffic matrices across **WAN**, **DMZ**, **LAN**, and **MGMT** zones—including **egress filtering** to contain lateral movement and C2 exfiltration.
-3. **Dual-Stack Correctness (IPv6 & ICMPv6)**: Blocking all ICMP on IPv6 breaks Neighbor Discovery Protocol (NDP) and Path MTU Discovery (PMTUD), silently blackholing connectivity.
-4. **Operational Safety & Persistence**: Preventing remote management lock-out during live rule changes, and persisting policies cleanly across Debian/Ubuntu and RHEL-family distributions.
+1. **Address Translation & Port Forwarding (NAT)**: Private RFC 1918 networks (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) cannot be routed on the public internet, and inbound DMZ services must be exposed behind public Virtual IPs (VIPs). When internal clients reach those same public VIPs, naive DNAT breaks unless **Hairpin NAT** is engineered correctly.
+2. **Multi-Zone Segmentation & Egress Filtering**: A compromised DMZ web server must never be allowed to pivot into the internal LAN or Management (MGMT) plane. Furthermore, permitting unrestricted outbound (`LAN -> WAN`) traffic allows malware to establish Command-and-Control (C2) channels or exfiltrate data over arbitrary ports.
+3. **Dual-Stack Correctness (IPv6 & ICMPv6)**: In IPv4, ARP operates at Layer 2 and is unaffected by IP firewalls. In IPv6, Neighbor Discovery Protocol (NDP) and Path MTU Discovery (PMTUD) run **inside ICMPv6**. A naive `policy drop` that blocks all ICMPv6 silently blackholes IPv6 connectivity.
+4. **Operational Safety & Persistence**: A single syntax error or misordered rule applied over SSH can sever management access to a remote gateway, and distribution differences (`nftables.service` vs. `firewalld.service`) must be respected so policies survive reboots cleanly.
 
 ---
 
 ## 2. History and Terminology
 
-- **SNAT (Source NAT)**: Rewrites the source IP (and optionally source port) of outbound packets in `POSTROUTING`. Used when the gateway has a **static** public IP.
-- **MASQUERADE**: A specialized form of SNAT in `POSTROUTING` that dynamically reads the egress interface's primary IP address. Essential for DHCP/PPPoE WAN links; slightly higher CPU overhead than static SNAT, and flushes associated conntrack entries if the interface goes down.
-- **DNAT (Destination NAT) / Port Forwarding**: Rewrites the destination IP (and/or port) in `PREROUTING` (for transit/inbound) or `OUTPUT` (for locally generated packets) *before* routing.
-- **REDIRECT**: A special case of DNAT that rewrites the destination IP to the primary IP of the *incoming* interface (or `127.0.0.1` for `OUTPUT`), used for transparent proxies.
-- **Hairpin NAT (NAT Reflection)**: Translating both destination (DNAT) and source (SNAT) when an internal LAN host accesses a DMZ/LAN server via the firewall's external WAN IP.
-- **`fwmark` (Firewall Mark)**: A 32-bit integer (`skb->mark`) attached to a packet in memory (not on the wire) used by Linux policy routing (`ip rule add fwmark`) or Traffic Control (`tc`).
-- **NDP (Neighbor Discovery Protocol)**: IPv6's replacement for ARP (RFC 4861), operating over ICMPv6 types 133–137.
+- **SNAT (Source NAT)**: Rewrites the **source IP** (and optionally source port) of outbound packets in `POSTROUTING` (`priority srcnat` = `100`). Used when the gateway has a **static** public IP address.
+- **MASQUERADE**: A dynamic specialization of SNAT in `POSTROUTING` that reads the egress interface's primary IP address at packet time. Essential for DHCP or PPPoE WAN links whose IP can change; incurs slightly higher CPU overhead than static `snat` and flushes associated `nf_conntrack` entries if the interface goes down.
+- **DNAT (Destination NAT) / Port Forwarding**: Rewrites the **destination IP** (and/or destination port) in `PREROUTING` (`priority dstnat` = `-100`) for transit/inbound traffic, or `OUTPUT` for locally generated traffic, *before* the routing decision.
+- **REDIRECT**: A special case of DNAT that rewrites the destination IP to the primary IP of the *incoming* interface (or `127.0.0.1` in `OUTPUT`), commonly used for transparent proxies (e.g., Squid or Envoy).
+- **Hairpin NAT (NAT Reflection)**: Applying both DNAT (`prerouting`) and SNAT (`postrouting`) when an internal LAN host accesses a DMZ or LAN server via the firewall's external WAN VIP.
+- **`fwmark` (Firewall Mark)**: A 32-bit kernel-memory integer (`skb->mark`, never transmitted on the wire) used to couple `nftables` classification with Linux policy routing (`ip rule add fwmark`) or Traffic Control (`tc`).
+- **NDP (Neighbor Discovery Protocol)**: IPv6's replacement for ARP and ICMP Router Discovery (RFC 4861), carried over ICMPv6 types 133–137.
 
 ---
 
 ## 3. Fundamentals
 
-### 3.1 NAT Mechanics and Conntrack Coupling
+### 3.1 NAT Mechanics and `nf_conntrack` Coupling
 
-NAT in Linux is **strictly stateful** and depends on `nf_conntrack`:
-1. Only the **first packet** (`ct state new`) of a flow traverses the `nat` base chain (`dstnat` at `-100` in `PREROUTING`, `srcnat` at `100` in `POSTROUTING`).
-2. `nf_nat` records the translation in the `nf_conn` tuple (original tuple vs. reply tuple).
-3. All subsequent packets in both directions are automatically translated in `nf_conntrack` without re-evaluating the `nat` chain.
-4. **Critical Rule**: In `filter` chains (`input`, `forward`), **DNAT has already occurred** (in `PREROUTING`), so `forward` rules match the **post-DNAT** internal destination IP and port! Conversely, **SNAT has not yet occurred** in `forward` (it happens later in `POSTROUTING`), so `forward` rules match the **pre-SNAT** internal source IP.
+Linux NAT is **strictly stateful** and cannot function without `nf_conntrack`:
+
+1. **First Packet Only (`ct state new`)**: Only the initial packet of a flow traverses the `nat` base chain (`dstnat` at `-100` in `prerouting`, or `srcnat` at `100` in `postrouting`).
+2. **Tuple Rewriting in `nf_conn`**: `nf_nat` records the translation by modifying the **reply tuple** inside the flow's `struct nf_conn` entry.
+   - Example (SNAT): Client `10.10.20.50:51234` → `1.1.1.1:443` is SNAT'd to `203.0.113.10`.
+   - Original tuple: `src=10.10.20.50 dst=1.1.1.1 sport=51234 dport=443`
+   - Reply tuple: `src=1.1.1.1 dst=203.0.113.10 sport=443 dport=51234`
+3. **Automatic Reverse Translation**: Every subsequent packet in *either* direction matches the `nf_conntrack` hash table at `-200` and is translated automatically without ever re-entering the `nat` chain.
+4. **Critical `filter` Matching Rule**:
+   - Because **DNAT** runs in `PRE_ROUTING` (`-100`) *before* `FORWARD` (`0`), `forward` rules **always see the post-DNAT internal destination IP** (e.g., `10.10.10.10`, *not* `203.0.113.10`).
+   - Because **SNAT** runs in `POST_ROUTING` (`+100`) *after* `FORWARD` (`0`), `forward` rules **always see the pre-SNAT internal source IP** (e.g., `10.10.20.50`).
 
 ### 3.2 Hairpin NAT Explained
 
-Suppose LAN client `10.10.20.50` connects to WAN VIP `203.0.113.10:443`, which is DNAT'd to DMZ/LAN server `10.10.20.10:443` (on the same subnet or behind the same router):
-- Without Hairpin SNAT: Server `10.10.20.10` receives a packet from `10.10.20.50` and replies *directly* over L2 to `10.10.20.50` with source `10.10.20.10`. The client drops it because it expected a reply from `203.0.113.10`!
-- **Fix**: Apply SNAT/Masquerade in `POSTROUTING` for traffic entering and leaving the internal/DMZ interface (`iifname "eth_lan" oifname "eth_lan" ip saddr 10.10.20.0/24 ip daddr 10.10.20.10 masquerade`), forcing the server's reply back through the firewall so `nf_conntrack` can un-NAT both addresses.
+Suppose LAN client `10.10.20.50` connects to public WAN VIP `203.0.113.10:443`, which is DNAT'd to DMZ/LAN server `10.10.10.10:443`:
 
-### 3.3 IPv6 & Mandatory ICMPv6 Rules
+- **Without Hairpin SNAT (Broken)**:
+  1. `10.10.20.50` sends `SYN` to `203.0.113.10:443`.
+  2. Firewall DNATs destination to `10.10.10.10:443` (source remains `10.10.20.50`).
+  3. If `10.10.10.10` is on the *same* subnet (or routes directly to `10.10.20.50` bypassing the firewall), the server replies `SYN-ACK` with source `10.10.10.10` directly to `10.10.20.50`.
+  4. The client drops the `SYN-ACK` because it opened a socket to `203.0.113.10`, not `10.10.10.10`!
+- **With Hairpin SNAT (Fixed)**:
+  - Add an SNAT rule in `postrouting` rewriting the source IP to the firewall's DMZ/LAN interface IP (`10.10.10.1`) for traffic hairpinning back out. The server replies to `10.10.10.1`, forcing the `SYN-ACK` back through the firewall so `nf_conntrack` un-NATs both addresses cleanly.
 
-Unlike IPv4 (where ARP is L2 and non-routable), IPv6 relies on ICMPv6 for L2 address resolution and MTU discovery. Dropping these breaks IPv6 completely:
+### 3.3 IPv6 & Mandatory ICMPv6 Rules (RFC 4890)
+
+Blocking all ICMPv6 breaks IPv6 at Layer 2 and Layer 3. Firewalls **must** permit specific ICMPv6 types:
 
 | ICMPv6 Type | Name | Scope / Purpose | Firewall Action |
 | :--- | :--- | :--- | :--- |
-| **1, 2, 3, 4** | Dest Unreach, **Packet Too Big (2)**, Time Exceeded, Param Problem | Global / PMTUD (RFC 4890) | **Accept** (`established,related` or explicit) |
-| **128, 129** | Echo Request / Reply | Diagnostics | Rate-limit / Accept |
-| **133, 134** | Router Solicitation (RS) / Advertisement (RA) | Link-local (`fe80::/10`, hop limit 255) | **Accept** on `input` |
+| **1, 2, 3, 4** | Dest Unreach, **Packet Too Big (2)**, Time Exceeded, Param Problem | Global / PMTUD (RFC 4890) | **Accept** (`established,related` + explicit) |
+| **128, 129** | Echo Request / Reply | Diagnostics (`ping6`) | Rate-limit / Accept |
+| **133, 134** | Router Solicitation (RS) / Advertisement (RA) | Link-local (`fe80::/10`, `hoplimit 255`) | **Accept** on `input` |
 | **135, 136** | Neighbor Solicitation (NS) / Advertisement (NA) | Link-local / `ff02::/16` (replaces ARP) | **Accept** on `input` |
-| **137** | Redirect | Link-local | Drop (unless router redirect needed) |
+| **137** | Redirect | Link-local | **Drop** (unless router redirect needed) |
 
-*(Note: RFC 4890 recommends checking `ip6 hoplimit 255` for NDP types 133–136 to prevent off-link spoofing.)*
+*(Security check: RFC 4890 mandates `ip6 hoplimit 255` on NDP types 133–136. Because routers decrement Hop Limit by 1 on every L3 hop, a Hop Limit of `255` proves the packet originated on the local link and was not spoofed from off-link.)*
 
 ---
 
 ## 4. Architecture: Multi-Zone Segmentation & Traffic Matrix
 
-Consider a standard 4-zone enterprise gateway:
+Consider a 4-zone enterprise Linux gateway:
 
 ```mermaid
 flowchart LR
@@ -75,15 +87,15 @@ flowchart LR
     FW <--> MGMT["MGMT (eth3)<br/>10.10.99.0/24<br/>Bastion: 10.10.99.5"]
 ```
 
-### Traffic Matrix
+### Zone Traffic Matrix
 
-| Source Zone | Dest Zone | Allowed Services | NAT | Logging / Action |
+| Source Zone | Dest Zone | Allowed Services | NAT | Action & Security Rationale |
 | :--- | :--- | :--- | :--- | :--- |
-| **WAN** | **DMZ** | `80/tcp`, `443/tcp` → `10.10.10.10` | DNAT `203.0.113.10` → `10.10.10.10` | Accept |
-| **LAN** | **WAN** | `80/tcp`, `443/tcp`, `53/udp,tcp`, `123/udp` | SNAT `203.0.113.10` | Accept (egress policy) |
-| **LAN** | **DMZ** | `80/tcp`, `443/tcp` (via VIP or direct) | Hairpin SNAT if via VIP | Accept |
-| **MGMT** | **FW / DMZ / LAN** | `22/tcp` (SSH), `9100/tcp` (Prometheus) | None | Accept + Audit Log |
-| **DMZ** | **LAN / MGMT** | **NONE** (except established replies) | None | **Drop + Rate-Limited Log** |
+| **WAN** | **DMZ** | `80/tcp`, `443/tcp` → `10.10.10.10` | DNAT `203.0.113.10` → `10.10.10.10` | Accept (public web ingress) |
+| **LAN** | **WAN** | `80/tcp`, `443/tcp`, `53/udp,tcp`, `123/udp` | SNAT `203.0.113.10` | Accept (least-privilege egress blocks C2/SMTP spam) |
+| **LAN** | **DMZ** | `80/tcp`, `443/tcp` | Hairpin SNAT if via VIP | Accept |
+| **MGMT** | **FW / DMZ / LAN** | `22/tcp` (SSH), `9100/tcp` (Metrics) | None | Accept + Audit |
+| **DMZ** | **LAN / MGMT** | **NONE** (established replies only) | None | **Drop + Rate-Limited Log** (prevents lateral movement) |
 | **Any** | **Any** (default) | Everything else | None | **Drop + Rate-Limited Log** |
 
 ---
@@ -91,78 +103,154 @@ flowchart LR
 ## 5. Internal Mechanisms
 
 ### 5.1 Interface Matching: `iif` vs. `iifname`
-- `iif "eth0"` resolves the interface name to its kernel **`ifindex` integer** at rule-load time. It is $O(1)$ integer comparison, **but fails to load** if `eth0` does not exist yet at boot (e.g., PPPoE/WireGuard `wg0` or dynamic `veth`).
-- `iifname "eth0"` performs a string comparison (supports wildcards like `"eth*"`) at runtime—works for dynamic interfaces that appear after `nftables.service` starts.
+- **`iif "eth0"`**: Resolves `"eth0"` to its numeric kernel `ifindex` at rule-load time. Execution is an $O(1)$ integer comparison, **but `nft -f` will fail to load at boot** if the interface does not yet exist (e.g., WireGuard `wg0`, PPPoE `ppp0`, or dynamic `veth`).
+- **`iifname "eth0"`**: Performs a string comparison at runtime (and supports wildcards like `"eth*"` or `"wg*"`). Safe for dynamic interfaces and recommended in zone-based templates.
 
 ### 5.2 Packet Marking (`fwmark`) & Policy Routing
-1. In `nftables`, attach a mark in `prerouting` (`mangle` priority `-150`) or `output` (`route` chain):
+1. Mark packets in `prerouting` (`priority mangle` = `-150`) or `output` (`type route hook output priority mangle`):
    ```nft
    ip saddr 10.10.20.0/24 tcp dport 443 meta mark set 0x10
    ```
-2. Linux routing policy database (`ip rule`) selects an alternate routing table based on `fwmark`:
+2. Route marked packets via an alternate FIB table (`ip rule`):
    ```bash
    ip rule add fwmark 0x10 table 100
    ip route add default via 198.51.100.1 dev eth0_isp2 table 100
    ```
-3. For **local-out** traffic, the `nftables` chain *must* have `type route hook output priority mangle;` so the kernel re-runs `ip_route_output` after `meta mark set`.
-4. To persist marks across replies/conntrack, save to `ct mark`: `ct mark set meta mark` and restore on reply `meta mark set ct mark`.
+3. For **locally generated** packets (`output`), the chain **must** have `type route` so the kernel re-runs `ip_route_output` after `meta mark set`.
+4. Persist marks across bidirectional flows via `ct mark`: `ct mark set meta mark` on outbound, `meta mark set ct mark` on reply.
 
-### 5.3 Rate Limiting & Logging
-- **Rate Limiting**: `limit rate 10/second burst 20 packets` (token bucket) prevents log flooding or SYN/ICMP floods.
+### 5.3 Rate Limiting, Per-IP Metering, and Logging
+- **Token-bucket rate limit**: `limit rate 10/minute burst 20 packets log prefix "NFT-DROP-FWD: " level warn` prevents attackers from filling `/var/log/kern.log` via log-flood DoS.
 - **Per-IP Dynamic Metering**:
   ```nft
-  add rule inet filter input tcp dport 22 ct state new meter ssh_limit { ip saddr limit rate 4/minute burst 6 packets } accept
+  tcp dport 22 ct state new meter ssh_limit { ip saddr limit rate 4/minute burst 6 packets } accept
   ```
-- **Logging**: `log prefix "NFT-DROP-FWD: " level warn flags all` writes to `kmsg`/`journald`. For high-volume logging, use `log group 0` (`nfnetlink_log`) consumed by `ulogd2` in user space.
+- **High-volume logging**: Use `log group 0` (`nfnetlink_log`) consumed by `ulogd2` in user space instead of synchronous `kmsg` ring-buffer writes.
 
 ---
 
 ## 6. Dependencies
 
-- **Kernel Modules**: `nf_nat`, `nft_nat`, `nft_masq`, `nft_redir`, `nft_limit`, `nft_log`, `nf_reject_ipv4/6`.
-- **Kernel Sysctls**: `net.ipv4.ip_forward = 1`, `net.ipv6.conf.all.forwarding = 1` (note: enabling IPv6 forwarding disables SLAAC RA acceptance on interfaces unless `accept_ra = 2`).
+- **Kernel Modules**: `nf_nat`, `nft_nat`, `nft_masq`, `nft_redir`, `nft_limit`, `nft_log`, `nf_reject_ipv4`, `nf_reject_ipv6`.
+- **Kernel Sysctls**: `net.ipv4.ip_forward = 1`, `net.ipv6.conf.all.forwarding = 1`.
+  - *IPv6 Pitfall*: Enabling `net.ipv6.conf.all.forwarding = 1` causes the kernel to **stop accepting Router Advertisements (SLAAC)** on WAN interfaces unless `net.ipv6.conf.<wan>.accept_ra = 2` is explicitly set!
 - **Persistence Services**:
-  - Debian/Ubuntu: `nftables.service` (`/etc/nftables.conf`), or `netfilter-persistent` + `iptables-persistent` (`/etc/iptables/rules.v4`, `/etc/iptables/rules.v6`).
-  - RHEL 9 / Rocky 9: `firewalld.service` (default, wraps `nftables`) **OR** `nftables.service` (`/etc/sysconfig/nftables.conf`). Never enable both.
+  - Debian/Ubuntu: `nftables.service` (`/etc/nftables.conf`), or `netfilter-persistent` (`/etc/iptables/rules.v4`).
+  - RHEL 9 / Rocky 9: `firewalld.service` (default, manages `table inet firewalld`) **OR** `nftables.service` (`/etc/sysconfig/nftables.conf`). Never enable both.
 
 ---
 
-## 7. Command-Line Interface: `firewall-cmd` (13-Dimension Analysis)
+## 7. Command-Line Interface: `firewall-cmd`
 
-1. **Binary identity**: `/usr/bin/firewall-cmd`, from the `firewalld` package (Python client talking over D-Bus to `firewalld`).
+### 7.1 13-Dimension Quick Reference (`firewall-cmd`)
+
+1. **Binary identity**: `/usr/bin/firewall-cmd`, from `firewalld` (Python client talking over D-Bus to `firewalld`).
 2. **Purpose & problem solved**: Manages dynamic, zone-based `nftables` policies on RHEL-family (and optionally Debian/Ubuntu) systems without dropping active connections on reload.
 3. **Syntax grammar**: `firewall-cmd [--permanent] [--zone=<zone>] <ACTION>`
-4. **Options & modifiers**: `--permanent` (writes `/etc/firewalld/zones/*.xml`; requires `--reload` to activate), `--runtime-to-permanent`, `--add-service=https`, `--add-port=8443/tcp`, `--add-rich-rule='...'`, `--add-masquerade`, `--add-forward-port=...`.
+4. **Options & modifiers**: `--permanent`, `--reload`, `--runtime-to-permanent`, `--add-service=<svc>`, `--add-port=<port/proto>`, `--add-rich-rule='<rule>'`, `--add-masquerade`, `--add-forward-port=<spec>`.
 5. **Input**: CLI flags; `firewalld` reads `/etc/firewalld/firewalld.conf` and XML zone/service definitions.
 6. **Output**: `stdout` (`success`, zone listings); errors to `stderr`.
-7. **Side effects**: Without `--permanent`, modifies live `nftables` (`table inet firewalld`) immediately and is lost on reboot. With `--permanent`, modifies XML on disk only.
+7. **Side effects**: Without `--permanent`, mutates live `table inet firewalld` immediately (lost on reboot). With `--permanent`, writes XML on disk only (inactive until `--reload`).
 8. **Permissions**: `root` or PolicyKit (`polkit`) authorized user.
-9. **Exit status**: `0` success; non-zero (e.g., `2` invalid option, `11` INVALID_ZONE, `254` not running).
+9. **Exit status**: `0` success; non-zero (`2` invalid option, `11` `INVALID_ZONE`, `254` daemon not running).
 10. **Verification**: `firewall-cmd --list-all --zone=public` and `sudo nft list table inet firewalld`.
-11. **Error diagnosis**: `FirewallD is not running` → `systemctl status firewalld`; `ALREADY_ENABLED` → benign warning (exit 0).
+11. **Error diagnosis**: `FirewallD is not running` → `systemctl status firewalld`; `ALREADY_ENABLED` → benign warning.
 12. **Discovery**: `man 1 firewall-cmd`, `man 5 firewalld.richlanguage`, `firewall-cmd --get-services`.
-13. **Distribution/version notes**: Default on RHEL 8/9, Rocky, Fedora (uses `nftables` backend since RHEL 8). On Debian/Ubuntu, `ufw` or native `nftables.service` is more common.
+13. **Distribution/version notes**: Default on RHEL 8/9, Rocky, Fedora (uses `nftables` backend since RHEL 8).
+
+### 7.2 Full 10-Part Command Pedagogy (`firewall-cmd`)
+
+#### A. Problem & Motivation
+On enterprise RHEL/Fedora hosts with dynamic interfaces (VPNs, VMs, NetworkManager profiles), editing raw `/etc/nftables.conf` by hand for every temporary port opening is error-prone. `firewalld` abstracts interfaces into **trust zones** (`public`, `dmz`, `internal`, `trusted`) and applies atomic `nftables` updates over D-Bus without disrupting existing `nf_conntrack` sessions.
+
+#### B. Command Identity
+`/usr/bin/firewall-cmd` is a D-Bus client communicating with `firewalld.service` (which itself generates and manages `table inet firewalld` inside `nf_tables`).
+
+#### C. Syntax Grammar
+```text
+firewall-cmd [--permanent] [--zone=<ZONE>] <OPERATION>
+firewall-cmd --reload | --runtime-to-permanent | --state | --get-active-zones
+```
+
+#### D. Token-by-Token Explanation
+
+**Example 1 — Persistent Port Forwarding (DNAT):**
+```bash
+sudo firewall-cmd --permanent --zone=dmz --add-forward-port=port=443:proto=tcp:toport=443:toaddr=10.10.10.10
+```
+- `--permanent`: Writes the rule to `/etc/firewalld/zones/dmz.xml` rather than live runtime memory.
+- `--zone=dmz`: Targets the `dmz` zone (must have the ingress interface bound to it).
+- `--add-forward-port=...`: Configures DNAT:
+  - `port=443`: External destination port matched.
+  - `proto=tcp`: L4 protocol.
+  - `toport=443`: Internal destination port after DNAT.
+  - `toaddr=10.10.10.10`: Internal target IP.
+
+**Example 2 — Rich Rule for Source-Restricted Management Access:**
+```bash
+sudo firewall-cmd --permanent --zone=public --add-rich-rule='rule family="ipv4" source address="10.10.99.0/24" service name="ssh" accept'
+```
+- `--add-rich-rule='...'`: Expresses granular source/destination/logging rules beyond basic `--add-service`.
+- `family="ipv4"`: Restricts rule to IPv4.
+- `source address="10.10.99.0/24"`: Matches MGMT subnet only.
+- `service name="ssh" accept`: Resolves `/usr/lib/firewalld/services/ssh.xml` (`22/tcp`) and accepts it.
+
+#### E. Engineering Decision Analysis
+
+1. **`SNAT` vs. `MASQUERADE`**:
+   | Criterion | Static `snat to <IP>` | Dynamic `masquerade` |
+   | :--- | :--- | :--- |
+   | **IP Assignment** | Static WAN IP(s) | DHCP / PPPoE / dynamic WAN IP |
+   | **CPU Overhead** | Lower (constant IP) | Slightly higher (reads interface primary IP per new flow) |
+   | **Link-Flap Behavior** | Preserves conntrack entries | Flushes conntrack entries on interface down |
+   | **Recommendation** | **Always use `snat` on servers/gateways with static IPs** | Use `masquerade` only when WAN IP is dynamic |
+
+2. **`firewalld` vs. Native `nftables` vs. `ufw`**:
+   - Use **native `nftables`** for dedicated Linux routers, multi-zone gateways, Hairpin NAT, and `vmap`/`flowtable` performance.
+   - Use **`firewalld`** on RHEL/Rocky application hosts integrated with NetworkManager zones.
+   - Use **`ufw`** only for simple single-host Ubuntu workstations/servers.
+
+#### F. Input/Output Semantics
+`firewall-cmd --list-all --zone=public` prints the active zone's target policy (`default`, `ACCEPT`, `DROP`), bound interfaces, allowed services, ports, masquerade state, forward-ports, and rich rules.
+
+#### G. Reproducible Execution & Observation
+```bash
+sudo firewall-cmd --zone=public --add-service=https            # Immediate runtime test
+sudo firewall-cmd --runtime-to-permanent                       # Persist if test succeeds
+sudo nft list table inet firewalld | grep -A 5 "public"        # Inspect generated nftables rules
+```
+
+#### H. Variations & Counterexamples
+- **Counterexample 1 (Forgetting `--reload`)**: Running `firewall-cmd --permanent --add-service=https` writes XML to disk, **but port 443 remains blocked** until `firewall-cmd --reload` is executed!
+- **Counterexample 2 (Forgetting `--permanent`)**: Running `firewall-cmd --add-service=https` opens port 443 immediately, **but it vanishes on reboot** (or on `--reload`).
+- **Counterexample 3 (Dual-daemon conflict)**: Enabling `nftables.service` alongside `firewalld.service` causes both to fight over Netfilter hooks at boot.
+
+#### I. Verification & Troubleshooting
+Run `sudo firewall-cmd --state` (`running`), `sudo firewall-cmd --get-active-zones`, and inspect the actual kernel bytecode generated by `firewalld` with `sudo nft list table inet firewalld`.
+
+#### J. Discovery & Transfer
+`man 1 firewall-cmd`, `man 5 firewalld.richlanguage`, `firewall-cmd --get-services`, and `/usr/lib/firewalld/services/*.xml`.
 
 ---
 
 ## 8. Configuration Language: Complete Production `/etc/nftables.conf`
 
-Below is a complete, validated `nftables.conf` implementing the Section 4 topology and traffic matrix (with IPv6 NDP, Hairpin NAT, and rate-limited logging):
+Below is a complete, validated `/etc/nftables.conf` implementing the Section 4 4-zone topology and traffic matrix (with IPv6 NDP/PMTUD, DNAT, WAN SNAT, Hairpin NAT, and rate-limited logging):
 
 ```nft
 #!/usr/sbin/nft -f
 flush ruleset
 
-define WAN_IF  = "eth0"
-define DMZ_IF  = "eth1"
-define LAN_IF  = "eth2"
-define MGMT_IF = "eth3"
+define WAN_IF   = "eth0"
+define DMZ_IF   = "eth1"
+define LAN_IF   = "eth2"
+define MGMT_IF  = "eth3"
 
-define WAN_IP  = 203.0.113.10
-define DMZ_NET = 10.10.10.0/24
-define LAN_NET = 10.10.20.0/24
+define WAN_IP   = 203.0.113.10
+define DMZ_NET  = 10.10.10.0/24
+define LAN_NET  = 10.10.20.0/24
 define MGMT_NET = 10.10.99.0/24
-define WEB_SRV = 10.10.10.10
+define WEB_SRV  = 10.10.10.10
 
 table inet filter {
     chain input {
@@ -191,7 +279,7 @@ table inet filter {
         ct state invalid drop
         ct state established,related accept
 
-        # WAN/LAN -> DMZ Web Server (matches post-DNAT destination!)
+        # WAN/LAN -> DMZ Web Server (matches post-DNAT internal IP $WEB_SRV!)
         iifname { $WAN_IF, $LAN_IF } oifname $DMZ_IF ip daddr $WEB_SRV tcp dport { 80, 443 } ct state new accept
 
         # LAN -> WAN Egress Policy (least privilege)
@@ -222,11 +310,27 @@ table ip nat {
         type nat hook postrouting priority srcnat; policy accept;
         # WAN SNAT
         oifname $WAN_IF ip saddr { $LAN_NET, $DMZ_NET } snat to $WAN_IP
-        # Hairpin NAT (LAN client -> DMZ via WAN VIP, or same-subnet reflection)
+        # Hairpin NAT (LAN client -> DMZ via WAN VIP)
         iifname $LAN_IF oifname $DMZ_IF ip saddr $LAN_NET ip daddr $WEB_SRV snat to 10.10.10.1
     }
 }
 ```
+
+### Character-Level & Semantic-Level Dissection
+
+- **Character-Level Grammar**:
+  - `#!/usr/sbin/nft -f` + `flush ruleset`: Shebang + atomic wipe inside the same Netlink batch so reloads are idempotent and never leave an unprotected gap.
+  - `define WAN_IP = 203.0.113.10` / `$WAN_IP`: Compile-time macro definition and dereference.
+  - `{ $WAN_IF, $LAN_IF }`, `{ 80, 443 }`: Anonymous inline sets—`, ` separates elements; `{` and `}` delimit the set.
+  - `meta l4proto { tcp, udp } th dport 53`: `th dport` (*transport header destination port*) matches offset 2 of *either* TCP or UDP in a single rule without duplicating the rule!
+  - `type filter hook forward priority filter; policy drop;`: `;` separates the chain signature statement from the default `policy` statement on the same line.
+- **Semantic-Level Execution Order**:
+  1. `nf_conntrack` (`-200`) classifies the packet in `prerouting`.
+  2. `table ip nat` `prerouting` (`priority dstnat` = `-100`) rewrites `203.0.113.10` → `10.10.10.10` *before* routing.
+  3. Kernel routing sees destination `10.10.10.10` (`DMZ_IF`) and sends the packet to `forward`.
+  4. `table inet filter` `forward` (`priority filter` = `0`) matches `ip daddr $WEB_SRV` (post-DNAT!) and `ip saddr $LAN_NET` (pre-SNAT!).
+  5. `table ip nat` `postrouting` (`priority srcnat` = `100`) applies WAN SNAT or Hairpin SNAT.
+  6. `nf_conntrack_confirm()` (`INT_MAX`) commits the flow.
 
 ---
 
@@ -241,80 +345,95 @@ table ip nat {
 | **RHEL 9 / Rocky 9** | `firewalld.service` (default) | `/etc/firewalld/zones/*.xml` | `firewall-cmd --reload` |
 | **RHEL 9 (pure nft)** | `nftables.service` | `/etc/sysconfig/nftables.conf` | `systemctl disable --now firewalld && systemctl enable --now nftables` |
 
-### Management-Plane Lock-In Prevention
-When applying firewall changes over SSH:
-1. Always validate first: `sudo nft -c -f /etc/nftables.conf`.
-2. Schedule an automatic rollback **before** loading:
-   ```bash
-   sudo systemd-run --on-active=120s --unit=fw-rollback /bin/sh -c 'nft flush ruleset'
-   sudo nft -f /etc/nftables.conf
-   # Test new SSH session in another terminal! If working, cancel rollback:
-   sudo systemctl stop fw-rollback.timer
-   ```
-3. Maintain out-of-band console access (IPMI/iLO/serial/libvirt `virsh console`).
+### Management-Plane Lock-In Prevention (Dead-Man's Switch)
+Never apply a new remote firewall policy over SSH without an automatic rollback timer:
+```bash
+# 1. Dry-run validate syntax and kernel compatibility
+sudo nft -c -f /etc/nftables.conf
+
+# 2. Arm a 120-second automatic rollback
+sudo systemd-run --on-active=120s --unit=fw-rollback /bin/sh -c 'nft flush ruleset'
+
+# 3. Load the new policy
+sudo nft -f /etc/nftables.conf
+
+# 4. Open a NEW SSH session in a second terminal to verify connectivity!
+#    If successful, disarm the rollback:
+sudo systemctl stop fw-rollback.timer
+```
+Always maintain out-of-band console access (IPMI/iLO/serial/`virsh console`) for production gateways.
 
 ---
 
 ## 10. Verification
 
-1. **Validate syntax**: `sudo nft -c -f /etc/nftables.conf`.
-2. **Verify NAT mappings**: `sudo conntrack -L -n` (shows `src=10.10.20.50 ... [ASSURED]` with translated reply tuple).
-3. **Verify IPv6 NDP**: `ip -6 neigh show` (neighbors must reach `REACHABLE` state, not `FAILED`).
-4. **Verify egress policy**: From LAN, `curl -I https://example.com` succeeds; `nc -zv 1.1.1.1 25` is dropped and logged (`journalctl -k | grep NFT-DROP-FWD`).
+1. **Validate syntax**: `sudo nft -c -f /etc/nftables.conf` (exit `0`).
+2. **Verify NAT mappings**: `sudo conntrack -L -n` (shows `src=10.10.20.50 ... [ASSURED]` with translated reply tuple `dst=203.0.113.10`).
+3. **Verify IPv6 NDP**: `ip -6 neigh show` (neighbors reach `REACHABLE`, not `INCOMPLETE`/`FAILED`).
+4. **Verify egress policy**: From LAN, `curl -I https://example.com` succeeds; `nc -zv 1.1.1.1 25` times out and logs `NFT-DROP-FWD:` in `journalctl -k`.
 
 ---
 
 ## 11. Troubleshooting
 
-- **Symptom: Port forward (DNAT) configured, but packets never reach DMZ server**:
-  - *Cause 1*: Missing `forward` rule allowing post-DNAT `ip daddr $WEB_SRV`.
-  - *Cause 2*: DMZ server's default gateway is not the firewall (asymmetric return path).
-- **Symptom: IPv6 `ping6` fails immediately after enabling `nftables` `policy drop`**:
-  - *Cause*: ICMPv6 NDP (`nd-neighbor-solicit` / `nd-neighbor-advert`) was blocked. Check `ip -6 neigh show` for `INCOMPLETE`/`FAILED`.
-- **Symptom: Hairpin NAT fails (LAN client times out hitting WAN VIP)**:
-  - *Cause*: DNAT ran in `prerouting`, but missing `postrouting` SNAT allowed the server to reply directly to the LAN client's private IP.
+### Structured 10-Step Diagnostic Method (NAT & Multi-Zone)
+1. Confirm `sysctl net.ipv4.ip_forward` (`1`) and `net.ipv6.conf.all.forwarding` (`1`).
+2. Verify `nft -c -f /etc/nftables.conf` passes cleanly.
+3. Check `nft list ruleset` for rule order and non-zero packet counters.
+4. Confirm `forward` rules match **post-DNAT** destination IPs and **pre-SNAT** source IPs.
+5. Inspect `sudo conntrack -L` to verify original vs. reply NAT tuples.
+6. Check `ip -6 neigh show` for `FAILED` NDP entries if IPv6 stalls.
+7. Run `tcpdump -ni <ingress_iface>` and `tcpdump -ni <egress_iface>` simultaneously to isolate whether packets are dropped in routing, `forward`, or asymmetric return.
+8. Verify return routing on DMZ/LAN servers (default gateway must point back to the firewall).
+9. Enable `meta nftrace set 1` + `sudo nft monitor trace` on the test flow.
+10. Check `journalctl -k | grep NFT-DROP` for explicit drop logs.
+
+### Common Failure Modes
+- **Port forward (DNAT) configured, but packets never reach DMZ server**: Missing `forward` rule allowing post-DNAT `ip daddr $WEB_SRV`, or DMZ server's default gateway bypasses the firewall (asymmetric return path).
+- **IPv6 `ping6` fails immediately after enabling `policy drop`**: ICMPv6 NDP (`nd-neighbor-solicit` / `nd-neighbor-advert`) was dropped in `inet filter input`.
+- **Hairpin NAT hangs on `SYN-ACK`**: DNAT ran in `prerouting`, but missing `postrouting` SNAT allowed the server to reply directly to the LAN client's private IP.
 
 ---
 
 ## 12. Security
 
-- **Rule Ordering**: Always place (1) `iif "lo" accept`, (2) `ct state invalid drop`, (3) `ct state established,related accept`, (4) ICMPv6 NDP, (5) explicit `new` service rules, (6) rate-limited `log`, (7) `drop`. Putting `established,related` first ensures 99%+ of packets hit a single rule.
-- **Anti-Spoofing (uRPF / Ingress Filtering)**: Enable `net.ipv4.conf.all.rp_filter = 1` (strict mode) on single-homed interfaces or `2` (loose mode) on multi-homed routers, and drop bogons/RFC 1918 arriving on `WAN_IF`.
-- **Egress Filtering**: Restrict `LAN -> WAN` to required ports (`80`, `443`, `53`, `123`) rather than `accept all` to block unauthorized outbound protocols and malware C2.
+- **Optimal Rule Ordering**: Always place (1) `iif "lo" accept`, (2) `ct state invalid drop`, (3) `ct state established,related accept`, (4) ICMPv6 NDP/PMTUD, (5) explicit `ct state new` service rules, (6) rate-limited `log`, (7) `counter drop`. Putting `established,related` near the top ensures >99% of packets match in $O(1)$ time.
+- **Anti-Spoofing (uRPF)**: Enable `net.ipv4.conf.all.rp_filter = 1` (strict mode) on single-homed interfaces or `2` (loose mode) on multi-homed routers, and drop bogons/RFC 1918 arriving on `WAN_IF`.
+- **Least-Privilege Egress Filtering**: Restrict `LAN -> WAN` to required ports (`80`, `443`, `53`, `123`) to block unauthorized outbound protocols and malware C2.
 
 ---
 
 ## 13. Advanced Engineering
 
 - **ECMP / Multi-WAN Failover**: Combine `fwmark` + `ct mark` + `ip rule` with health-checked routing tables so returning packets always exit the same WAN interface they entered (preventing asymmetric NAT).
-- **Large-Scale NAT (CGNAT)**: Use `snat to 203.0.113.0/24 persistent` or `random` port allocation, and tune `nf_conntrack_max` and port ranges (`net.ipv4.ip_local_port_range`).
+- **Large-Scale NAT (CGNAT)**: Use `snat to 203.0.113.0/24 persistent` or `random` port allocation, tune `nf_conntrack_max` and `hashsize`, and expand `net.ipv4.ip_local_port_range`.
 
 ---
 
 ## 14. Laboratory: Multi-Zone WAN/DMZ/LAN Router with NAT & IPv6 NDP
 
-1. **Learning objective**: Implement and verify a 3-zone (`WAN`, `DMZ`, `LAN`) `nftables` router with SNAT, DNAT, Hairpin NAT, and IPv6 NDP, then diagnose injected faults.
+1. **Learning objective**: Implement and verify a 3-zone (`WAN`, `DMZ`, `LAN`) `nftables` router with SNAT, DNAT, Hairpin NAT, and IPv6 NDP, then diagnose three injected faults.
 2. **Required knowledge**: E1, E2, `ip netns`, `nft`.
 3. **Required environment**: Linux host with `iproute2`, `nftables`, `conntrack-tools`, `curl`, `python3`.
 4. **Topology**:
-   ```
+   ```text
    [ns_wan: 203.0.113.2/24] <--- veth_w --- [ns_fw: WAN .10, DMZ 10.10.10.1, LAN 10.10.20.1] ---> [ns_dmz: 10.10.10.10]
-                                                               |
-                                                               +---> [ns_lan: 10.10.20.50]
+                                                              |
+                                                              +---> [ns_lan: 10.10.20.50]
    ```
 5. **Addressing**: `ns_wan` (`203.0.113.2/24`), `ns_fw` (`203.0.113.10/24`, `10.10.10.1/24`, `10.10.20.1/24`), `ns_dmz` (`10.10.10.10/24`), `ns_lan` (`10.10.20.50/24`).
 6. **Initial conditions**: `ip_forward=1` in `ns_fw`, HTTP server running on `ns_dmz:80`.
 7. **Tasks**:
-   - Build the 4 namespaces and `veth` links.
-   - Load the Section 8 `nftables` policy inside `ns_fw`.
-   - Test `ns_wan` → `http://203.0.113.10` (DNAT) and `ns_lan` → `http://203.0.113.10` (Hairpin NAT).
-8. **Expected behavior**: Both `curl` requests return HTTP 200; `ns_lan` → `ns_wan:25` is dropped and logged.
-9. **Verification**: `ip netns exec ns_fw conntrack -L` shows SNAT and DNAT tuples; `nft list ruleset` shows non-zero packet counters.
-10. **Fault Injection**:
+   - Create the 4 namespaces and `veth` pairs, assign IPs and default routes pointing to `ns_fw`.
+   - Load the Section 8 `nftables` policy inside `ns_fw` (adapting interface names to `veth_w`, `veth_d`, `veth_l`).
+   - Test `ip netns exec ns_wan curl -s http://203.0.113.10` (DNAT) and `ip netns exec ns_lan curl -s http://203.0.113.10` (Hairpin NAT).
+8. **Expected behavior**: Both `curl` requests return HTTP 200; `ns_lan` → `203.0.113.2:25` is dropped and logged.
+9. **Verification**: `ip netns exec ns_fw conntrack -L` shows SNAT and DNAT tuples; `nft list ruleset` shows non-zero counters.
+10. **Failure Scenarios (Fault Injection)**:
     - **Fault A (Broken Hairpin)**: Delete the hairpin `snat` rule in `postrouting` and test `ns_lan` → `203.0.113.10`. Observe timeout.
     - **Fault B (Broken IPv6 NDP)**: Assign `fd00:10::1/64` and `fd00:10::10/64`, remove the `nd-neighbor-solicit` rule from `input`, flush `ip -6 neigh`, and observe `ping6` failing.
-    - **Fault C (Wrong Forward Rule)**: Change the `forward` rule from `ip daddr $WEB_SRV` to `ip daddr $WAN_IP`. Observe DNAT traffic failing because `forward` sees the post-DNAT IP!
-11. **Troubleshooting guide**: Use `nft monitor trace`, `conntrack -L`, and `tcpdump` on `veth_dmz`.
+    - **Fault C (Wrong Forward Rule)**: Change the `forward` rule from `ip daddr $WEB_SRV` to `ip daddr $WAN_IP`. Observe DNAT traffic failing because `forward` sees the post-DNAT IP.
+11. **Troubleshooting guide**: Use `nft monitor trace`, `conntrack -L`, and `tcpdump` on `veth_d`.
 12. **Cleanup**: `for ns in ns_wan ns_fw ns_dmz ns_lan; do ip netns del $ns; done`.
 13. **Further experiments**: Implement `fwmark` policy routing splitting HTTP (`0x10`) and SSH (`0x20`) across two WAN links.
 
@@ -322,11 +441,11 @@ When applying firewall changes over SSH:
 
 ## 15. Assessment
 
-- **Level 1**: Distinguish SNAT, MASQUERADE, DNAT, and REDIRECT, and state which Netfilter hook each uses.
-- **Level 2**: Explain why an `nftables` `forward` rule filtering a port-forwarded service must match the internal DMZ IP rather than the external WAN VIP.
-- **Level 3**: Write an `nftables` `input` rule allowing mandatory IPv6 Neighbor Discovery (RFC 4890) with `hoplimit 255`.
-- **Level 4**: Diagnose why a LAN client connecting to a WAN VIP that DNATs to a LAN server hangs on SYN-ACK, and write the exact `postrouting` rule to fix it.
-- **Level 5**: Given a 4-zone enterprise network diagram (WAN/DMZ/LAN/MGMT) and a zero-trust egress requirement, author a complete, atomic `/etc/nftables.conf` with management-plane lock-in protection and rate-limited logging.
+- **Level 1 (Recall)**: Distinguish SNAT, MASQUERADE, DNAT, and REDIRECT, and state which Netfilter hook each uses.
+- **Level 2 (Comprehension)**: Explain why an `nftables` `forward` rule filtering a port-forwarded service must match the internal DMZ IP rather than the external WAN VIP.
+- **Level 3 (Application)**: Write an `nftables` `input` rule allowing mandatory IPv6 Neighbor Discovery (RFC 4890) with `ip6 hoplimit 255`.
+- **Level 4 (Analysis)**: Diagnose why a LAN client connecting to a WAN VIP that DNATs to a DMZ server hangs on `SYN-ACK`, and write the exact `postrouting` rule to fix it.
+- **Level 5 (Synthesis)**: Given a 4-zone enterprise network diagram (`WAN`/`DMZ`/`LAN`/`MGMT`) and a zero-trust egress requirement, author a complete, atomic `/etc/nftables.conf` with management-plane lock-in protection and rate-limited logging.
 
 ---
 

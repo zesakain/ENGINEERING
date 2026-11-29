@@ -153,9 +153,29 @@
     });
   }
 
+  function styleMermaidElement(diagram) {
+    const svgStyle = `
+      svg {
+        display: block !important;
+        max-width: none !important;
+        min-width: 640px !important;
+        width: auto !important;
+        height: auto !important;
+        font-size: 15px !important;
+      }
+    `;
+    if (diagram.shadowRoot && !diagram.shadowRoot.querySelector("#sea-mermaid-style")) {
+      const style = document.createElement("style");
+      style.id = "sea-mermaid-style";
+      style.textContent = svgStyle;
+      diagram.shadowRoot.appendChild(style);
+    }
+  }
+
   function enhanceMermaidDiagrams(root) {
     const diagrams = root.querySelectorAll(".md-typeset .mermaid");
     diagrams.forEach((diagram) => {
+      styleMermaidElement(diagram);
       if (diagram.closest(".sea-diagram-wrap")) return;
 
       const wrap = document.createElement("div");
@@ -165,7 +185,7 @@
       toolbar.className = "sea-diagram-toolbar";
 
       const title = document.createElement("span");
-      title.textContent = "DIAGRAM";
+      title.textContent = "DIAGRAM (scroll or zoom)";
 
       const controls = document.createElement("div");
       controls.className = "sea-diagram-controls";
@@ -182,7 +202,7 @@
       zoomOutBtn.textContent = "-";
       zoomOutBtn.title = "Zoom out";
       zoomOutBtn.addEventListener("click", () => {
-        scale = Math.max(0.6, scale - 0.15);
+        scale = Math.max(0.6, scale - 0.2);
         applyScale();
       });
 
@@ -202,7 +222,7 @@
       zoomInBtn.textContent = "+";
       zoomInBtn.title = "Zoom in";
       zoomInBtn.addEventListener("click", () => {
-        scale = Math.min(1.75, scale + 0.15);
+        scale = Math.min(2.2, scale + 0.2);
         applyScale();
       });
 
@@ -215,6 +235,7 @@
       diagram.parentNode.insertBefore(wrap, diagram);
       viewport.appendChild(diagram);
       wrap.append(toolbar, viewport);
+      styleMermaidElement(diagram);
     });
   }
 

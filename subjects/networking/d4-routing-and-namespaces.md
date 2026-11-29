@@ -9,10 +9,15 @@
 
 ## 1. Introduction and Problem Definition
 
-A host with multiple network interfaces—or a Linux router forwarding traffic between subnets—must decide *which* egress interface and *which* next-hop MAC/IP address should receive every outbound or forwarded packet. Furthermore, modern multi-tenant hosts, containers, and VPN gateways require **isolated network stacks** on a single kernel.
+A host with multiple network interfaces—or a Linux router forwarding traffic between subnets—must decide *which* egress interface and *which* next-hop IP/MAC address should receive every outbound or forwarded packet. Furthermore, modern multi-tenant hosts, containers, and VPN gateways require **isolated network stacks** on a single kernel.
+
+### Mental Model: The Postal Sorting Office vs. VIP Rules
+- A **routing table (FIB)** is like a postal sorting rack organized by ZIP code specificity: if you have a bin for `10.1.2.130/32` (specific building), a bin for `10.1.2.128/25` (block), a bin for `10.1.2.0/24` (neighborhood), and a bin for `0.0.0.0/0` (everything else), you *always* drop the letter in the **most specific matching bin** (**Longest-Prefix Match**).
+- **Policy-Based Routing (RPDB / `ip rule`)** is the receptionist *before* the sorting rack: *"If the letter came from VIP Sender A (`from 198.51.100.10`), ignore the main rack and use Rack 100 (ISP 2)!"*
+- **Network Namespaces (`ip netns`)** give each tenant an entire private post office—its own interfaces, sorting racks, ARP tables, and firewall—sharing only the underlying Linux kernel.
 
 ### Problems Solved
-1. **Longest-Prefix Match (LPM) Forwarding:** When multiple routes match a destination IP (e.g., `0.0.0.0/0`, `10.0.0.0/8`, `10.20.30.0/24`), the Forwarding Information Base (FIB) must deterministically select the most specific prefix in $O(\log N)$ or better time.
+1. **Longest-Prefix Match (LPM) Forwarding:** When multiple routes match a destination IP, the Forwarding Information Base (FIB) must deterministically select the most specific prefix in $O(\log N)$ or better time.
 2. **Multi-Homing & Policy-Based Routing (PBR):** Standard destination-only routing fails when a dual-ISP host must route traffic based on *source IP*, *ingress interface*, or *firewall mark (`fwmark`)*. Multiple routing tables + `ip rule` solve this.
 3. **Path Visibility (`traceroute`):** Operators need a mechanism to discover every L3 hop along an end-to-end path and isolate where latency or drops occur.
 4. **Network Stack Virtualization (`ip netns` & `veth`):** Linux network namespaces isolate interfaces, routing tables, neighbor caches, sockets, and firewall rules per process group—forming the kernel foundation for Docker, Kubernetes, and lightweight network labs.
@@ -43,10 +48,18 @@ A host with multiple network interfaces—or a Linux router forwarding traffic b
 
 ## 3. Fundamentals
 
-### Route Selection Tie-Breaking Order (Within a Single Table)
-1. **Longest Prefix Length (`/N`):** `10.1.2.128/25` beats `10.1.2.0/24` beats `0.0.0.0/0`.
-2. **Lowest Metric (`metric`):** If two routes have the *exact same* prefix `/N` (e.g., two `default` routes), the lower metric wins.
-3. **ECMP (Equal-Cost Multi-Path):** Multiple `nexthop`s with equal prefix and metric hash flows (`L3` or `L4` 5-tuple via `net.ipv4.fib_multipath_hash_policy`).
+### Longest-Prefix Match (LPM) & Tie-Breaking Within a Single Table
+
+**Worked Example:** Suppose a routing table contains four routes, and a packet arrives destined for `10.1.2.150`:
+1. `0.0.0.0/0 via 192.0.2.1` (matches 0 bits)
+2. `10.1.2.0/24 via 10.0.0.1` (matches 24 bits)
+3. `10.1.2.128/25 via 10.0.0.2` (matches 25 bits: `10.1.2.128–255`)
+4. `10.1.2.150/32 via 10.0.0.3` (matches all 32 bits)
+
+**Kernel Decision Order:**
+1. **Longest Prefix Length (`/N`):** `/32` wins! Even if `0.0.0.0/0` has `metric 10` and `10.1.2.128/25` has `metric 500`, **prefix length ALWAYS beats metric**.
+2. **Lowest Metric (`metric`):** Only if two routes have the *exact same* prefix `/N` (e.g., two `default` routes, `metric 100` vs `metric 200`), the lower metric wins.
+3. **ECMP (Equal-Cost Multi-Path):** Multiple `nexthop`s with equal prefix and metric hash flows across links (`L3` or `L4` 5-tuple via `net.ipv4.fib_multipath_hash_policy`).
 
 ### Default Linux Routing Tables (`/etc/iproute2/rt_tables`)
 | Table ID | Name | Purpose |
@@ -90,8 +103,10 @@ Each `ip netns` has its own `/proc/net`, routing tables, `ip neigh`, `ss` socket
 1. **Enabling Forwarding:** By default, Linux acts as a host and **drops** packets not destined for a local IP. Enabling `net.ipv4.ip_forward = 1` (or `net.ipv6.conf.all.forwarding = 1`) allows the kernel to pass packets from `PREROUTING` $\to$ `FORWARD` $\to$ `POSTROUTING`.
    - *Crucial IPv6 Side Effect:* Setting `net.ipv6.conf.<if>.forwarding = 1` automatically disables SLAAC Router Advertisement acceptance (`accept_ra=1` stops working) unless `accept_ra = 2` is explicitly set!
 2. **Reverse Path Filtering (`net.ipv4.conf.*.rp_filter`):**
-   - `1` (**Strict Mode**, default on many distros): When a packet arrives on `eth0` from `Src IP`, the kernel performs a reverse FIB lookup for `Src IP`. If the best route back to `Src IP` does *not* exit `eth0`, the packet is **silently dropped**! This breaks **asymmetric routing** and multi-homed PBR unless set to `2` (**Loose Mode**: accepts if `Src IP` is reachable via *any* interface) or `0`.
-   - Note: Linux evaluates `max(conf.all.rp_filter, conf.<iface>.rp_filter)`.
+   - `1` (**Strict Mode**, default on many distros): When a packet arrives on `eth0` from `Src IP`, the kernel performs a reverse FIB lookup for `Src IP`. If the best route back to `Src IP` does *not* exit `eth0`, the packet is **silently dropped**! **Failure Mode:** This breaks **asymmetric routing** and multi-homed PBR!
+   - `2` (**Loose Mode**): Accepts the packet as long as `Src IP` is reachable via *any* interface on the router (use `2` on multi-homed routers).
+   - `0` (**Disabled**): No source validation.
+   - **Precedence Trap:** Linux evaluates `max(conf.all.rp_filter, conf.<iface>.rp_filter)`. Setting `conf.eth0.rp_filter = 0` does *nothing* if `conf.all.rp_filter = 1`!
 
 ---
 
@@ -108,61 +123,225 @@ Each `ip netns` has its own `/proc/net`, routing tables, `ip neigh`, `ss` socket
 
 ## 7. Command-Line Interface
 
-### Tool 1: `ip route`, `ip rule`, `ip netns`
-1. **Binary identity:** `/usr/sbin/ip`, package `iproute2`.
-2. **Purpose & problem solved:** Manages the kernel FIB (`ip route`), RPDB (`ip rule`), and network namespaces (`ip netns`).
-3. **Syntax grammar:**
-   - `ip [-4|-6] route { show | get | add | replace | del | flush } PREFIX [ via GW ] [ dev IFACE ] [ metric N ] [ table ID ]`
-   - `ip [-4|-6] rule { show | add | del } SELECTOR action [ table ID ] [ pref N ]`
-   - `ip netns { list | add | del | exec NAME CMD }`
-4. **Options & modifiers:**
-   - `ip route get <dst> [from <src>] [iif <if>]`: Simulates exact kernel FIB + RPDB lookup without sending a packet!
-   - `ip route replace`: Idempotently adds or updates a route (prefer over `add` in scripts).
-   - `ip route show table all`: Displays `main`, `local`, and custom tables together.
-   - `ip -n <ns> ...`: Shorthand for `ip netns exec <ns> ip ...` (works for any `ip` subcommand!).
-5. **Input:** CLI arguments; `/etc/iproute2/rt_tables` for table name-to-ID mapping.
-6. **Output:** Routing entries (`dst via gw dev iface proto kernel|static metric N`), rule priorities, or namespace names to `stdout`; Netlink errors to `stderr`.
-7. **Side effects:** Immediate kernel FIB/RPDB/namespace creation/mutation. `ip netns add` bind-mounts `/run/netns/<name>`.
-8. **Permissions:** `show`/`get` are unprivileged; `add`/`del`/`replace` and `ip netns add/exec` require `CAP_NET_ADMIN` / `root`.
-9. **Exit status:** `0` success; `1` syntax error; `2` Netlink error (`Nexthop has invalid gateway` when gateway IP is not on-link).
-10. **Verification:** `ip route get <target>`, `ip rule show`, `ip netns identify <pid>`.
-11. **Error diagnosis:** `RTNETLINK answers: Network is unreachable` (gateway in `via` is not reachable via any connected subnet route).
-12. **Discovery:** `man 8 ip-route`, `man 8 ip-rule`, `man 8 ip-netns`.
-13. **Distribution/version notes:** Newer `iproute2` stores `rt_tables` in `/usr/share/iproute2/rt_tables` with `/etc/iproute2/rt_tables` as local override (Debian 12 / RHEL 9).
+### Quick Reference (13-Dimension Summary)
 
-### Tool 2: `traceroute`
+#### Tool 1: `ip route`, `ip rule`, `ip netns` (`iproute2`)
+1. **Binary identity:** `/usr/sbin/ip`, package `iproute2`.
+2. **Purpose:** Manages kernel FIB (`ip route`), RPDB (`ip rule`), and network namespaces (`ip netns`).
+3. **Syntax:** `ip [-4|-6|-n NS] { route | rule | netns } COMMAND`.
+4. **Options:** `ip route get` (simulate lookup), `ip route replace` (idempotent), `table all`, `-n <ns>`.
+5. **Input:** CLI arguments; `/etc/iproute2/rt_tables`.
+6. **Output:** Routing entries, rule priorities, or namespace names to `stdout`.
+7. **Side effects:** Mutates kernel FIB/RPDB; `ip netns add` bind-mounts `/run/netns/<name>`.
+8. **Permissions:** `show`/`get` unprivileged; `add`/`del`/`replace`/`netns exec` require `CAP_NET_ADMIN`.
+9. **Exit codes:** `0` success; `1` syntax; `2` Netlink error.
+10. **Verification:** `ip route get <target>`, `ip rule show`, `ip netns identify <pid>`.
+11. **Error diagnosis:** `Nexthop has invalid gateway` (gateway not reachable via connected subnet).
+12. **Discovery:** `man 8 ip-route`, `man 8 ip-rule`, `man 8 ip-netns`.
+13. **Distro notes:** Newer `iproute2` puts defaults in `/usr/share/iproute2/rt_tables` with `/etc/iproute2/rt_tables` override.
+
+#### Tool 2: `traceroute`
 1. **Binary identity:** `/usr/bin/traceroute`, package `traceroute`.
-2. **Purpose & problem solved:** Discovers each L3 hop along a path by sending probes with incrementing `TTL` (`1, 2, 3...`) and listening for `ICMP Time Exceeded (Type 11)`.
-3. **Syntax grammar:** `traceroute [-4|-6] [-n] [-I|-T|-U] [-p port] [-m max_ttl] host`.
-4. **Options & modifiers:**
-   - `-n`: Skip DNS PTR lookups (essential for fast output).
-   - `-I`: Use ICMP Echo probes instead of default UDP.
-   - `-T`: Use TCP SYN probes (`-p 443` or `-p 80` to bypass ICMP/UDP-blocking firewalls).
-   - `-m N`: Max TTL hops (default `30`).
+2. **Purpose:** Discovers L3 hops by incrementing `TTL` (`1, 2, 3...`) and listening for `ICMP Time Exceeded (Type 11)`.
+3. **Syntax:** `traceroute [-4|-6] [-n] [-I|-T|-U] [-p port] [-m max_ttl] host`.
+4. **Options:** `-n` (numeric), `-I` (ICMP), `-T` (TCP SYN `-p 443`), `-m N` (max hops).
 5. **Input:** Target IP/hostname and probe flags.
-6. **Output:** Per-hop IP and 3 RTT measurements in ms (`* * *` = hop did not return ICMP Time Exceeded, either rate-limited or firewalled).
-7. **Side effects:** Sends probing packets; TCP `-T` sends half-open `SYN`s.
-8. **Permissions:** Default UDP probes work unprivileged; `-I` (ICMP) and `-T` (TCP SYN raw socket) require `root` / `CAP_NET_RAW`.
-9. **Exit status:** `0` on completion; non-zero on DNS/socket error.
-10. **Verification:** Final hop matches destination IP; RTT increases monotonically (unless asymmetric return path).
-11. **Error diagnosis:** `!H` / `!N` / `!P` (Host/Network/Protocol Unreachable), `!X` (Admin prohibited / firewall). Single-hop `* * *` followed by normal hops indicates an intermediate router that deprioritizes ICMP generation—*not* packet loss!
+6. **Output:** Per-hop IP and 3 RTT measurements (`* * *` = no ICMP reply).
+7. **Side effects:** Sends probing packets (`-T` sends half-open `SYN`s).
+8. **Permissions:** Default UDP unprivileged; `-I` and `-T` require `CAP_NET_RAW`.
+9. **Exit codes:** `0` completion; non-zero on error.
+10. **Verification:** Final hop matches destination IP.
+11. **Error diagnosis:** `!H`/`!N`/`!X` (Host/Net/Admin unreachable). Single-hop `* * *` followed by normal hops is ICMP deprioritization, not loss.
 12. **Discovery:** `traceroute --help`, `man 8 traceroute`.
-13. **Distribution/version notes:** `mtr` (`mtr -rn <host>`) combines `ping` and `traceroute` continuously and is preferred for diagnosing intermittent packet loss.
+13. **Distro notes:** `mtr -rn <host>` combines `ping` + `traceroute` continuously.
+
+---
+
+### Full 10-Part Command Pedagogy: `ip route`
+
+#### A. Problem & Motivation
+A multi-homed server or Linux router needs deterministic control over next-hop gateways, ECMP load balancing, and route inspection. Crucially, when debugging asymmetric or policy routing, reading `ip route show` alone is error-prone because you must mentally combine `ip rule` + LPM + `local` table. `ip route get` solves this by asking the kernel to execute the *exact* FIB+RPDB lookup for a hypothetical packet.
+
+#### B. Command Identity
+- **Binary:** `/usr/sbin/ip`
+- **Package:** `iproute2` (Debian/Ubuntu), `iproute` (RHEL)
+- **Subsystem:** `RTNETLINK` (`RTM_NEWROUTE`, `RTM_DELROUTE`, `RTM_GETROUTE`)
+
+#### C. Syntax Grammar
+```text
+ip [ -4 | -6 | -n NS ] route { show [ table ID ] | get DST [ from SRC ] [ iif IFACE ] | add | replace | del } PREFIX [ via GW ] [ dev IFACE ] [ metric N ] [ table ID ]
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+Command:
+```bash
+ip route get 8.8.8.8 from 198.51.100.10 iif enp2s0
+```
+- `ip route get`: Queries the kernel's actual routing decision without transmitting any packet.
+- `8.8.8.8`: Hypothetical destination IP.
+- `from 198.51.100.10`: Supplies the source IP so `ip rule from ...` policies are evaluated accurately.
+- `iif enp2s0`: Simulates a packet *arriving* on `enp2s0` (tests forwarding + `iif` rules).
+- **Output:** Returns the exact `via`, `dev`, `src`, `table`, and `uid` the kernel will use.
+
+#### E. Engineering Decision Analysis
+- **Use `ip route replace` instead of `ip route add` in automation:** `ip route add` fails with `RTNETLINK answers: File exists` if the prefix already exists; `replace` atomically inserts or updates.
+- **Always specify `dev` alongside `via` on multi-interface hosts** if ambiguity exists, and remember `via <GW>` must be reachable via an existing `scope link` connected route!
+
+#### F. Input / Output Semantics
+- `proto kernel`: Automatically installed by kernel when an IP is added to an interface.
+- `proto static` / `proto dhcp` / `proto bgp`: Identifies who installed the route.
+- `onlink`: Forces kernel to treat `via GW` as directly reachable on `dev` even if no subnet route covers `GW` (common in cloud `/32` point-to-point configs).
+
+#### G. Reproducible Execution & Observation
+```bash
+$ ip route show
+default via 192.0.2.1 dev enp1s0 proto dhcp src 192.0.2.10 metric 100
+192.0.2.0/24 dev enp1s0 proto kernel scope link src 192.0.2.10 metric 100
+```
+
+#### H. Variations & Counterexamples
+- **ECMP multi-path route:** `sudo ip route replace default nexthop via 192.0.2.1 dev eth0 weight 1 nexthop via 198.51.100.1 dev eth1 weight 1`
+- **Counterexample (Unreachable Gateway):** `sudo ip route add 10.9.0.0/24 via 203.0.113.1` fails with `Error: Nexthop has invalid gateway` if the host has no route to `203.0.113.1`.
+
+#### I. Verification & Troubleshooting
+- `ip route show table all` reveals `local` and custom PBR tables that `ip route show` hides.
+
+#### J. Discovery & Transfer
+- `man 8 ip-route`; identical syntax for IPv6 (`ip -6 route ...`).
+
+---
+
+### Full 10-Part Command Pedagogy: `ip rule`
+
+#### A. Problem & Motivation
+With two ISPs (`eth0` = ISP1, `eth1` = ISP2), a single `main` routing table can only have one active `default` route. Inbound SSH/HTTPS arriving on ISP2 (`eth1`) will reply out ISP1 (`eth0`)—causing asymmetric routing drops! `ip rule` lets you create a second routing table (`table 100`) and match packets by source IP, ingress interface, or firewall mark.
+
+#### B. Command Identity
+- **Binary:** `/usr/sbin/ip`
+- **Package:** `iproute2`
+- **Subsystem:** `RTNETLINK` (`RTM_NEWRULE`, `RTM_DELRULE`, `RTM_GETRULE`)
+
+#### C. Syntax Grammar
+```text
+ip [ -4 | -6 ] rule { show | add | del } [ from PREFIX ] [ to PREFIX ] [ iif IFACE ] [ fwmark MARK ] [ table ID ] [ pref PRIORITY ]
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+Command:
+```bash
+sudo ip rule add from 198.51.100.10/32 table 100 priority 100
+```
+- `sudo ip rule add`: Inserts an entry into the RPDB.
+- `from 198.51.100.10/32`: Selector matching packets whose source IP is `198.51.100.10`.
+- `table 100`: Action—if matched, perform LPM lookup in routing table `100` (instead of `main`).
+- `priority 100`: Evaluation order (`0` runs first, `32766` is `main`). Placing this at `100` ensures it runs *after* `local` (`0`) and *before* `main` (`32766`).
+
+#### E. Engineering Decision Analysis
+- **Always specify `priority` explicitly:** If omitted, `ip rule add` picks `32765` (just before `main`), which can collide with other rules.
+- **If `table 100` has no matching route, lookup falls through** to the next rule (`32766: main`) unless `throw` or `blackhole` is used.
+
+#### F. Input / Output Semantics
+- Default RPDB:
+  - `0: from all lookup local`
+  - `32766: from all lookup main`
+  - `32767: from all lookup default`
+
+#### G. Reproducible Execution & Observation
+```bash
+$ ip rule show
+0:      from all lookup local
+100:    from 198.51.100.10 lookup 100
+32766:  from all lookup main
+32767:  from all lookup default
+```
+
+#### H. Variations & Counterexamples
+- **Policy route by firewall mark:** `sudo ip rule add fwmark 0x10 table 100 priority 110`
+- **Counterexample (Overriding `local`):** Adding a rule at `priority 0` (`pref 0`) can intercept local host delivery if `suppress_prefixlength` isn't used carefully. Keep custom rules $\ge 100$.
+
+#### I. Verification & Troubleshooting
+- Always pair `ip rule show` with `ip route show table 100` and `ip route get <dst> from <src>`.
+
+#### J. Discovery & Transfer
+- `man 8 ip-rule`.
+
+---
+
+### Full 10-Part Command Pedagogy: `ip netns`
+
+#### A. Problem & Motivation
+Testing multi-router topologies, overlapping `10.0.0.0/8` customer networks, or VPN isolation on a single Linux host without heavy VMs requires isolated kernel network stacks. `ip netns` creates, persists, and executes commands inside `CLONE_NEWNET` network namespaces.
+
+#### B. Command Identity
+- **Binary:** `/usr/sbin/ip`
+- **Package:** `iproute2`
+- **Subsystem:** `setns(2)` / `unshare(2)` + bind mounts in `/run/netns/`
+
+#### C. Syntax Grammar
+```text
+ip netns { list | add NAME | del NAME | exec NAME COMMAND... | identify PID | pids NAME }
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+Command:
+```bash
+sudo ip netns exec ns-r1 sysctl -w net.ipv4.ip_forward=1
+```
+- `sudo`: `setns()` requires `CAP_SYS_ADMIN` / `root`.
+- `ip netns exec ns-r1`: Opens `/run/netns/ns-r1`, calls `setns(fd, CLONE_NEWNET)`, and also remounts `/sys` (`/sys/class/net`) so tools see only `ns-r1`'s interfaces.
+- `sysctl -w net.ipv4.ip_forward=1`: Sets IPv4 forwarding *only* inside `ns-r1` without affecting the host!
+
+#### E. Engineering Decision Analysis
+- **`ip -n <ns>` vs `ip netns exec <ns> ip`:** For `ip` subcommands, `sudo ip -n ns-r1 addr` is shorter and avoids spawning an extra shell/exec! Use `ip netns exec` when running non-`ip` tools (`tcpdump`, `curl`, `sysctl`, `nft`).
+- **Loopback (`lo`) is DOWN by default** in every newly created namespace—run `ip -n <ns> link set lo up` if services bind to `127.0.0.1`!
+
+#### F. Input / Output Semantics
+- `ip netns add foo` creates an empty file `/run/netns/foo` and bind-mounts the kernel namespace fd onto it so the namespace survives even with zero running processes.
+
+#### G. Reproducible Execution & Observation
+```bash
+$ sudo ip netns add lab1
+$ sudo ip -n lab1 link set lo up
+$ sudo ip -n lab1 -br link
+lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP>
+```
+
+#### H. Variations & Counterexamples
+- **Move an existing `veth` into a namespace:** `sudo ip link set veth1 netns lab1`
+- **Counterexample (Docker/Containerd namespaces):** Docker does *not* bind-mount to `/run/netns/` by default, so `ip netns list` won't see Docker containers unless you symlink `/proc/<pid>/ns/net` into `/run/netns/`.
+
+#### I. Verification & Troubleshooting
+- `ip netns pids <ns>` lists processes currently inside the namespace; `ip netns del <ns>` unmounts `/run/netns/<ns>` (interfaces inside are destroyed or returned to root ns if physical).
+
+#### J. Discovery & Transfer
+- `man 8 ip-netns`, `man 7 network_namespaces`.
 
 ---
 
 ## 8. Configuration Language
 
-### 1. `/etc/iproute2/rt_tables`
-- **Parser:** Read by `iproute2` (`ip route`, `ip rule`) at invocation time to map symbolic names to integers (`0–255` reserved/custom, up to `2^32-1`).
-- **Syntax:** `<integer>\t<table_name>`, `#` comments.
+### 1. `/etc/iproute2/rt_tables` — Character & Semantic Level
 ```text
-# /etc/iproute2/rt_tables
+#
+# reserved values
+#
+255     local
+254     main
+253     default
+0       unspec
+#
+# local custom tables
+#
 100     isp2
 ```
+- **Character-level lexical rules:**
+  - `<integer><whitespace><table_name>`: Each non-comment line maps an integer ID (`0–255` traditional, up to `2^32-1` in modern kernels) separated by spaces or tabs (`\t`) to an alphanumeric table name.
+  - `#`: Comment character (beginning of line).
+  - **No `=` sign!** Writing `100 = isp2` is a syntax error!
+- **Semantic behavior:** Read at invocation time by `iproute2` (`ip route`, `ip rule`) to translate symbolic names (`table isp2`) into Netlink integer table IDs (`100`). Modern Debian 12 and RHEL 9 ship defaults in `/usr/share/iproute2/rt_tables` and read `/etc/iproute2/rt_tables` as local overrides.
 
 ### 2. Persistent Static & Policy Routes (Netplan vs. NetworkManager)
-**Ubuntu Netplan (`/etc/netplan/01-pbr.yaml`):**
+**Ubuntu Netplan (`/etc/netplan/01-pbr.yaml`, 2-space YAML, no tabs):**
 ```yaml
 network:
   version: 2
@@ -178,41 +357,48 @@ network:
           table: 100
           priority: 100
 ```
+- **Character/Semantic details:** `- ` introduces a YAML list item; `to: 0.0.0.0/0` (or `default`) + `table: 100` compiles to `ip route add ... table 100`, while `routing-policy:` compiles to `ip rule add ...`.
+
 **RHEL NetworkManager (`nmcli`):**
 ```bash
-nmcli con mod enp2s0 +ipv4.routes "0.0.0.0/0 198.51.100.1 table=100"
-nmcli con mod enp2s0 +ipv4.routing-rules "priority 100 from 198.51.100.10/32 table 100"
+sudo nmcli con mod enp2s0 +ipv4.routes "0.0.0.0/0 198.51.100.1 table=100"
+sudo nmcli con mod enp2s0 +ipv4.routing-rules "priority 100 from 198.51.100.10/32 table 100"
 ```
 
 ---
 
 ## 9. Installation and Implementation
 
-- **Debian / Ubuntu:** `sudo apt install iproute2 traceroute mtr-tiny`
-- **RHEL / Rocky / AlmaLinux:** `sudo dnf install iproute traceroute mtr`
+- **Debian / Ubuntu:** `sudo apt update && sudo apt install -y iproute2 traceroute mtr-tiny`
+- **RHEL / Rocky / AlmaLinux:** `sudo dnf install -y iproute traceroute mtr`
 - **Persistent `ip_forward` and `rp_filter`:** Write `/etc/sysctl.d/99-router.conf` (`net.ipv4.ip_forward = 1`, `net.ipv4.conf.all.rp_filter = 2`) and apply with `sudo sysctl --system`.
 
 ---
 
-## 10. Verification
+## 10. Verification and Validation
 
-| Check | Command | Healthy Output |
-| :--- | :--- | :--- |
-| **FIB LPM Decision** | `ip route get 8.8.8.8 from 198.51.100.10` | `8.8.8.8 from 198.51.100.10 via 198.51.100.1 dev enp2s0 table 100` |
-| **RPDB Order** | `ip rule show` | Rules listed in ascending priority (`0:`, `100:`, `32766:`, `32767:`) |
-| **Forwarding Enabled** | `sysctl net.ipv4.ip_forward` | `net.ipv4.ip_forward = 1` |
-| **Namespace Isolation** | `ip netns list` | Lists active namespaces; `ip -n ns1 -br addr` shows isolated IPs |
+| Check | Command | Healthy Output (Validation Criteria) | Failure Indicator |
+| :--- | :--- | :--- | :--- |
+| **FIB LPM Decision** | `ip route get 8.8.8.8 from 198.51.100.10` | `8.8.8.8 from 198.51.100.10 via 198.51.100.1 dev enp2s0 table 100` | `Network is unreachable` or wrong `table`/`dev` |
+| **RPDB Order** | `ip rule show` | Rules listed in ascending priority (`0:`, `100:`, `32766:`, `32767:`) | Missing custom rule or wrong priority |
+| **Forwarding Enabled** | `sysctl net.ipv4.ip_forward` | `net.ipv4.ip_forward = 1` | `= 0` (router silently drops transit packets) |
+| **Namespace Isolation** | `ip netns list` | Lists active namespaces; `ip -n ns1 -br addr` shows isolated IPs | Missing `lo` UP or missing `veth` |
 
 ---
 
 ## 11. Troubleshooting
 
-1. **Packets Arrive at Router (`tcpdump` on `eth0`) but Never Leave `eth1`:**
-   - Check `sysctl net.ipv4.ip_forward` (`0` = dropped silently).
-   - Check `sysctl net.ipv4.conf.all.rp_filter` and `net.ipv4.conf.eth0.rp_filter` (`1` = strict mode drops asymmetric traffic).
-   - Check `nft list ruleset` `forward` chain policy.
-2. **Asymmetric Routing / Missing Return Route:** Host A reaches Host B via Router 1, but Host B's default gateway is Router 2 (or Host B lacks a route back to Host A's subnet). Always run `ip route get <src_ip>` on the *destination* host!
-3. **`Nexthop has invalid gateway`:** You tried `ip route add 10.9.0.0/24 via 192.168.5.1` when the local host has no connected route to `192.168.5.1`.
+### 10-Step Structured Engineering Diagnostic Method (Routing & Namespaces)
+1. **Define the Symptom:** Local host outbound failure, transit router forwarding failure, or asymmetric multi-homed drop?
+2. **Simulate Kernel Decision (`ip route get`):** Run `ip route get <dst> [from <src>] [iif <if>]` on *both* source and destination hosts.
+3. **Inspect RPDB (`ip rule show`):** Verify custom PBR rules sit at priorities $< 32766$ and point to the intended table ID.
+4. **Inspect Custom & `local` Tables:** `ip route show table all` — verify the target table actually has a default/prefix route.
+5. **Check IP Forwarding:** `sysctl net.ipv4.ip_forward` (`1` required for transit routing) and `net.ipv6.conf.all.forwarding`.
+6. **Check `rp_filter` Asymmetric Drops:** Check `sysctl net.ipv4.conf.all.rp_filter` and per-interface values (`1` drops asymmetric traffic; use `2` on multi-homed routers). Enable `log_martians = 1` temporarily to confirm drops in `dmesg`.
+7. **Check Firewall `forward` Chain:** `sudo nft list ruleset` — `FORWARD` policy `drop` blocks routed traffic even when `ip_forward=1`.
+8. **Capture Ingress vs. Egress (`tcpdump -nn -i any`):** Watch if packets enter `eth0` and exit `eth1`. If they exit `eth1` with no reply, check the return route on the destination!
+9. **Trace Hop-by-Hop (`traceroute -n` / `mtr -rn`):** Use `-T -p 443` if ICMP/UDP probes are firewalled.
+10. **Remediate & Validate:** Fix rule/route/`rp_filter`, then re-run `ip route get` and `traceroute -n`.
 
 ---
 
@@ -231,9 +417,9 @@ nmcli con mod enp2s0 +ipv4.routing-rules "priority 100 from 198.51.100.10/32 tab
 
 ---
 
-## 14. Laboratory: Multi-Router Namespaces, Policy Routing, and `rp_filter` Fault Injection
+## 14. Practical Laboratories: Multi-Router Namespaces, Policy Routing, and `rp_filter` Fault Injection
 
-1. **Learning Objective:** Build a 2-router asymmetric/multi-homed namespace lab, configure Policy-Based Routing (`ip rule`), and diagnose strict `rp_filter` and `ip_forward=0` failures.
+1. **Learning Objective:** Build a 2-router namespace lab, configure Policy-Based Routing (`ip rule`), and diagnose `ip_forward=0` and missing return route failures.
 2. **Required Knowledge:** D1–D3, `ip route`, `ip rule`, `ip netns`.
 3. **Required Environment:** Linux host with `iproute2`, `tcpdump`, `traceroute`.
 4. **Topology:**

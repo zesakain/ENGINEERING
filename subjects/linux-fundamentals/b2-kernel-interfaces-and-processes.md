@@ -1,6 +1,6 @@
 # B2: Kernel Interfaces, VFS, Processes, IPC, and Hardware Abstraction
 
-> **Module Status:** `Drafting` | **Domain:** B — Linux Fundamentals and Kernel Internals | **Prerequisites:** B1 (Linux Architecture & Shell)
+> **Module Status:** `Published` | **Domain:** B — Linux Fundamentals and Kernel Internals | **Prerequisites:** B1 (Linux Architecture & Shell)
 
 ---
 
@@ -33,7 +33,7 @@ Linux solves these problems through:
 | **File Descriptor (FD)** | A per-process non-negative integer (`0`, `1`, `2`, ...) indexing into the process's `files_struct` table, pointing to an open file description in the kernel. |
 | **Hard Link** | A directory entry pointing directly to an existing inode number on the same filesystem. |
 | **Symbolic Link (Symlink)** | A special inode (`S_IFLNK`) whose data payload is a pathname string resolved at lookup time; can cross filesystems and point to directories. |
-| **Process vs. Thread** | A process has an isolated virtual address space (`mm_struct`) and FD table (`files_struct`); threads within a process share `mm_struct` and `files_struct` (via `CLONE_VM | CLONE_FILES | CLONE_THREAD`) while having independent CPU registers, stack, and TID. |
+| **Process vs. Thread** | A process has an isolated virtual address space (`mm_struct`) and FD table (`files_struct`); threads within a process share `mm_struct` and `files_struct` (via `CLONE_VM \| CLONE_FILES \| CLONE_THREAD`) while having independent CPU registers, stack, and TID. |
 | **Zombie (`Z`)** | A terminated process whose `task_struct` and exit status remain in the kernel process table until its parent calls `wait()`/`waitpid()`/`waitid()`. |
 | **Orphan** | A running child process whose parent exited; immediately reparented by the kernel to PID 1 (`systemd`) or the nearest subreaper (`PR_SET_CHILD_SUBREAPER`). |
 | **LKM** | *Loadable Kernel Module* (`.ko` or `.ko.zst`/`.ko.xz`) — ELF object dynamically linked into the running kernel's address space. |
@@ -42,9 +42,16 @@ Linux solves these problems through:
 
 ## 3. Fundamentals
 
-### 3.1 VFS, Inodes, and Links
+### 3.1 VFS, Inodes, Open File Descriptions, and Links
 
-A filename does **not** live inside an inode; it lives inside a directory's data blocks as a `(filename, inode_number)` pair.
+**Problem:** How can two processes share a single file's read/write offset, and why does deleting a file while a daemon is writing to it not free disk space?
+
+**Mental Model:** The kernel maintains three distinct layers between a process and disk blocks:
+1. **Per-process FD table (`files_struct`):** Maps integers (`0`, `1`, `2`, `3`...) to an Open File Description.
+2. **System-wide Open File Description (`struct file`):** Tracks the current byte offset (`f_pos`), access mode (`O_RDONLY`/`O_WRONLY`), and points to the inode.
+3. **VFS Inode (`struct inode`):** Tracks two separate reference counts—the on-disk **hard link count (`nlink`)** and the in-memory **open reference count (`i_count`)**.
+
+A filename does **not** live inside an inode; it lives inside a directory's data blocks as a `(filename, inode_number)` pair. When you run `rm app.log`, the kernel removes the directory entry and decrements `nlink` to `0`. However, as long as a daemon holds an open FD (`i_count > 0`), the kernel **cannot** reclaim the inode's data blocks until the daemon closes the FD or exits!
 
 | Property | Hard Link (`ln src dst`) | Symbolic Link (`ln -s target link`) |
 | :--- | :--- | :--- |
@@ -52,21 +59,19 @@ A filename does **not** live inside an inode; it lives inside a directory's data
 | **Link Count (`nlink`)** | Increments target inode's link count (`+1`). | Does not affect target's link count. |
 | **Deleting Original** | Data persists until **all** hard links are unlinked (`nlink == 0`) **and** no open FDs remain. | Link becomes a **dangling/broken symlink** (`ENOENT` on `open()`). |
 | **Cross-Filesystem** | **Forbidden** (`EXDEV`) — inode numbers are only unique per filesystem. | **Allowed** — stores a path string. |
-| **Directories** | **Forbidden** for non-root/hardlinks (prevents VFS cycles). | **Allowed**. |
+| **Directories** | **Forbidden** (prevents VFS traversal cycles). | **Allowed**. |
 
-### 3.2 File Descriptors, Redirection, and Pipes
+### 3.2 File Descriptors, Redirection, and Order of Operations
 
-Every process inherits three standard file descriptors by convention:
-- **`0` (`stdin`)**: Standard input.
-- **`1` (`stdout`)**: Standard output.
-- **`2` (`stderr`)**: Standard error.
+Every process inherits three standard file descriptors by convention: `0` (`stdin`), `1` (`stdout`), and `2` (`stderr`). Open file descriptors for any process are exposed as symlinks under `/proc/<PID>/fd/`.
 
-Open file descriptors for any process are exposed as symlinks under `/proc/<PID>/fd/`.
-When `bash` executes `cmd > out.txt 2>&1`:
-1. `bash` forks a child.
-2. In the child, `open("out.txt", O_WRONLY|O_CREAT|O_TRUNC, 0666)` returns an FD (say `3`), and `dup2(3, 1)` replaces FD `1` (`stdout`) with `out.txt`.
-3. `dup2(1, 2)` makes FD `2` (`stderr`) point to the **same** open file description as FD `1`.
-*(Order matters: `2>&1 > out.txt` would point `stderr` to the old `stdout` TTY before redirecting `stdout` to `out.txt`!)*
+**Mechanism & Redirection Order Trap:** Bash processes redirections strictly **left to right**:
+- **Correct (`cmd > out.txt 2>&1`):**
+  1. `open("out.txt", O_WRONLY|O_CREAT|O_TRUNC, 0666)` returns FD `3`; `dup2(3, 1)` points `stdout` (`1`) to `out.txt`.
+  2. `dup2(1, 2)` points `stderr` (`2`) to whatever `stdout` (`1`) currently points to (`out.txt`). Both streams go to `out.txt`.
+- **Broken (`cmd 2>&1 > out.txt`):**
+  1. `dup2(1, 2)` points `stderr` (`2`) to the *original* `stdout` (the terminal).
+  2. `dup2(3, 1)` redirects `stdout` (`1`) to `out.txt`, leaving `stderr` still writing to the terminal!
 
 ### 3.3 Signals
 
@@ -79,14 +84,16 @@ When `bash` executes `cmd > out.txt 2>&1`:
 | **`SIGCHLD`** | `17` | Ignore | Yes | Sent by kernel to parent when a child stops or terminates; triggers `waitpid()`. |
 | **`SIGSTOP` / `SIGCONT`** | `19` / `18` | Stop / Continue | `SIGSTOP`: **No** | Pause/resume execution (`Ctrl+Z` sends `SIGTSTP`, which *is* catchable). |
 
+**Engineering Trade-off (`SIGTERM` vs. `SIGKILL`):** Always send `SIGTERM` first so databases and workers can flush dirty pages to disk and remove `.pid`/`.lock` files. Reserve `SIGKILL` (`kill -9`) as a last resort; even `SIGKILL` cannot terminate a process stuck in `D` (uninterruptible sleep) waiting on hung NFS or disk I/O.
+
 ### 3.4 Inter-Process Communication (IPC)
 
-| IPC Mechanism | Kernel Object / Path | Characteristics & Use Case |
+| IPC Mechanism | Kernel Object / Path | Characteristics & Engineering Trade-off |
 | :--- | :--- | :--- |
-| **Anonymous Pipe (`\|`)** | `pipe2()` ring buffer in kernel RAM (default 64 KiB) | Unidirectional byte stream between related processes (parent/child). |
+| **Anonymous Pipe (`\|`)** | `pipe2()` ring buffer in kernel RAM (default 64 KiB) | Unidirectional byte stream between related processes (parent/child). Zero filesystem footprint; blocks when buffer is full. |
 | **Named Pipe (FIFO)** | `mkfifo` inode (`p` type) | Unidirectional byte stream between unrelated processes via filesystem path. |
-| **UNIX Domain Socket** | `AF_UNIX` socket (`/run/*.sock` or abstract `@name`) | Bidirectional, supports `SOCK_STREAM` and `SOCK_DGRAM`, passes FDs (`SCM_RIGHTS`) and peer credentials (`SO_PEERCRED`); faster than TCP loopback. |
-| **POSIX Shared Memory** | `shm_open()` -> `/dev/shm/*` (`tmpfs`) + `mmap()` | Zero-copy memory sharing between processes; requires synchronization (semaphores/futexes). |
+| **UNIX Domain Socket** | `AF_UNIX` socket (`/run/*.sock` or abstract `@name`) | Bidirectional (`SOCK_STREAM`/`SOCK_DGRAM`), passes FDs (`SCM_RIGHTS`) and peer credentials (`SO_PEERCRED`). **Trade-off vs. TCP loopback (`127.0.0.1`):** ~2x lower latency (bypasses TCP/IP stack & checksums) and governed by VFS file permissions (`0660`), but cannot span hosts. |
+| **POSIX Shared Memory** | `shm_open()` -> `/dev/shm/*` (`tmpfs`) + `mmap()` | Fastest zero-copy memory sharing between processes; requires explicit synchronization (semaphores/futexes) to avoid race conditions. |
 
 ---
 
@@ -182,114 +189,230 @@ When `mount -t ext4 /dev/sdb1 /mnt/data` executes:
 
 ## 7. Command-Line Interface
 
-### 7.1 `ps` (Process Status)
+### 7.0 13-Dimension Quick-Reference Summary
 
-1. **Binary identity**: `/usr/bin/ps`; package `procps` (Debian/Ubuntu) / `procps-ng` (RHEL-family).
-2. **Purpose & problem solved**: Takes a point-in-time snapshot of active processes from `/proc`.
-3. **Syntax grammar**: `ps [options]` (supports BSD style without `-`, UNIX/POSIX style with `-`, and GNU `--long`).
-4. **Options & modifiers**:
-   - `aux` (BSD): All users (`a`), user-oriented format (`u`), processes without a controlling TTY (`x`).
-   - `-ef` (UNIX): Every process (`-e`), full-format listing (`-f`).
-   - `-eLf` / `ps -T -p <PID>`: Show threads (LWPs / SPIDs).
-   - `-o pid,ppid,stat,comm,args` / `--forest`: Custom columns / ASCII process tree.
-5. **Input**: Reads `/proc/<PID>/stat`, `/proc/<PID>/status`, `/proc/<PID>/cmdline`.
-6. **Output**: Tabular text to `stdout`; `stderr` for invalid options.
-7. **Side effects**: None (read-only).
-8. **Permissions**: Unprivileged users see all processes unless `/proc` is mounted with `hidepid=1` or `hidepid=2`.
-9. **Exit status**: `0` on success (matching processes found); `1` if no processes matched or error.
-10. **Verification**: Cross-check with `pgrep -a <name>` or `ls /proc/[0-9]*`.
-11. **Error diagnosis**: `STAT` codes: `R` (running/runnable), `S` (interruptible sleep), `D` (uninterruptible I/O sleep—cannot be killed even with `SIGKILL` until I/O completes), `Z` (zombie), `T` (stopped).
-12. **Discovery**: `man 1 ps`, `ps --help all`.
-13. **Distribution/version notes**: `procps-ng` v4.x (Ubuntu 24.04 / Debian 12 / RHEL 9) has minor column-width differences from v3.x.
+| Dimension | `ps` | `kill` | `lsof` | `modprobe` |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. Binary Identity** | `/usr/bin/ps`; `procps` / `procps-ng` | Bash builtin & `/usr/bin/kill` (`util-linux`) | `/usr/bin/lsof`; pkg `lsof` | `/usr/sbin/modprobe`; pkg `kmod` |
+| **2. Purpose** | Point-in-time snapshot of processes from `/proc` | Deliver POSIX signal (`kill(2)`) to PID/PGID | Map open FDs, sockets, & maps to PIDs | Load/unload LKMs with dependency resolution |
+| **3. Syntax** | `ps [options]` (BSD, UNIX `-`, GNU `--`) | `kill [-s sig \| -num] pid \| %job...` | `lsof [options] [names]` | `modprobe [options] modname [params...]` |
+| **4. Key Options** | `aux`, `-ef`, `-eLf`, `-o`, `--forest` | `-15`/`-TERM`, `-9`/`-KILL`, `-1`/`-HUP`, `-0`, `-l` | `-p`, `-i`, `-n`, `-P`, `+D`, `+L1`, `-t` | `-r`, `-v`, `-n`, `--show-depends`, `-c` |
+| **5. Input** | `/proc/<PID>/{stat,status,cmdline}` | Signal spec + PID(s) or `%job` | `/proc/<PID>/{fd,maps}` & `/proc/net/*` | Module name, `modules.dep.bin`, `modprobe.d` |
+| **6. Output** | Tabular text to `stdout` | Silent on success; `stderr` on error | Tabular report (`-t` for PIDs only) | Silent unless `-v`/`-c`; errors to `stderr` |
+| **7. Side Effects** | None (read-only) | Terminates, stops, or signals target process | None (read-only; slow without `-n -P`) | Inserts/removes ring 0 code; creates `/sys/module` |
+| **8. Permissions** | All PIDs unless `/proc` `hidepid=1\|2` | Same UID/EUID or `CAP_KILL` | Own PIDs; `root` for other users' FDs | `root` / `CAP_SYS_MODULE` (Secure Boot signed) |
+| **9. Exit Codes** | `0` match; `1` no match/error | `0` OK; `1` failure | `0` found; `1` none/error | `0` OK; `1` missing/in-use/rejected |
+| **10. Verification** | `pgrep -a`, `ls /proc/[0-9]*` | `kill -0 <PID>` | `ls -l /proc/<PID>/fd`, `ss -tulpn` | `lsmod`, `modinfo`, `/sys/module/<mod>` |
+| **11. Error Diagnosis** | `D` state = hung I/O; `Z` = zombie | `EPERM` diff UID; `ESRCH` exited | FUSE warning on other user's mount | `not found` = kernel upgraded without reboot |
+| **12. Discovery** | `man 1 ps`, `ps --help all` | `help kill`, `man 1 kill`, `man 7 signal` | `man 8 lsof`, `lsof -h` | `man 8 modprobe`, `man 5 modprobe.d` |
+| **13. Distro Notes** | `procps-ng` v4.x on Debian 12 / RHEL 9 | Builtin supports `%job`; external does not | Often absent on minimal cloud images | Persistent load: `/etc/modules-load.d/*.conf` |
 
-### 7.2 `kill` (Send Signal to Process)
+---
 
-1. **Binary identity**: Shell builtin in `bash` (`type kill`) **and** external binary `/usr/bin/kill` (`util-linux` on Debian/RHEL, or `procps-ng`).
-2. **Purpose & problem solved**: Delivers an asynchronous POSIX signal (`kill(2)` syscall) to a PID, process group (`-PGID`), or all processes (`-1`).
-3. **Syntax grammar**: `kill [-s sigspec | -n signum | -sigspec] pid | jobspec ...`
-4. **Options & modifiers**:
-   - `-15` / `-TERM` (default): Graceful termination.
-   - `-9` / `-KILL`: Unconditional kernel termination.
-   - `-1` / `-HUP`: Reload config.
-   - `-0`: Null signal—performs permission and existence check without sending a signal.
-   - `-l`: List all signal names and numbers.
-5. **Input**: Signal specification and target PID(s) or jobspecs (`%1` in builtin).
-6. **Output**: Silent on success; `stderr` on failure (`No such process`, `Operation not permitted`).
-7. **Side effects**: Mutates target process state (terminates, stops, or triggers signal handler).
-8. **Permissions**: Caller's UID/EUID must match target's UID/SUID, or caller must hold `CAP_KILL` (root).
-9. **Exit status**: `0` if at least one signal succeeded; `1` on failure.
-10. **Verification**: `kill -0 <PID> 2>/dev/null && echo "alive" || echo "gone"`.
-11. **Error diagnosis**: `Operation not permitted` (`EPERM`) -> different UID; `No such process` (`ESRCH`) -> PID already exited.
-12. **Discovery**: `help kill` (Bash builtin), `man 1 kill`, `man 2 kill`, `man 7 signal`.
-13. **Distribution/version notes**: Bash builtin supports `%job` specs; external `/usr/bin/kill` does not.
+### 7.1 Primary Command Pedagogy: `ps`
 
-### 7.3 `lsof` (List Open Files)
+#### A. Problem & Motivation
+When a server slows down or a service hangs, operators need an immediate, scriptable snapshot of running processes, their parent-child hierarchy, CPU/memory footprint, and exact kernel wait state—without the interactive terminal overhead of `top`/`htop`.
 
-1. **Binary identity**: `/usr/bin/lsof`; package `lsof`.
-2. **Purpose & problem solved**: Maps open file descriptors, memory-mapped libraries, working directories, and network sockets back to owning PIDs by scanning `/proc/<PID>/fd/`, `/proc/<PID>/maps`, and `/proc/net/*`.
-3. **Syntax grammar**: `lsof [options] [names]`
-4. **Options & modifiers**:
-   - `-p <PID>`: Files opened by specific PID.
-   - `-i :80` / `-i TCP:22`: Processes listening on or connected to network ports (`-P` no port names, `-n` no DNS).
-   - `+D /mnt/data`: All open files under a mountpoint (diagnosing `umount: target is busy`).
-   - `+L1`: Open files with link count `< 1` (deleted files still consuming disk space!).
-   - `-u <user>`: Files opened by user.
-5. **Input**: `/proc` filesystem and optional path/filter flags.
-6. **Output**: Tabular report (`COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME`) to `stdout`; `-t` outputs terse PIDs only (ideal for piping to `kill`).
-7. **Side effects**: None (read-only), though scanning thousands of processes with DNS resolution can be slow without `-n -P`.
-8. **Permissions**: Non-root users can only inspect their own processes' FDs; `root` (or `CAP_DAC_READ_SEARCH` + `CAP_SYS_PTRACE`) is required to inspect other users' `/proc/<PID>/fd`.
-9. **Exit status**: `0` if matching open files found; `1` if none found or error.
-10. **Verification**: Cross-check with `ls -l /proc/<PID>/fd` or `ss -tulpn` (for sockets).
-11. **Error diagnosis**: `lsof: WARNING: can't stat() fuse.gvfsd-fuse file system` -> FUSE mount owned by another user; harmless warning, suppress with `-e /run/user/...` or inspect target directly.
-12. **Discovery**: `man 8 lsof`, `lsof -h`.
-13. **Distribution/version notes**: Identical upstream tool on Debian and RHEL; not installed in minimal container images by default.
+#### B. Command Identity
+- **Binary:** `/usr/bin/ps`; package `procps` (Debian/Ubuntu) or `procps-ng` (RHEL-family).
 
-### 7.4 `modprobe` (Load/Unload Kernel Modules)
+#### C. Syntax Grammar
+```text
+ps [BSD_options | -UNIX_options | --GNU_long_options]
+```
+*(Note: `ps` famously accepts BSD options without a dash like `ps aux`, UNIX options with a dash like `ps -ef`, and GNU `--long` options—never mix `ps -aux` because `-u x` means "processes owned by user `x`" in UNIX mode!)*
 
-1. **Binary identity**: `/usr/sbin/modprobe`; package `kmod`.
-2. **Purpose & problem solved**: Intelligently loads or removes kernel modules while automatically resolving dependency chains from `modules.dep.bin` and applying `/etc/modprobe.d/` options/blacklists (unlike raw `insmod`, which takes a `.ko` path and ignores dependencies).
-3. **Syntax grammar**: `modprobe [options] modulename [module parameters...]`
-4. **Options & modifiers**:
-   - `-r` / `--remove`: Unload module and unused dependencies.
-   - `-v` / `--verbose`: Print `insmod`/`rmmod` actions.
-   - `-n` / `--dry-run`: Simulate without modifying kernel.
-   - `--show-depends`: Print dependency tree for a module.
-   - `-c`: Dump effective parsed configuration (options, aliases, blacklists).
-5. **Input**: Module name (e.g., `br_netfilter`), `/lib/modules/$(uname -r)/modules.dep.bin`, `/etc/modprobe.d/*.conf`, `/proc/cmdline`.
-6. **Output**: Silent on success unless `-v` or `-c`; diagnostics to `stderr`.
-7. **Side effects**: Inserts/removes executable code in ring 0; creates `/sys/module/<name>/` and `/dev` nodes.
-8. **Permissions**: Requires `root` / `CAP_SYS_MODULE` (blocked entirely if kernel lockdown or Secure Boot unsigned module enforcement rejects it).
-9. **Exit status**: `0` on success; `1` on error (missing module, dependency failure, or module in use during `-r`).
-10. **Verification**: `lsmod | grep <mod>`, `modinfo <mod>`, `cat /sys/module/<mod>/parameters/*`.
-11. **Error diagnosis**:
-    - `modprobe: FATAL: Module foo not found in directory /lib/modules/...` -> Kernel upgraded on disk without rebooting, or driver not compiled.
-    - `Operation not permitted` / `Key was rejected by service` -> UEFI Secure Boot requires signed modules.
-    - `modprobe: FATAL: Module foo is in use` -> Reference count > 0 in `lsmod`.
-12. **Discovery**: `man 8 modprobe`, `man 5 modprobe.d`, `modinfo <module>`.
-13. **Distribution/version notes**: Persistent module loading on boot: `/etc/modules-load.d/*.conf` (systemd standard on both Debian and RHEL; Debian also historically reads `/etc/modules`).
+#### D. Token-by-Token Explanation of a Real Command
+```bash
+ps -eo pid,ppid,stat,wchan:20,comm --forest
+```
+- `ps`: Invokes `/usr/bin/ps`.
+- `-e`: UNIX-style flag selecting **every** process on the system (equivalent to `-A`).
+- `-o pid,ppid,stat,wchan:20,comm`: Custom output column specification:
+  - `pid`: Process ID.
+  - `ppid`: Parent Process ID (traces who spawned whom).
+  - `stat`: Multi-character process state (`R` running, `S` sleeping, `D` uninterruptible I/O sleep, `Z` zombie, `s` session leader, `+` foreground).
+  - `wchan:20`: Kernel function name where a sleeping process is currently blocked (truncated/padded to 20 chars)—invaluable for diagnosing `D`-state hangs!
+  - `comm`: Executable command name (15-char `task_struct->comm`; use `args` for full CLI).
+- `--forest`: Draws an ASCII art parent-child process tree.
+
+#### E. Engineering Decision Analysis
+- **When to use `ps -eo` vs `ps aux`:** Use `ps aux` for quick interactive glances. Use `ps -eo ... --no-headers` in automation scripts because custom columns guarantee stable field positions and expose `ppid` and `wchan`.
+- **Threads:** Add `-L` (or `-T -p <PID>`) to inspect individual kernel threads (LWPs / SPIDs).
+
+#### F. Input/Output Semantics
+- **Input:** Reads `/proc/<PID>/stat`, `/proc/<PID>/status`, and `/proc/<PID>/cmdline`.
+- **Output:** Tabular text to `stdout`; option/syntax errors to `stderr`.
+
+#### G. Reproducible Execution & Observation
+```bash
+$ ps -eo pid,ppid,stat,wchan:16,comm --forest | head -n 6
+    PID    PPID STAT WCHAN            COMMAND
+      1       0 Ss   ep_poll          systemd
+    512       1 Ss   ep_poll          systemd-journald
+    740       1 Ss   ep_poll          sshd
+   1024     740 Ss   -                \_ sshd
+   1035    1024 Ss   wait             \_ bash
+```
+
+#### H. Variations & Counterexamples
+- **Sort by memory or CPU:** `ps -eo pid,ppid,%mem,%cpu,comm --sort=-%mem | head -n 10`.
+- **Counterexample (`ps aux | grep nginx`):** `grep nginx` often matches *itself* in the process list. Use `pgrep -a nginx` or `ps -C nginx -o pid,args`.
+
+#### I. Verification & Troubleshooting
+- If a process shows `STAT` = `D`, check `wchan` (e.g., `nfs_wait_bit_killable` points directly to a hung NFS mount).
+- If `ps` omits other users' processes, `/proc` is mounted with `hidepid=1` or `hidepid=2` (`findmnt /proc`).
+
+#### J. Discovery & Transfer
+- `man 1 ps`, `ps --help all` (lists every valid `-o` format specifier), `ps L`.
+
+---
+
+### 7.2 Primary Command Pedagogy: `lsof`
+
+#### A. Problem & Motivation
+Three classic production incidents cannot be solved by `ps` or `df` alone: (1) `umount` fails with `target is busy`; (2) `df -h` shows 100% disk full while `du -sh` shows 40% used; (3) an unknown process is holding TCP port `8080`. `lsof` bridges the gap between the VFS/network stack and owning PIDs.
+
+#### B. Command Identity
+- **Binary:** `/usr/bin/lsof`; package `lsof`.
+
+#### C. Syntax Grammar
+```text
+lsof [options] [names]
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+```bash
+lsof -n -P -i TCP:8080
+```
+- `lsof`: Invokes `/usr/bin/lsof`.
+- `-n`: Disables reverse DNS lookups on IP addresses (prevents multi-second hangs when DNS is slow/unreachable).
+- `-P`: Disables `/etc/services` port-name translation (prints `8080` instead of `http-alt`).
+- `-i TCP:8080`: Filters for Internet sockets using protocol `TCP` on port `8080`.
+
+#### E. Engineering Decision Analysis
+- **When to use `lsof` vs `ss`:** For network sockets alone, `ss -tulpn` is much faster (queries netlink directly without scanning every `/proc/<PID>/fd`). Use `lsof` when you need VFS files, deleted-but-open inodes (`+L1`), or busy mountpoints (`+D`).
+
+#### F. Input/Output Semantics
+- **Input:** Scans `/proc/<PID>/fd/`, `/proc/<PID>/maps`, `/proc/<PID>/cwd`, and `/proc/net/*`.
+- **Output:** Columns `COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME` to `stdout`. Note `FD` suffixes: `cwd` (working dir), `txt` (executable), `mem` (mmap'd library), `3u` (FD 3 open read/write), `4r` (read), `5w` (write).
+
+#### G. Reproducible Execution & Observation
+```bash
+$ sudo lsof +L1
+COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF NLINK NODE NAME
+python3  4120 root    1w   REG  259,1  1048576     0 9912 /var/log/app.log (deleted)
+```
+
+#### H. Variations & Counterexamples
+- **Find what blocks `umount /mnt/data`:** `sudo lsof +D /mnt/data` (or `fuser -vm /mnt/data`).
+- **Terse PID output for scripting:** `lsof -t -i TCP:8080` prints only PIDs.
+- **Counterexample (forgetting `-n -P`):** Running `sudo lsof -i` on an air-gapped server with broken DNS can hang for 30+ seconds per socket waiting on PTR timeouts.
+
+#### I. Verification & Troubleshooting
+- `lsof: WARNING: can't stat() fuse.gvfsd-fuse`: Harmless warning when root scans a desktop user's FUSE mount; suppress with `-e /run/user/...`.
+- Always run with `sudo` when investigating system daemons; unprivileged `lsof` silently skips other users' `/proc/<PID>/fd`.
+
+#### J. Discovery & Transfer
+- `man 8 lsof`, `lsof -h`, `ss(8)`, `fuser(1)`.
+
+---
+
+### 7.3 Primary Command Pedagogy: `modprobe`
+
+#### A. Problem & Motivation
+The Linux kernel supports thousands of drivers and subsystems as Loadable Kernel Modules (`.ko`). Loading a module with raw `insmod /path/to/foo.ko` fails if its prerequisite modules aren't loaded yet, ignores `/etc/modprobe.d/` blacklists, and requires knowing the exact filesystem path. `modprobe` automates dependency resolution, parameter injection, and blacklisting.
+
+#### B. Command Identity
+- **Binary:** `/usr/sbin/modprobe`; package `kmod`.
+
+#### C. Syntax Grammar
+```text
+modprobe [options] modulename [module_parameters...]
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+```bash
+sudo modprobe -v br_netfilter
+```
+- `sudo`: Elevates to `root` (`CAP_SYS_MODULE` is required to modify ring 0 kernel code).
+- `modprobe`: Invokes `/usr/sbin/modprobe`.
+- `-v` (`--verbose`): Prints the exact `insmod` commands executed in dependency order (e.g., loading `bridge` / `stp` / `llc` if needed before `br_netfilter`).
+- `br_netfilter`: Logical module name (not a file path; `modprobe` resolves it via `/lib/modules/$(uname -r)/modules.dep.bin`).
+
+#### E. Engineering Decision Analysis
+- **`modprobe` vs `insmod`:** Always use `modprobe` in production. Use `insmod` only when testing an out-of-tree `.ko` file during kernel driver development before running `depmod -a`.
+
+#### F. Input/Output Semantics
+- **Input:** Module name, `/lib/modules/$(uname -r)/modules.dep.bin`, `/etc/modprobe.d/*.conf`, `/proc/cmdline`.
+- **Output:** Silent on success unless `-v` or `-c` is passed; errors go to `stderr`.
+
+#### G. Reproducible Execution & Observation
+```bash
+$ modprobe --show-depends br_netfilter
+insmod /lib/modules/6.8.0-45-generic/kernel/net/llc/llc.ko.zst
+insmod /lib/modules/6.8.0-45-generic/kernel/net/802/stp.ko.zst
+insmod /lib/modules/6.8.0-45-generic/kernel/net/bridge/bridge.ko.zst
+insmod /lib/modules/6.8.0-45-generic/kernel/net/bridge/br_netfilter.ko.zst
+```
+
+#### H. Variations & Counterexamples
+- **Dry-run unload:** `sudo modprobe -r -n -v br_netfilter`.
+- **Dump effective config:** `modprobe -c | grep -E 'blacklist|options'`.
+- **Counterexample (kernel upgrade without reboot):** Running `modprobe` after `apt upgrade` / `dnf update` installed a new kernel fails with `Module foo not found in directory /lib/modules/<old-uname-r>` because the old module tree was removed while the old kernel is still running in RAM.
+
+#### I. Verification & Troubleshooting
+- Verify loaded modules: `lsmod | grep br_netfilter`.
+- Inspect module metadata & parameters: `modinfo br_netfilter` and `cat /sys/module/<mod>/parameters/*`.
+- `Key was rejected by service`: UEFI Secure Boot is enabled and the `.ko` is unsigned.
+
+#### J. Discovery & Transfer
+- `man 8 modprobe`, `man 5 modprobe.d`, `man 8 depmod`, `man 8 lsmod`.
 
 ---
 
 ## 8. Configuration Language
 
 ### 8.1 `udev` Rules (`/etc/udev/rules.d/*.rules`)
-- **Purpose & parser:** Read by `systemd-udevd` at startup and dynamically via `inotify` when rules change.
-- **Lexical & syntactic structure:** Line-oriented, comma-separated `KEY==VALUE` (match) and `KEY=VALUE` / `KEY+=VALUE` (assignment) pairs. Comments start with `#`.
-  - Match operators: `==` (equal), `!=` (not equal).
-  - Assignment operators: `=` (assign), `+=` (append), `:=` (assign final; cannot be overridden later).
-- **Data types & primitives:** Strings (double-quoted `"..."`), shell-style globs (`*`, `?`, `[a-z]`), `ATTR{sysfs_file}`, `ENV{var}`, `KERNEL`, `SUBSYSTEM`.
-- **Scope & precedence:** Evaluated in lexical filename order across `/etc/udev/rules.d/` (highest priority, overrides `/usr/lib/udev/rules.d/` of the same filename) and `/run/udev/rules.d/`.
-- **Validation:** `udevadm test /sys/class/net/eth0` (dry-run rule evaluation); `udevadm verify` (in newer systemd v254+).
-- **Error behavior:** Invalid rule lines are logged to `journald` and skipped (fail-open for remaining rules).
+
+**Problem:** Kernel device names like `/dev/sda`, `/dev/sdb`, or `eth0` are assigned in non-deterministic probe order at boot. `udev` rules match hardware attributes from `sysfs` and apply deterministic symlinks, permissions, and module actions.
+
+#### Character-Level & Semantic-Level Grammar
+Each non-empty, non-comment (`#`) line is a **comma-separated** list of `KEY<operator>"VALUE"` tokens:
 
 ```udev
-# Example: Give a specific NVMe/USB device a persistent symlink and group ownership
 SUBSYSTEM=="block", ENV{ID_SERIAL_SHORT}=="S4ENNX0N123456", SYMLINK+="app_data", OWNER="root", GROUP="disk", MODE="0660"
 ```
 
+- **Delimiters & Quoting:**
+  - Tokens are separated by `,` (comma + optional whitespace).
+  - Every `VALUE` **must** be enclosed in double quotes `"..."`.
+  - Use `\` at end-of-line for multi-line rules.
+- **Match Operators (evaluated as AND conditions):**
+  - `==`: Equal (supports shell-style globs `*`, `?`, `[a-z]`).
+  - `!=`: Not equal.
+- **Assignment Operators (executed if all match conditions succeed):**
+  - `=`: Assign (overwrites any previous value).
+  - `+=`: Append to a list (critical for `SYMLINK+=` and `TAG+=` so you don't wipe out existing symlinks!).
+  - `:=`: Assign **final** value (locks the key so later rules cannot override it).
+- **`ATTR{}` vs `ATTRS{}` Trap:**
+  - `ATTR{file}` reads a `sysfs` attribute on the **exact device** generating the event.
+  - `ATTRS{file}` walks **up** the parent `sysfs` tree (e.g., USB hub/controller). **Rule:** All `ATTRS{}` keys in a single rule must match the *same* parent device—never mix `ATTRS{}` from two different ancestor levels in one line!
+- **Scope & Precedence:** Evaluated in lexical filename order (`10-*.rules` before `99-*.rules`). `/etc/udev/rules.d/` (admin) overrides `/usr/lib/udev/rules.d/` (vendor) of the same filename; `/run/udev/rules.d/` holds runtime rules.
+- **Validation & Error Behavior:** Test with `udevadm test /sys/class/net/eth0` (or `udevadm verify` in systemd v254+). Invalid lines are logged to `journald` and skipped (fail-open for remaining rules).
+
 ### 8.2 `/etc/fstab` & `/etc/modprobe.d/*.conf`
-- **`/etc/fstab`:** Parsed by `mount -a` and `systemd-fstab-generator` during boot. 6 whitespace-delimited fields: `<fs_spec> <mount_point> <type> <options> <dump> <pass>`. Validation: `findmnt --verify` (always run before rebooting!). Invalid non-`nofail` entries drop the system into `emergency.target`.
-- **`/etc/modprobe.d/*.conf`:** Parsed by `modprobe`. Directives: `options <mod> <param=val>`, `blacklist <mod>` (prevents alias autoloading, though explicit `modprobe` still works), `install <mod> /bin/true` (hard-disables loading even via dependencies). Validation: `modprobe -c`.
+
+- **`/etc/fstab`:** Parsed by `mount -a` and `systemd-fstab-generator` during boot. Six whitespace-delimited fields:
+  `<fs_spec> <mount_point> <type> <options> <dump> <pass>`
+  - *Always* use `UUID=...` or `PARTUUID=...` instead of `/dev/sdb1`.
+  - Add `nofail` for non-critical external/data mounts—an invalid non-`nofail` entry drops the server into `emergency.target` on reboot!
+  - **Validation:** `sudo findmnt --verify --verbose` (mandatory before rebooting).
+- **`/etc/modprobe.d/*.conf`:** Parsed by `modprobe`.
+  - `options <mod> <param=val>`: Pass kernel module parameters.
+  - `blacklist <mod>`: Prevents hardware-alias autoloading, **but** does *not* stop explicit `modprobe <mod>` or another module pulling it in as a dependency!
+  - `install <mod> /bin/false`: Hard-disables loading even via dependencies (overrides the load command with `/bin/false`).
 
 ---
 
@@ -306,7 +429,7 @@ sudo dnf install -y lsof procps-ng kmod systemd-udev
 echo "br_netfilter" | sudo tee /etc/modules-load.d/br_netfilter.conf
 sudo modprobe br_netfilter
 
-# 3. Blacklist an unwanted kernel module (e.g., cramfs) cleanly
+# 3. Hard-disable an unwanted kernel module (e.g., cramfs) cleanly
 sudo tee /etc/modprobe.d/disable-cramfs.conf >/dev/null <<'EOF'
 blacklist cramfs
 install cramfs /bin/false

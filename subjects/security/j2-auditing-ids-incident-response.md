@@ -52,9 +52,12 @@ Early Unix `syslog` (1980s) was designed for debugging, using unauthenticated UD
 ## 3. Fundamentals
 
 ### 3.1 The Linux Audit Identity Model (`auid` vs `uid` vs `euid`)
-A foundational concept in Linux forensics is distinguishing **who logged in** from **who the process is running as**:
-- `uid` / `euid`: Current real/effective UID (becomes `0` after `sudo` or SUID execution).
-- `auid` (`loginuid`): Set once by `pam_loginuid.so` at initial authentication (SSH, console) and **inherited across `fork()`/`execve()`**. Even if a user runs `sudo su -`, `auid` remains `1000` while `uid=0`.
+A foundational problem in Linux forensics is **attribution across privilege boundaries**. When an administrator logs in as `ops` (`uid=1000`) and runs `sudo -i` or exploits a SUID binary, the process's `uid` and `euid` both become `0` (`root`). Standard logs only show `root` executed the command—hiding *which* human did it.
+
+The Linux kernel solves this via **`auid` (Audit Login UID)** stored in `task_struct->loginuid` (`/proc/<pid>/loginuid`):
+1. **Before login**: Kernel threads and system daemons started by `systemd` have `loginuid = 4294967295` (`(uid_t)-1`), displayed by `ausearch` as `unset`.
+2. **At login**: `pam_loginuid.so` (invoked by `sshd`, `login`, `su`) writes the authenticating user's numeric UID (e.g., `1000`) to `/proc/self/loginuid`. With `CONFIG_AUDIT_LOGINUID_IMMUTABLE`, once set, **even `root` cannot alter `loginuid`** for that process or its descendants.
+3. **Across `fork()` / `execve()` / `sudo`**: Every child process inherits `auid=1000`. Thus, `ausearch` can prove `auid=1000 (ops)` became `uid=0 (root)` and ran `rm -rf /var/log/auth.log`.
 
 ### 3.2 IDS Detection Paradigms
 1. **Signature-Based**: Matches known byte patterns, protocol fields, or IOCs (Indicators of Compromise) with low false positives but blind to novel attacks (e.g., Suricata ET Open rules).
@@ -113,10 +116,10 @@ flowchart LR
 
 ## 5. Internal Mechanisms
 
-### 5.1 Kernel Audit Syscall Path & Backlog Handling
-1. When a process calls a syscall (e.g., `execve(2)`), the kernel checks `TIF_SYSCALL_AUDIT` thread flag.
-2. On syscall exit, if the event matches a rule in the kernel's `audit_filter_list` (e.g., `exit` list), `kauditd` constructs a multi-record event sharing a single timestamp and serial ID: `msg=audit(1700000000.123:456)` containing `SYSCALL`, `EXECVE`, `CWD`, `PATH`, and `PROCTITLE` records.
-3. Events are queued in the kernel **audit backlog** (sized by `auditctl -b <buffers>`). If `auditd` cannot drain the queue fast enough, the kernel enforces the failure mode (`-f 0` silent, `-f 1` printk, `-f 2` kernel panic).
+### 5.1 Kernel Audit Syscall Path & Backlog Queueing
+1. When a process invokes a syscall (e.g., `execve(2)`, `openat(2)`), the kernel checks the thread's `TIF_SYSCALL_AUDIT` flag and records entry arguments in `audit_context`.
+2. On **syscall exit** (when the return code `-EACCES`, `0`, etc., is known), the kernel evaluates the `exit` filter list (`audit_filter_list`). If a rule matches, `kauditd` emits a correlated multi-record event sharing one timestamp and serial ID: `msg=audit(1700000000.123:456)` containing `SYSCALL`, `EXECVE`, `CWD`, `PATH`, and `PROCTITLE` records.
+3. **Backlog Queueing & Overflow Math**: Kernel events enter an in-memory ring/queue (`audit_skb_queue`) sized by `auditctl -b <buffers>` (default often `64` or `320`—far too small for production!). If a burst of `execve` or `openat` calls arrives at rate $\lambda > \mu$ (the rate `auditd` drains Netlink and `fsync`s to disk), the queue fills in $\Delta t \approx b / (\lambda - \mu)$ seconds. Once full, every subsequent event increments the **`lost`** counter and triggers the failure mode (`-f 0` silent drop, `-f 1` `printk` warning, `-f 2` kernel panic). Sizing `-b 8192` or `16384` absorbs transient spikes while keeping memory overhead to a few megabytes.
 
 ### 5.2 Forensic Preservation & Chain of Custody
 - **Memory Acquisition**: Before shutting down a compromised host, capture RAM using **LiME** (Linux Memory Extractor kernel module) or `/proc/kcore` (if available) to an external/network destination (`nc` or mounted forensic USB), avoiding writes to the suspect disk.
@@ -144,9 +147,9 @@ flowchart LR
 
 ## 7. Command-Line Interface
 
-Below is the 13-dimension analysis for `auditctl` and `ausearch`.
+Sections 7.1–7.2 provide the **13-dimension quick reference** for `auditctl` and `ausearch`. Sections 7.3–7.4 provide **full 10-part Command Pedagogy** for both tools.
 
-### 7.1 `auditctl` — Kernel Audit Rule & Daemon Controller
+### 7.1 `auditctl` — Kernel Audit Rule & Daemon Controller (13-Dimension Quick Reference)
 
 1. **Binary identity**: `/usr/sbin/auditctl` (or `/sbin/auditctl`) — owned by `auditd` (Debian/Ubuntu) or `audit` (RHEL-family).
 2. **Purpose & problem solved**: Dynamically loads, lists, and deletes kernel audit rules, configures backlog limits, and locks the audit configuration against runtime tampering.
@@ -176,7 +179,7 @@ Below is the 13-dimension analysis for `auditctl` and `ausearch`.
 12. **Discovery**: `auditctl -h`, `man 8 auditctl`, `man 7 audit.rules`.
 13. **Distribution/version notes**: Modern Debian/Ubuntu and RHEL use `augenrules` (`/etc/audit/rules.d/*.rules` -> `/etc/audit/audit.rules`) at boot via `auditd.service`.
 
-### 7.2 `ausearch` — Audit Log Query & Forensic Correlator
+### 7.2 `ausearch` — Audit Log Query & Forensic Correlator (13-Dimension Quick Reference)
 
 1. **Binary identity**: `/usr/sbin/ausearch` (or `/sbin/ausearch`) — owned by `auditd` (Debian/Ubuntu) or `audit` (RHEL-family).
 2. **Purpose & problem solved**: Parses raw `/var/log/audit/audit.log*` files, correlates multi-line records sharing the same `audit(timestamp:serial)` ID, and decodes hex-encoded arguments/UIDs into human-readable forensic timelines.
@@ -203,26 +206,105 @@ Below is the 13-dimension analysis for `auditctl` and `ausearch`.
 
 ---
 
+### 7.3 Command Pedagogy: `auditctl`
+
+- **A. Problem & Motivation**: Kernel syscall auditing must be both dynamically inspectable at runtime (to see if events are being dropped or if a rule is active) and declaratively loadable at boot without recompiling the kernel. `auditctl` is the Netlink (`NETLINK_AUDIT`) control interface that programs `kauditd`'s filter lists, backlog, and immutability state.
+- **B. Command Identity**: `/usr/sbin/auditctl` (`auditd` on Debian/Ubuntu; `audit` on RHEL).
+- **C. Syntax Grammar**: `auditctl [-s|-l|-D|-R <file>]` | `auditctl -a <list>,<action> [-F <field><op><val>] [-S <syscall>] [-k <key>]`
+- **D. Token-by-Token Explanation of a Real Command**:
+  ```bash
+  sudo auditctl -a always,exit -F arch=b64 -S execve -F auid>=1000 -F auid!=unset -k exec_user
+  ```
+  - `sudo`: Acquires `CAP_AUDIT_CONTROL` required to mutate kernel audit tables.
+  - `-a always,exit`: Appends a rule to the `exit` syscall filter list with action `always` (emit an audit record whenever the syscall finishes and matches all `-F` filters).
+  - `-F arch=b64`: Restricts matching to 64-bit x86_64 syscalls (mandatory because syscall numbers differ between 32-bit and 64-bit ABIs; add a second `-F arch=b32` rule to prevent 32-bit compat evasion).
+  - `-S execve`: Matches the `execve(2)` syscall (process execution).
+  - `-F auid>=1000`: Filters for human user accounts (skipping system service accounts with UID < 1000).
+  - `-F auid!=unset`: Excludes background daemons started by `systemd` (`loginuid == 4294967295`).
+  - `-k exec_user`: Attaches the tag `key="exec_user"` to every generated event for fast `ausearch -k exec_user` retrieval.
+- **E. Engineering Decision Analysis**: Why use `auditctl` interactively for testing but `augenrules --load` (`/etc/audit/rules.d/*.rules`) in production? Rules added via `auditctl` on the CLI live *only in kernel RAM* and vanish on reboot. Conversely, testing a rule with `auditctl` before committing it to `rules.d/` lets you verify syntax and event volume without risking an `-e 2` boot lockout.
+- **F. Input/Output Semantics**: `auditctl -s` prints kernel state (`enabled`, `failure`, `pid`, `rate_limit`, `backlog_limit`, `lost`, `backlog`). `auditctl -l` dumps active rules in normalized `-a always,exit` form (even if originally loaded via `-w`).
+- **G. Reproducible Execution & Observation**:
+  ```bash
+  sudo auditctl -s
+  sudo auditctl -l
+  ```
+- **H. Variations & Counterexamples**:
+  - *Counterexample*: Loading `-e 2` (immutable mode) mid-rule-file causes every rule *below* `-e 2` to fail with `The audit system is in immutable mode`! Always place `-e 2` as the very last line of `99-finalize.rules`.
+  - *Exclusion rule*: `sudo auditctl -a never,exit -F exe=/usr/bin/chronyd` (must precede `always,exit` rules).
+- **I. Verification & Troubleshooting**: Confirm `enabled 1` and `lost 0` in `auditctl -s`. If `lost` climbs during load, raise `-b 8192` or add `never,exit` exclusions.
+- **J. Discovery & Transfer**: `man 8 auditctl`, `man 7 audit.rules`, `ausyscall --dump` (lists all kernel syscall names/numbers).
+
+---
+
+### 7.4 Command Pedagogy: `ausearch`
+
+- **A. Problem & Motivation**: Raw `/var/log/audit/audit.log` is nearly unreadable by humans: a single `execve` produces 4–5 separate lines (`SYSCALL`, `EXECVE`, `CWD`, `PATH`, `PROCTITLE`) interleaved with other processes, using numeric UIDs, syscall numbers (`syscall=59`), and hex-encoded command strings (`proctitle=636174002F6574632F736861646F77`). `ausearch` reassembles those fragments by event ID and decodes them into forensic truth.
+- **B. Command Identity**: `/usr/sbin/ausearch` (`auditd` / `audit`).
+- **C. Syntax Grammar**: `ausearch [-k <key>] [-m <type>] [-ua <auid>] [-ts <start>] [-te <end>] [-i] [--raw]`
+- **D. Token-by-Token Explanation of a Real Command**:
+  ```bash
+  sudo ausearch -k exec_user -ua 1000 -ts recent -i
+  ```
+  - `sudo`: Needed because `/var/log/audit/audit.log` is `0600 root:root`.
+  - `-k exec_user`: Matches only events tagged with key `exec_user`.
+  - `-ua 1000`: Filters by `auid=1000` (all commands originally traced back to that user's login session, even across `sudo`).
+  - `-ts recent`: Restricts search to the last 10 minutes (`today`, `this-week`, or `MM/DD/YYYY HH:MM:SS` also supported).
+  - `-i` (`--interpret`): Translates numeric IDs (`uid=0` → `uid=root`, `syscall=59` → `syscall=execve`) and decodes hex-encoded `PROCTITLE` and `PATH` strings.
+- **E. Engineering Decision Analysis**: All flags passed to `ausearch` are **ANDed** together (not ORed). If you pass `-k identity -k scope`, `ausearch` looks for a single event having *both* keys and returns `<no matches>`! Run separate queries or use `aureport` for multi-key summaries.
+- **F. Input/Output Semantics**: Reads `/var/log/audit/audit.log*` (or `-if <offline_file>` for incident response). Outputs grouped events separated by `----`. Exit code `0` means matches found; `1` means `<no matches>` (not necessarily an error—important in scripts!).
+- **G. Reproducible Execution & Observation**:
+  ```bash
+  sudo id
+  sudo ausearch -k exec_user -ts recent -i | tail -n 15
+  ```
+- **H. Variations & Counterexamples**:
+  - *SELinux AVC denials*: `sudo ausearch -m AVC,USER_AVC -ts recent -i`.
+  - *Offline forensic log*: `ausearch -if /mnt/forensic/audit.log -k secret_tamper -i`.
+  - *Piping to `aureport`*: `sudo ausearch -ts today --raw | aureport -x --summary`.
+- **I. Verification & Troubleshooting**: If `ausearch` returns `<no matches>`, test without `-ts` or verify `auditctl -l` shows the rule is actually loaded.
+- **J. Discovery & Transfer**: `man 8 ausearch`, `man 8 aureport`.
+
+---
+
 ## 8. Configuration Language
 
 ### 8.1 `audit.rules` — Linux Audit Rules Language
-- **Purpose & Parser**: Read by `augenrules --load` (which merges `/etc/audit/rules.d/*.rules` into `/etc/audit/audit.rules`) and passed to the kernel via `auditctl -R`.
-- **Lexical & Syntactic Structure**:
-  - Line-oriented; `#` starts a comment.
-  - Three rule types:
-    1. **Control rules**: `-D`, `-b 8192`, `-f 1`, `-e 2`.
-    2. **Filesystem watches** (legacy shorthand): `-w /etc/passwd -p wa -k identity` (`p` = `r`ead, `w`rite, e`x`ecute, `a`ttribute).
-    3. **Syscall rules** (preferred): `-a always,exit -F arch=b64 -S execve -F auid>=1000 -F auid!=unset -k exec_log`.
-- **Data Types & Primitives**:
-  - Actions/Lists: `always,exit` (most common), `never,exit` (exclusion).
-  - Fields (`-F`): `arch` (`b64`, `b32`), `auid`, `uid`, `euid`, `exit` (`-EACCES`, `-EPERM`), `path`, `dir`, `perm` (`r|w|x|a`).
-  - Operators: `=`, `!=`, `<`, `>`, `<=`, `>=`, `&` (bitmask).
-  - Special value: `unset` (or `4294967295`, i.e., `(uid_t)-1` for daemon processes without a login UID).
-- **Scope & Precedence**:
-  - **First-match-wins within a list**: Place `never,exit` exclusion rules (e.g., silencing noisy cron/systemd paths) *above* broad `always,exit` rules.
-  - **`-e 2` (Immutable)**: Must be the **very last line** (e.g., `/etc/audit/rules.d/99-finalize.rules`), otherwise subsequent rules fail to load.
-- **Validation**: `augenrules --check` (checks if compiled rules match `/etc/audit/rules.d/`); `auditctl -R /etc/audit/audit.rules` (tests loading).
-- **Error Behavior**: By default `auditctl -R` aborts on the first invalid line unless `-c` (continue on error) is passed; systemd `auditd.service` logs failures to `journalctl -u auditd`.
+
+#### Character-Level & Lexical Mechanics
+- **Parser**: Compiled from `/etc/audit/rules.d/*.rules` (lexicographical order) into `/etc/audit/audit.rules` by `augenrules --load`, then parsed line-by-line by `auditctl -R`.
+- **Comments**: `#` starts a comment to end-of-line; blank lines are ignored.
+- **Three Rule Forms**:
+  1. **Control directives**:
+     - `-D`: Delete all existing rules.
+     - `-b 8192`: Set kernel backlog buffer count.
+     - `-f 1`: Failure mode (`0`=silent, `1`=printk, `2`=panic).
+     - `-e 2`: Enable + lock immutable until reboot.
+  2. **Filesystem Watch (`-w`, `-p rwxa`, `-k`)**:
+     ```text
+     -w /etc/sudoers -p wa -k scope
+     ```
+     - `-w <path>`: Watches a file or directory (trailing `/` optional, e.g., `/etc/sudoers.d/`).
+     - `-p <perms>`: **Character-level permission bitmask** composed of any subset of `r`, `w`, `x`, `a`:
+       - `r` = read of the file
+       - `w` = write/modify/truncate/delete of the file
+       - `x` = execute the file
+       - `a` = **attribute change** (`chmod`, `chown`, `chgrp`, `setxattr`, ACLs)
+       *(Note: `-p wa` catches both content edits and permission/ownership tampering without flooding logs on every `r` read!)*
+     - `-k <key>`: Alphanumeric tag (max 31 bytes) attached to matching events.
+  3. **Syscall Rule (`-a <list>,<action> -F ... -S ... -k ...`)**:
+     ```text
+     -a always,exit -F arch=b64 -S openat,truncate -F exit=-EACCES -F auid>=1000 -F auid!=unset -k access_denied
+     ```
+     - `-a always,exit` (or `never,exit`): `<list>` is `exit` (evaluated on syscall return); `<action>` is `always` (log) or `never` (suppress).
+     - `-F <field><op><value>`: Field predicates supporting `=`, `!=`, `<`, `>`, `<=`, `>=`, `&` (bitmask). Special value `unset` equals `4294967295` (`(uid_t)-1`).
+     - `-S <syscall>`: Comma-separated syscall names (no spaces after commas!).
+     - **Architecture requirement**: `-F arch=b64` (and a companion `-F arch=b32` rule on x86_64) is required whenever `-S` is used, because x86_64 and i386 syscall numbers differ (e.g., `execve` is `59` on `b64` vs `11` on `b32`).
+
+#### Semantic-Level Mechanics
+- **First-Match-Wins Within a List**: The kernel evaluates rules in the `exit` list **top-to-bottom and stops at the first match**. Therefore, `-a never,exit` exclusion rules (e.g., silencing a noisy monitoring agent) **must** be placed *above* broad `-a always,exit` capture rules—if placed below, they are never reached.
+- **Immutability Ordering (`-e 2`)**: Place `-e 2` in `/etc/audit/rules.d/99-finalize.rules` so it is always the **very last line** of `/etc/audit/audit.rules`. Once `-e 2` is processed by the kernel, any subsequent line fails with `immutable mode`.
+- **Validation & Error Behavior**: `sudo augenrules --check` detects drift between `rules.d/` and `audit.rules`. By default, `auditctl -R` aborts on the first syntax error (unless `-c` continue-on-error is passed); `auditd.service` logs failures to `journalctl -u auditd`.
 
 ---
 

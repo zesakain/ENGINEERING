@@ -586,15 +586,26 @@ body {
 }
 
 .sea-diagram-viewport {
-  padding: 1rem;
-  overflow-x: auto;
-  text-align: center;
+  padding: 1.1rem;
+  overflow: auto;
+  text-align: left;
+  background-color: var(--sea-bg-secondary);
 }
 
 .sea-diagram-viewport .mermaid {
-  display: inline-block;
-  transform-origin: top center;
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  transform-origin: top left;
   transition: transform 0.15s ease;
+}
+
+.sea-diagram-viewport .mermaid svg {
+  display: block;
+  max-width: none !important;
+  height: auto !important;
+  min-width: 640px;
+  font-size: 15px !important;
 }
 
 /* Back-to-top & Footer */

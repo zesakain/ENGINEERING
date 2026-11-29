@@ -11,6 +11,12 @@
 
 Enterprise, datacenter, and cloud networks cannot scale using flat Layer 2 broadcast domains, single physical links, or manually maintained static routes. Production infrastructure requires **logical L2 segmentation**, **link-level redundancy**, **encrypted or encapsulated overlays across untrusted underlays**, and **automated dynamic routing** across failures.
 
+### Mental Model: Virtual Wires, Armored Couriers, and Live Maps
+- **802.1Q VLANs** paint colored tags onto Ethernet frames so one physical switch cable can carry dozens of isolated virtual LANs without mixing broadcast traffic.
+- **LACP Bonding** bundles multiple physical cables into one fat, fault-tolerant logical pipe.
+- **Overlays & VPNs (VXLAN, GRE, WireGuard, OpenVPN, IPsec)** wrap an entire inner packet inside an outer packet—like putting a sealed letter inside an armored courier truck—allowing private L2/L3 networks to traverse untrusted L3 networks.
+- **OSPF & BGP** replace brittle static routes with live topology maps: **OSPF** builds a complete graph inside your organization and runs Dijkstra's shortest-path algorithm, while **BGP** exchanges reachability policies between independent organizations (Autonomous Systems).
+
 ### Problems Solved
 1. **Logical L2 Segmentation (IEEE 802.1Q VLANs & Linux Bridges):** Isolates broadcast domains across shared switch fabrics without dedicating separate physical switches per subnet.
 2. **Link Redundancy & Bandwidth Scaling (LACP 802.3ad):** Bonds multiple physical NICs into a single logical interface with automatic link-failure detection and flow-based load distribution.
@@ -54,10 +60,10 @@ Enterprise, datacenter, and cloud networks cannot scale using flat Layer 2 broad
 +---------------+---------------+---------------+---------------+---------------+
                                 |<--------- 4-byte 802.1Q Tag --------->|
 ```
-- **TPID (`0x8100`):** Tag Protocol Identifier signaling an 802.1Q header follows (`0x88a8` for 802.1ad QinQ).
+- **TPID (`0x8100`):** Tag Protocol Identifier signaling an 802.1Q header follows (`0x88a8` for 802.1ad QinQ double-tagging).
 - **PCP (3 bits):** 802.1p Class of Service priority (`0–7`).
 - **DEI (1 bit):** Drop Eligible Indicator.
-- **VID (12 bits):** `0` (priority-only), `4095` (reserved), **`1–4094`** usable VLANs.
+- **VID (12 bits):** $2^{12} = 4096$ values: `0` (priority-only), `4095` (reserved), **`1–4094`** usable VLANs.
 - **MTU Impact:** Adds 4 bytes (1518 $\to$ 1522-byte Ethernet frame). Modern NICs/switches handle this transparently, though nested tunnels (VXLAN + 802.1Q) require Jumbo MTU on the underlay.
 
 ### Linux Bonding Modes (`bonding` Driver)
@@ -68,14 +74,14 @@ Enterprise, datacenter, and cloud networks cannot scale using flat Layer 2 broad
 | `4` | **`802.3ad` (LACP)** | **Yes (LACP)** | Dynamic LACPDU negotiation + `xmit_hash_policy` (`layer3+4` recommended) |
 | `6` | `balance-alb` | No | Adaptive load balancing via ARP manipulation |
 
-### Tunnels & VPNs Comparison
+### Tunnels & VPNs Comparison (Encapsulation Overhead Math)
 | Technology | Encapsulation | Overhead (IPv4 Underlay) | Key Mechanism |
 | :--- | :--- | :--- | :--- |
-| **GRE** | IP (`47`) + GRE (`4B`) | 24 bytes | Stateless; supports multicast/routing protocols (OSPF over GRE); **unencrypted** |
-| **VXLAN** | IP + UDP (`4789`) + VXLAN (`8B`) + Inner Eth (`14B`) | **50 bytes** | 24-bit VNI; encapsulates L2 frames over L3; requires underlay MTU $\ge 1550$ |
-| **WireGuard** | IP + UDP + WG (`32B`+padding) | **60–80 bytes** | Kernel-space; `Noise_IKpsk2`, Curve25519, ChaCha20-Poly1305; `AllowedIPs` ACL+routing |
-| **OpenVPN** | IP + UDP/TCP (`1194`) + TLS | ~45–69 bytes | Userspace daemon via `/dev/net/tun`; X.509 PKI + TLS control channel |
-| **IPsec (IKEv2+ESP)** | IP + ESP (`50`) or UDP `4500` (NAT-T) | ~56–73 bytes | IKEv2 (`UDP 500/4500`, e.g., `strongSwan`) negotiates SAs; kernel **XFRM** encrypts ESP |
+| **GRE** | IP (`20B`, proto `47`) + GRE (`4B`) | **24 bytes** | Stateless; supports multicast/routing protocols (OSPF over GRE); **unencrypted** |
+| **VXLAN** | IP (`20B`) + UDP (`8B`, `4789`) + VXLAN (`8B`) + Inner Eth (`14B`) | **50 bytes** | 24-bit VNI; encapsulates L2 frames over L3; requires underlay MTU $\ge 1550$ |
+| **WireGuard** | IP (`20B`) + UDP (`8B`) + WG (`32B` + AEAD tag + pad) | **60–80 bytes** | Kernel-space; `Noise_IKpsk2`, Curve25519, ChaCha20-Poly1305; `AllowedIPs` ACL+routing |
+| **OpenVPN** | IP (`20B`) + UDP/TCP (`8/20B`, `1194`) + TLS/HMAC/IV | **~45–69 bytes** | Userspace daemon via `/dev/net/tun`; X.509 PKI + TLS control channel |
+| **IPsec (IKEv2+ESP)** | IP (`20B`) + [UDP `4500` NAT-T (`8B`)] + ESP (`8B`+IV+ICV+pad) | **~56–73 bytes** | IKEv2 (`UDP 500/4500`, e.g., `strongSwan`) negotiates SAs; kernel **XFRM** encrypts ESP |
 
 ### Dynamic Routing: OSPF vs. BGP
 ```mermaid
@@ -90,22 +96,31 @@ flowchart LR
 ```
 
 - **OSPF (RFC 2328, IP Protocol `89`):**
-  - **Link-State:** Every router in an Area maintains an identical **LSDB** and runs **Dijkstra SPF** independently.
-  - **Areas:** Hierarchical design; **Area 0 (Backbone)** must connect all non-backbone areas via **ABRs** (Area Border Routers).
+  - **Link-State & Dijkstra SPF:** Every router in an Area floods **LSAs** to build an identical **LSDB** (graph of routers and link costs, where $\text{Cost} = \text{Reference BW} / \text{Interface BW}$). Each router independently runs **Dijkstra's Shortest Path First (SPF)** algorithm on that LSDB to compute a loop-free shortest-path tree rooted at itself.
+  - **Areas:** Hierarchical design; **Area 0 (Backbone)** must connect all non-backbone areas via **ABRs** (Area Border Routers) to prevent inter-area loops.
   - **Key LSAs:** Type 1 (Router), Type 2 (Network, from DR), Type 3 (Summary, ABR), Type 5 (AS-External, ASBR).
-  - **Adjacency States:** `Down -> Init -> 2-Way (DR/BDR election on broadcast) -> ExStart -> Exchange -> Loading -> Full`. **Both sides must agree on Area ID, Subnet Mask, Hello/Dead timers, Authentication, and Interface MTU!**
+  - **Adjacency States:** `Down -> Init -> 2-Way (DR/BDR election on broadcast) -> ExStart -> Exchange -> Loading -> Full`. **Critical Rule:** Both sides must agree on **Area ID, Subnet Mask, Hello/Dead timers, Authentication, and Interface MTU** (MTU mismatch stalls in `ExStart`!).
 - **BGP-4 (RFC 4271, TCP Port `179`):**
-  - **Path-Vector:** Advertises prefixes with an ordered `AS_PATH` (loop prevention: reject if own ASN appears in `AS_PATH`).
-  - **eBGP vs. iBGP:** eBGP peers are in *different* ASNs (default TTL `1`, updates `NEXT_HOP` and prepends ASN); iBGP peers are in the *same* ASN (requires full mesh or Route Reflectors because iBGP does not re-advertise iBGP-learned routes to other iBGP peers).
-  - **BGP Best-Path Selection Order (Top Steps):** Highest `Weight` (local) $\to$ Highest `LOCAL_PREF` (outbound preference across AS) $\to$ Locally originated $\to$ Shortest `AS_PATH` $\to$ Lowest `ORIGIN` (`IGP < EGP < ?`) $\to$ Lowest `MED` (inbound hint) $\to$ `eBGP` over `iBGP` $\to$ Lowest IGP cost to `NEXT_HOP` $\to$ Lowest Router ID.
+  - **Path-Vector:** Advertises prefixes with an ordered `AS_PATH` (loop prevention: a router rejects any update containing its own ASN in `AS_PATH`).
+  - **eBGP vs. iBGP:** **eBGP** peers are in *different* ASNs (default TTL `1`, updates `NEXT_HOP` to self and prepends ASN); **iBGP** peers are in the *same* ASN (requires full mesh or **Route Reflectors** because iBGP split-horizon forbids re-advertising iBGP-learned routes to other iBGP peers).
+  - **BGP Best-Path Selection Order:**
+    1. Highest `Weight` (Cisco/FRR local-only)
+    2. Highest `LOCAL_PREF` (outbound preference across entire AS)
+    3. Locally originated (`network` / `redistribute`)
+    4. Shortest `AS_PATH`
+    5. Lowest `ORIGIN` (`IGP < EGP < Incomplete`)
+    6. Lowest `MED` (Multi-Exit Discriminator, inbound hint)
+    7. `eBGP` over `iBGP`
+    8. Lowest IGP cost to `NEXT_HOP`
+    9. Lowest Router ID (tie-breaker)
 
 ---
 
 ## 4. Architecture
 
 ### Linux VLAN-Aware Bridge vs. Legacy Subinterfaces
-- **Legacy (`eth0.10` + `br10`):** Requires a separate kernel bridge per VLAN—scales poorly.
-- **Modern VLAN-Aware Bridge (`br0` with `vlan_filtering 1`):** A single Linux bridge acts like a managed L2 switch: ports are assigned `PVID` (`untagged`) for access or `tagged` VLAN lists for trunks, with optional `SVI` (`vlan10` interface on `br0`) for L3 routing.
+- **Legacy (`eth0.10` + `br10`):** Requires a separate kernel bridge per VLAN—scales poorly when managing dozens of VLANs.
+- **Modern VLAN-Aware Bridge (`br0` with `vlan_filtering 1`):** A single Linux bridge acts like a managed L2 switch: ports are assigned `PVID` (`untagged`) for access or `tagged` VLAN lists for trunks, with optional `SVI` (`br0.10` interface on `br0`) for L3 routing.
 
 ### Cloud & Hybrid Networking Architecture
 Cloud VPCs (AWS/GCP/Azure) implement **software-defined VXLAN/Geneve overlays** over physical datacenter underlays. Hybrid connectivity combines **BGP over IPsec VPNs** (for encrypted Internet backup) with dedicated circuits (**AWS Direct Connect / Azure ExpressRoute**) terminating on customer BGP routers or **Transit Gateways**.
@@ -114,9 +129,10 @@ Cloud VPCs (AWS/GCP/Azure) implement **software-defined VXLAN/Geneve overlays** 
 
 ## 5. Internal Mechanisms
 
-- **WireGuard Cryptokey Routing:** Every peer is bound to a `PublicKey` and an `AllowedIPs` list.
-  - *Outbound:* Kernel routing table directs packet to `wg0` $\to$ WireGuard looks up `Dst IP` in `AllowedIPs` trie to select the peer's `PublicKey` and `Endpoint`.
-  - *Inbound:* WireGuard decrypts packet using sender's `PublicKey` $\to$ verifies `Src IP` is inside *that peer's* `AllowedIPs` (built-in anti-spoofing!). If not, packet is silently dropped.
+- **WireGuard Cryptokey Routing (Deep Mechanism):**
+  Every peer is bound to a `PublicKey` and an `AllowedIPs` list inside a kernel LPM trie attached to `wg0`:
+  - *Outbound:* Kernel `ip route` directs a packet for `192.168.50.10` to `wg0` $\to$ WireGuard looks up `Dst IP` (`192.168.50.10`) in its `AllowedIPs` trie $\to$ selects the single peer whose `AllowedIPs` matches longest, encrypts with that peer's `PublicKey`, and sends UDP to that peer's `Endpoint`.
+  - *Inbound:* WireGuard decrypts the UDP packet using the sender's `PublicKey` $\to$ verifies that the inner packet's `Src IP` is inside *that exact peer's* `AllowedIPs` (built-in cryptographic anti-spoofing!). If not, the packet is silently dropped.
 - **Linux IPsec XFRM:** Userspace (`strongSwan` `charon`) speaks IKEv2 over UDP 500/4500, then installs **Security Policies (SP)** and **Security Associations (SA)** into kernel XFRM (`ip xfrm state` / `ip xfrm policy`). Data-plane encryption runs entirely in kernel space.
 
 ---
@@ -133,68 +149,183 @@ Cloud VPCs (AWS/GCP/Azure) implement **software-defined VXLAN/Geneve overlays** 
 
 ## 7. Command-Line Interface
 
-### Tool 1: `bridge` (`iproute2`)
-1. **Binary identity:** `/usr/sbin/bridge`, package `iproute2`.
-2. **Purpose & problem solved:** Inspects and configures Linux bridge forwarding databases (FDB), VLAN filtering tables, and STP port states.
-3. **Syntax grammar:** `bridge [OPTIONS] { link | fdb | mdb | vlan } { show | add | del | set } ...`.
-4. **Options & modifiers:**
-   - `bridge vlan show`: Displays allowed VLANs, `PVID`, and `Egress Untagged` flags per bridge port.
-   - `bridge fdb show`: Displays learned MAC-to-port mappings (plus VXLAN remote VTEP mappings).
-   - `-j` / `-c`: JSON / colorized output.
-5. **Input:** CLI arguments; Netlink `PF_BRIDGE`.
-6. **Output:** Tabular port/VLAN/MAC tables to `stdout`.
-7. **Side effects:** Ephemeral kernel bridge table mutations.
-8. **Permissions:** `show` is unprivileged; `add`/`del`/`set` require `CAP_NET_ADMIN`.
-9. **Exit status:** `0` success; non-zero on Netlink/syntax error.
-10. **Verification:** `bridge vlan show`, `bridge fdb show br br0`, `bridge link show`.
-11. **Error diagnosis:** `RTNETLINK answers: Operation not supported` (attempted `bridge vlan` on a bridge with `vlan_filtering 0`).
-12. **Discovery:** `bridge help`, `man 8 bridge`.
-13. **Distribution/version notes:** Identical across Debian 12 and RHEL 9.
+### Quick Reference (13-Dimension Summary)
 
-### Tool 2: `wg` (`wireguard-tools`)
-1. **Binary identity:** `/usr/bin/wg` (and `/usr/bin/wg-quick` wrapper), package `wireguard-tools`.
-2. **Purpose & problem solved:** Configures and inspects WireGuard kernel interfaces, cryptographic keys, endpoints, and peer transfer stats.
-3. **Syntax grammar:** `wg { show | showconf | set | setconf | genkey | pubkey | genpsk } [INTERFACE] ...`.
-4. **Options & modifiers:**
-   - `wg show`: Displays public keys, listening port, peer endpoints, `allowed ips`, `latest handshake`, and `transfer` bytes.
-   - `wg genkey | tee privatekey | wg pubkey > publickey`: Generates Curve25519 keypair.
-   - `wg syncconf <if> <(wg-quick strip <if>)`: Hot-reloads peers without dropping existing sessions.
-5. **Input:** CLI arguments, `stdin` (for `pubkey`), or stripped config files.
-6. **Output:** Key material or live peer status to `stdout`.
-7. **Side effects:** Modifies kernel WireGuard interface state via Generic Netlink (`wireguard` family).
-8. **Permissions:** `root` / `CAP_NET_ADMIN` required for `show` (hides private key unless `show private-key`) and `set`.
-9. **Exit status:** `0` success; `1` on Netlink/key format error.
-10. **Verification:** `wg show` (`latest handshake: X seconds ago` confirms bidirectional crypto success!).
-11. **Error diagnosis:** Missing `latest handshake` = UDP blocked, wrong public key, or wrong endpoint IP/port. Handshake succeeds but no traffic = `AllowedIPs` or `ip route` mismatch.
-12. **Discovery:** `wg --help`, `man 8 wg`, `man 8 wg-quick`.
-13. **Distribution/version notes:** Built into Linux kernel $\ge 5.6$ (both Debian 12 and RHEL 9); RHEL 9 ships `wireguard-tools` via EPEL/BaseOS depending on minor release.
+1. **`bridge` (`/usr/sbin/bridge`, `iproute2`):** Manages Linux bridge FDB (`bridge fdb show`), VLAN filtering (`bridge vlan show`), and STP port states via `PF_BRIDGE` Netlink. Unprivileged `show`; `CAP_NET_ADMIN` for `add`/`del`/`set`. Error: `Operation not supported` when `vlan_filtering 0`. (`man 8 bridge`).
+2. **`wg` (`/usr/bin/wg`, `wireguard-tools`):** Configures/inspects kernel WireGuard interfaces (`wg show`, `genkey`, `pubkey`, `syncconf`) via Generic Netlink. Requires `CAP_NET_ADMIN`. Exit `0` success, `1` error. (`man 8 wg`).
+3. **`openvpn` (`/usr/sbin/openvpn`, `openvpn`):** Userspace TLS VPN daemon creating `tun`/`tap` via `/dev/net/tun`. Flags: `--config`, `--dev tun|tap`, `--proto udp|tcp`, `--verb N`, `--genkey`. Requires `CAP_NET_ADMIN` (drops to `nobody`). (`man 8 openvpn`).
 
-### Tool 3: `openvpn`
-1. **Binary identity:** `/usr/sbin/openvpn`, package `openvpn`.
-2. **Purpose & problem solved:** Userspace TLS-based VPN daemon supporting `TUN` (routed L3) and `TAP` (bridged L2) over UDP or TCP.
-3. **Syntax grammar:** `openvpn --config <file.conf> [OPTIONS]`.
-4. **Options & modifiers:**
-   - `--dev tun|tap`: Tunnel mode.
-   - `--proto udp|tcp`: Transport protocol (prefer `udp` to avoid TCP-over-TCP meltdown).
-   - `--verb N`: Log verbosity (`3` normal, `4–6` debug).
-   - `--genkey secret <file>`: Generate `tls-auth` / `tls-crypt` static key.
-5. **Input:** Config file (`--config`) + X.509 certs/keys.
-6. **Output:** Logs to `stdout`/syslog/`journald`; creates `tun0`/`tap0` via `/dev/net/tun`.
-7. **Side effects:** Opens `/dev/net/tun`, binds UDP/TCP socket, pushes routes/DNS.
-8. **Permissions:** `root` (or `CAP_NET_ADMIN`) to create `tun` and modify routes; drops privileges via `user nobody` / `group nogroup` after init.
-9. **Exit status:** `0` clean shutdown; `1` fatal config/TLS/socket error.
-10. **Verification:** `journalctl -u openvpn-server@server`, `ip addr show dev tun0`, `Initialization Sequence Completed` in logs.
-11. **Error diagnosis:** `TLS Error: TLS key negotiation failed` (firewall blocking UDP 1194, clock skew > cert validity, or `tls-crypt` key mismatch).
-12. **Discovery:** `openvpn --help`, `man 8 openvpn`.
-13. **Distribution/version notes:** Debian uses `openvpn-server@<name>.service` reading `/etc/openvpn/server/<name>.conf`; RHEL uses EPEL `openvpn` with identical systemd unit conventions.
+---
+
+### Full 10-Part Command Pedagogy: `bridge`
+
+#### A. Problem & Motivation
+Legacy `brctl` (`bridge-utils`) could not configure 802.1Q VLAN filtering on a single bridge, nor inspect VXLAN remote VTEP forwarding entries. `bridge` (part of `iproute2`) speaks `PF_BRIDGE` Netlink to manage access ports (`pvid untagged`), trunk ports (`tagged`), and MAC FDB tables.
+
+#### B. Command Identity
+- **Binary:** `/usr/sbin/bridge`
+- **Package:** `iproute2` (Debian/Ubuntu), `iproute` (RHEL)
+- **Subsystem:** `RTNETLINK` (`PF_BRIDGE`)
+
+#### C. Syntax Grammar
+```text
+bridge [ -j | -p | -c ] { vlan | fdb | link | mdb } { show | add | del | set } dev DEV [ vid VID ] [ pvid ] [ untagged ] [ self ]
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+Command:
+```bash
+sudo bridge vlan add dev br-va vid 10 pvid untagged
+```
+- `sudo`: `CAP_NET_ADMIN` required to mutate bridge VLAN table.
+- `bridge vlan add`: Adds a VLAN membership entry on a bridge port.
+- `dev br-va`: The bridge slave port (e.g., `veth` or `eth1`).
+- `vid 10`: Assigns VLAN ID `10`.
+- `pvid`: Marks VLAN `10` as the **Port VLAN ID** (untagged *ingress* frames arriving from the host/namespace are tagged with VLAN 10 on entry to `br0`).
+- `untagged`: Strips the 802.1Q tag on *egress* toward the host/namespace—making `br-va` a standard **access port**!
+
+#### E. Engineering Decision Analysis
+- **Always remove default VLAN 1 (`bridge vlan del dev <port> vid 1`)** on access/trunk ports unless explicitly needed, to prevent unintended VLAN 1 leakage.
+- **Bridge SVI (`self` keyword):** When adding an L3 VLAN interface on the bridge itself (`ip link add link br0 name br0.10 type vlan id 10`), you must run `sudo bridge vlan add dev br0 vid 10 self` so the bridge *CPU port* allows VLAN 10!
+
+#### F. Input / Output Semantics
+- `bridge vlan show` prints port name and `VLAN ID` flags (`PVID`, `Egress Untagged`).
+
+#### G. Reproducible Execution & Observation
+```bash
+$ bridge vlan show
+port              vlan-id
+br-va             10 PVID Egress Untagged
+eth2              10
+                  20
+```
+*(Here `br-va` is an access port in VLAN 10, and `eth2` is a trunk carrying tagged VLANs 10 and 20.)*
+
+#### H. Variations & Counterexamples
+- **Inspect learned MACs:** `bridge fdb show br br0`
+- **Counterexample (Forgetting `vlan_filtering 1`):** Running `bridge vlan add` on a bridge created without `vlan_filtering 1` fails with `RTNETLINK answers: Operation not supported`.
+
+#### I. Verification & Troubleshooting
+- Verify `cat /sys/class/net/br0/bridge/vlan_filtering` returns `1`.
+
+#### J. Discovery & Transfer
+- `man 8 bridge`, `bridge vlan help`.
+
+---
+
+### Full 10-Part Command Pedagogy: `wg`
+
+#### A. Problem & Motivation
+Traditional VPNs (IPsec/OpenVPN) require heavy userspace daemons, X.509 CAs, and complex negotiation state machines. `wg` configures WireGuard's in-kernel cryptographic state machine—showing live handshake timestamps, transfer bytes, and `AllowedIPs` without touching disk.
+
+#### B. Command Identity
+- **Binary:** `/usr/bin/wg` (and `/usr/bin/wg-quick` bash wrapper)
+- **Package:** `wireguard-tools`
+- **Subsystem:** Generic Netlink (`wireguard` family, Linux kernel $\ge 5.6$)
+
+#### C. Syntax Grammar
+```text
+wg { show [ IFACE ] | set IFACE [ listen-port PORT ] [ private-key FILE ] [ peer PUBKEY [ allowed-ips CIDR,... ] [ endpoint IP:PORT ] [ persistent-keepalive SEC ] ] | syncconf IFACE FILE | genkey | pubkey }
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+Command:
+```bash
+sudo wg syncconf wg0 <(wg-quick strip wg0)
+```
+- `sudo`: `CAP_NET_ADMIN` required.
+- `wg syncconf wg0`: Hot-reloads peers/keys on live interface `wg0` **without tearing down the interface or dropping active TCP sessions** (unlike `wg-quick down/up`).
+- `<(wg-quick strip wg0)`: Bash process substitution that runs `wg-quick strip wg0` to remove `Address=`, `DNS=`, `PostUp=` directives (which `wg` kernel Netlink does not understand) and passes pure `[Interface]`/`[Peer]` config to `wg syncconf`.
+
+#### E. Engineering Decision Analysis
+- **`wg` vs `wg-quick`:** `wg` only configures keys, ports, endpoints, and `AllowedIPs`—it does *not* assign IP addresses (`ip addr`) or kernel routes (`ip route`). `wg-quick` is a convenience wrapper that runs `ip addr add` and `ip route add` for every `AllowedIPs` entry.
+- **NAT Traversal:** Set `persistent-keepalive 25` on peers behind stateful NAT/firewalls so they send a tiny authenticated keepalive every 25 seconds to keep NAT mappings open.
+
+#### F. Input / Output Semantics
+- `wg show` hides `private key` (`(hidden)`) by default, showing `public key`, `listening port`, `peer`, `endpoint`, `allowed ips`, `latest handshake`, and `transfer: X MiB received, Y MiB sent`.
+
+#### G. Reproducible Execution & Observation
+```bash
+$ sudo wg show wg0
+interface: wg0
+  public key: xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=
+  private key: (hidden)
+  listening port: 51820
+
+peer: 2n3P...k9Q=
+  endpoint: 203.0.113.10:51820
+  allowed ips: 10.200.0.2/32, 192.168.50.0/24
+  latest handshake: 14 seconds ago
+  transfer: 1.42 MiB received, 3.18 MiB sent
+```
+
+#### H. Variations & Counterexamples
+- **Generate keypair safely (`umask 077`):** `wg genkey | tee privatekey | wg pubkey > publickey`
+- **Counterexample (No Handshake):** Note that WireGuard is **silent** until traffic is sent! If `latest handshake` is missing, send a `ping` across the tunnel first; if it still fails, check UDP 51820 firewall and mismatched public keys.
+
+#### I. Verification & Troubleshooting
+- `latest handshake: < 2 minutes ago` proves bidirectional UDP reachability and valid Curve25519 keys.
+
+#### J. Discovery & Transfer
+- `man 8 wg`, `man 8 wg-quick`.
+
+---
+
+### Full 10-Part Command Pedagogy: `openvpn`
+
+#### A. Problem & Motivation
+While WireGuard is ideal for UDP-capable site-to-site and modern client VPNs, restrictive corporate firewalls often block all UDP except DNS (53) and allow only TCP 443. OpenVPN provides a mature userspace TLS VPN supporting both UDP and TCP (`--proto tcp`), X.509 certificate revocation (CRL), and dynamic `push` of routes/DNS to clients.
+
+#### B. Command Identity
+- **Binary:** `/usr/sbin/openvpn`
+- **Package:** `openvpn`
+- **Subsystem:** `/dev/net/tun` character device + OpenSSL/mbedTLS
+
+#### C. Syntax Grammar
+```text
+openvpn --config FILE [ --dev tun|tap ] [ --proto udp|tcp ] [ --verb N ] [ --genkey secret FILE ]
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+Command:
+```bash
+sudo openvpn --config /etc/openvpn/server/server.conf --verb 4
+```
+- `sudo`: Needed to open `/dev/net/tun`, bind ports, and add kernel routes.
+- `--config /etc/openvpn/server/server.conf`: Reads directives from the configuration file.
+- `--verb 4`: Temporarily overrides log verbosity to level 4 (shows TLS handshake and pushed options for debugging; normal production is `3`).
+
+#### E. Engineering Decision Analysis
+- **Always prefer `--proto udp` over `--proto tcp`:** Tunneling TCP inside a TCP VPN causes **TCP-over-TCP meltdown** (both inner and outer TCP stacks retransmit and back off exponentially on packet loss). Only use `--proto tcp --port 443` as a fallback behind strict corporate proxies.
+- **`--dev tun` (L3 routed) vs `--dev tap` (L2 bridged):** Always use `tun` unless you specifically need L2 broadcast/non-IP protocols across the VPN.
+
+#### F. Input / Output Semantics
+- Outputs initialization, TLS negotiation, and `Initialization Sequence Completed` to `stdout` / `journald`.
+
+#### G. Reproducible Execution & Observation
+```bash
+$ journalctl -u openvpn-server@server -n 5 --no-pager
+... Initialization Sequence Completed
+```
+
+#### H. Variations & Counterexamples
+- **Generate `tls-crypt` static key:** `openvpn --genkey secret /etc/openvpn/server/ta.key`
+- **Counterexample (Clock Skew):** If server or client system clock is off by > certificate validity or replay window, OpenVPN fails with `TLS Error: TLS key negotiation failed to occur within 60 seconds`.
+
+#### I. Verification & Troubleshooting
+- Verify `ip addr show dev tun0` exists and `ss -ulnp | grep 1194` shows OpenVPN listening.
+
+#### J. Discovery & Transfer
+- `man 8 openvpn`.
 
 ---
 
 ## 8. Configuration Language
 
-### 1. WireGuard `wg-quick` INI (`/etc/wireguard/wg0.conf`, `mode 0600`)
-- **Parser:** `wg-quick` bash wrapper strips `Address`, `DNS`, `PostUp`/`PostDown` (executed via `ip`/`resolvconf`) and passes `[Interface]`/`[Peer]` crypto keys to `wg setconf`.
+### 1. WireGuard `wg-quick` INI (`/etc/wireguard/wg0.conf`, `mode 0600`) — Character & Semantic Level
+
 ```ini
+# /etc/wireguard/wg0.conf (chmod 600!)
 [Interface]
 PrivateKey = <base64_32B_key>
 Address = 10.200.0.1/24
@@ -207,9 +338,45 @@ Endpoint = 203.0.113.10:51820
 PersistentKeepalive = 25
 ```
 
-### 2. FRRouting (`frr.conf` / `vtysh`) for OSPF & BGP
-- **Parser:** `frr` unified daemon (`bgpd`, `ospfd`, `zebra`); interactive Cisco-like CLI (`vtysh`) writes `/etc/frr/frr.conf`.
-- **Syntax:** Indented hierarchical stanzas (`router ospf`, `router bgp 65001`), `!` comments.
+- **Character-level lexical rules:**
+  - `[Interface]` and `[Peer]`: Square-bracket INI section headers (`[Interface]` appears once; `[Peer]` repeats per peer).
+  - `=` : Key-value separator (spaces around `=` are standard and trimmed).
+  - `/` : Mandatory CIDR prefix separator in `Address` and `AllowedIPs` (`10.200.0.2/32`).
+  - `,` : Comma-separated list delimiter for multiple CIDRs in `AllowedIPs` (`10.200.0.2/32, 192.168.50.0/24`).
+  - `:` : Separates IP/hostname from UDP port in `Endpoint` (`203.0.113.10:51820`, or `[2001:db8::1]:51820` for IPv6).
+  - `#` : Comment character.
+- **Deep Semantic Level (`AllowedIPs` vs `ip route`):**
+  - `AllowedIPs` is **NOT** just a firewall ACL—it simultaneously programs **two** distinct tables:
+    1. **WireGuard's internal Cryptokey Routing table** (used by the kernel `wireguard` module to map `Dst IP -> Peer PublicKey` outbound and `Src IP -> Peer PublicKey` inbound).
+    2. **The Linux kernel `main` routing table** (programmed by `wg-quick` via `ip route add 192.168.50.0/24 dev wg0`).
+  - **Consequence:** Putting `0.0.0.0/0` in `AllowedIPs` tells `wg-quick` to set up a policy-routed default gateway (`fwmark` + `ip rule`) sending *all* Internet traffic through `wg0`—if you only want split-tunneling, list only the remote subnets!
+
+### 2. OpenVPN Server Configuration (`/etc/openvpn/server/server.conf`) — Character & Semantic Level
+```text
+# /etc/openvpn/server/server.conf
+port 1194
+proto udp
+dev tun
+ca ca.crt
+cert server.crt
+key server.key
+dh none
+tls-crypt ta.key
+server 10.8.0.0 255.255.255.0
+push "route 192.168.50.0 255.255.255.0"
+keepalive 10 120
+user nobody
+group nogroup
+persist-key
+persist-tun
+```
+- **Character-level lexical rules:**
+  - **Space-delimited** directives (no `=` sign!): `directive arg1 arg2`.
+  - `#` or `;`: Comment characters.
+  - `"..."`: Double quotes group multi-word arguments inside `push "route 192.168.50.0 255.255.255.0"`.
+- **Semantic behavior:** `server 10.8.0.0 255.255.255.0` is a **macro directive** that automatically expands into `mode server`, `tls-server`, `ifconfig 10.8.0.1 10.8.0.2`, `ifconfig-pool 10.8.0.4 10.8.0.251`, and `route 10.8.0.0 255.255.255.0`. `dh none` disables legacy Diffie-Hellman in favor of ECDHE.
+
+### 3. FRRouting (`frr.conf` / `vtysh`) for OSPF & BGP
 ```text
 router ospf
  ospf router-id 10.255.0.1
@@ -223,40 +390,49 @@ router bgp 65001
   network 203.0.113.0/24
  exit-address-family
 ```
+- **Character-level:** `!` is the stanza separator/comment; 1-space/2-space indentation denotes sub-contexts (`address-family` closed by `exit-address-family`).
 
 ---
 
 ## 9. Installation and Implementation
 
 - **Debian / Ubuntu:**
-  - `sudo apt install iproute2 wireguard-tools openvpn frr`
+  - `sudo apt update && sudo apt install -y iproute2 wireguard-tools openvpn frr`
   - Enable daemons in `/etc/frr/daemons` (`ospfd=yes`, `bgpd=yes`), then `sudo systemctl restart frr`.
-  - WireGuard systemd: `sudo systemctl enable --now wg-quick@wg0`.
+  - WireGuard systemd: `sudo chmod 600 /etc/wireguard/wg0.conf && sudo systemctl enable --now wg-quick@wg0`.
 - **RHEL / Rocky / AlmaLinux:**
-  - `sudo dnf install iproute frr` (and `epel-release` $\to$ `wireguard-tools openvpn`).
-  - Note **SELinux** on RHEL: OpenVPN certs should live in `/etc/openvpn/` (`openvpn_etc_t`) or run `restorecon -Rv /etc/openvpn`.
+  - `sudo dnf install -y iproute frr` (and `epel-release` $\to$ `wireguard-tools openvpn`).
+  - Note **SELinux** on RHEL: OpenVPN certs should live in `/etc/openvpn/` (`openvpn_etc_t`) or run `sudo restorecon -Rv /etc/openvpn`.
 
 ---
 
-## 10. Verification
+## 10. Verification and Validation
 
-| Technology | Command | Healthy Indicator |
-| :--- | :--- | :--- |
-| **802.1Q / Bridge** | `bridge vlan show` | Expected VIDs listed (`PVID Egress Untagged` on access, tagged on trunk) |
-| **LACP Bond** | `cat /proc/net/bonding/bond0` | `MII Status: up`, `Partner Oper Key` non-zero, all slaves `up` |
-| **WireGuard** | `sudo wg show` | `latest handshake: < 2 minutes ago`, `transfer` counters incrementing |
-| **OSPF** | `sudo vtysh -c "show ip ospf neighbor"` | State `Full/DR` or `Full/BDR` or `Full/-` (point-to-point) |
-| **BGP** | `sudo vtysh -c "show bgp summary"` | State shows received prefix count (e.g., `10`), **not** `Active` or `Connect` |
+| Technology | Command | Healthy Indicator (Validation Criteria) | Failure Indicator |
+| :--- | :--- | :--- | :--- |
+| **802.1Q / Bridge** | `bridge vlan show` | Expected VIDs listed (`PVID Egress Untagged` on access, tagged on trunk) | Missing VID or `vlan_filtering 0` |
+| **LACP Bond** | `cat /proc/net/bonding/bond0` | `MII Status: up`, `Partner Oper Key` non-zero, all slaves `up` | `Partner Mac Address: 00:00:00:00:00:00` |
+| **WireGuard** | `sudo wg show` | `latest handshake: < 2 minutes ago`, `transfer` counters incrementing | No `latest handshake` or `0 B received` |
+| **OSPF** | `sudo vtysh -c "show ip ospf neighbor"` | State `Full/DR` or `Full/BDR` or `Full/-` (point-to-point) | Stuck in `Init`, `2-Way`, or `ExStart` |
+| **BGP** | `sudo vtysh -c "show bgp summary"` | State shows received prefix count (e.g., `10`) | Stuck in `Active`, `Connect`, or `Idle` |
 
 ---
 
 ## 11. Troubleshooting
 
-1. **VLAN Traffic Dropped on Trunk:** Verify both switch and Linux `bridge vlan` agree on tagged vs. native/PVID VLANs, and check underlay MTU if packets > 1496 bytes drop.
-2. **LACP Bond Stuck in Fallback / Single Link:** Check `/proc/net/bonding/bond0`—if `Partner Mac Address` is `00:00:00:00:00:00`, the switch port is not configured for LACP (`mode active`).
-3. **WireGuard Handshake Works, No Ping:** Check `AllowedIPs` on *both* sides (must include the remote tunnel IP and routed subnets), verify `ip route` points the subnet to `wg0`, and check `ip_forward=1` if routing through a gateway.
-4. **OSPF Stuck in `ExStart` / `Exchange`:** Classic **MTU mismatch** between OSPF neighbors! Both interfaces must have identical MTU (or `ip ospf mtu-ignore` as temporary workaround).
-5. **BGP Stuck in `Active` / `Idle`:** Verify TCP 179 reachability (`nc -zv <peer> 179`), matching ASN (`remote-as`), and `ebgp-multihop` if eBGP peers are not directly connected.
+### 10-Step Structured Engineering Diagnostic Method (Overlays, VPNs & Dynamic Routing)
+1. **Define the Symptom:** Is the **underlay** broken (no UDP/TCP reachability) or is the **overlay/control plane** misconfigured?
+2. **Verify Underlay Connectivity First:** `ping -n <peer_underlay_ip>` and `nc -zv <peer> 179` (for BGP). Never debug an overlay on a broken underlay!
+3. **Check 802.1Q / Bridge VLANs:** `bridge vlan show` — ensure switch and Linux agree on tagged vs. PVID untagged VLANs, and check `vlan_filtering`.
+4. **Check LACP Partner State:** `cat /proc/net/bonding/bond0` — if `Partner Mac` is all-zeros, switch port lacks LACP `mode active`.
+5. **Diagnose WireGuard Handshake vs. Routing:**
+   - Missing `latest handshake` $\to$ UDP 51820 blocked, wrong `PublicKey`, or wrong `Endpoint`.
+   - Handshake succeeds, ping fails $\to$ `AllowedIPs` missing target IP on *either* side, or `ip route` missing `dev wg0`, or `ip_forward=0`.
+6. **Diagnose OpenVPN TLS Failures:** `journalctl -u openvpn-server@server` — check `tls-crypt` key match, clock skew, and firewall on UDP 1194.
+7. **Diagnose OSPF Stuck in `ExStart` / `Exchange`:** Classic **MTU mismatch** between OSPF neighbors! Verify `ip link` MTU matches on both sides.
+8. **Diagnose OSPF Stuck in `Init` / `2-Way`:** Area ID mismatch, subnet mask mismatch, Hello/Dead timer mismatch, or multicast `224.0.0.5` blocked.
+9. **Diagnose BGP Stuck in `Active` / `Idle`:** Verify TCP 179 reachability, matching `remote-as`, and `ebgp-multihop` if peers are not directly connected.
+10. **Remediate & Validate:** Fix MTU/keys/ASN/routes and re-verify `wg show`, `show ip ospf neighbor`, or `show bgp summary`.
 
 ---
 
@@ -265,7 +441,7 @@ router bgp 65001
 - **VLAN Hopping:** Disable unused switch ports, never use VLAN 1 as native/user VLAN, and explicitly tag native VLANs on trunks.
 - **VPN Hardening:**
   - WireGuard: `chmod 600 /etc/wireguard/*.conf`, use `PresharedKey` for post-quantum symmetric resistance.
-  - OpenVPN: Enforce `tls-crypt` (encrypts + authenticates control channel) and TLS 1.3 (`tls-version-min 1.2`).
+  - OpenVPN: Enforce `tls-crypt` (encrypts + authenticates control channel) and TLS 1.2/1.3 (`tls-version-min 1.2`).
 - **Dynamic Routing Security:**
   - **OSPF:** Authenticate adjacencies (`ip ospf message-digest-key` / SHA-256).
   - **BGP:** Always apply **prefix-lists** (inbound/outbound max-prefix limits), **TTL Security (GTSM, RFC 5082)**, and **RPKI ROA validation** to prevent route hijacks and leaks.
@@ -280,9 +456,9 @@ router bgp 65001
 
 ---
 
-## 14. Laboratory: VLAN-Aware Bridge + WireGuard Tunnel with Fault Injection
+## 14. Practical Laboratories: VLAN-Aware Bridge + WireGuard Tunnel with Fault Injection
 
-1. **Learning Objective:** Build a VLAN-aware Linux bridge (`br0`) connecting two namespaces on VLAN 10, and interconnect two router namespaces via a WireGuard tunnel, then inject VLAN tag and `AllowedIPs` faults.
+1. **Learning Objective:** Build a VLAN-aware Linux bridge (`br0`) connecting a namespace on VLAN 10, interconnect two namespaces via WireGuard, and inject `AllowedIPs` Cryptokey Routing faults.
 2. **Required Knowledge:** D1–D4, `bridge`, `wg`.
 3. **Required Environment:** Linux host with `iproute2`, `wireguard-tools`, `wireguard` kernel module.
 4. **Topology:**

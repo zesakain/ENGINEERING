@@ -8,56 +8,74 @@
 
 ## 1. Introduction and Problem Definition
 
-Monitoring tells you *that* a system is slow or down; **Performance Engineering** explains *which* hardware or kernel subsystem is saturated, and **Site Reliability Engineering (SRE)** governs *how much* unreliability a business can tolerate before shipping features must pause in favor of reliability work.
+### The Diagnosis and Reliability Gap
+Observability (K1) tells you *that* a service is slow or violating its error budget; **Performance Engineering** isolates *which* hardware, kernel, or lock subsystem is saturated, and **Site Reliability Engineering (SRE)** governs *how much* unreliability a business can tolerate before feature velocity must pause in favor of reliability work.
 
-Without structured methodologies:
-- Engineers tune random `sysctl` parameters without measuring whether CPU, memory bandwidth, disk I/O, or lock contention is the actual bottleneck.
-- Teams aim for "100% uptime," which is economically impossible and prevents all software deployments.
-- High Availability (HA) clusters suffer **split-brain** data corruption during network partitions because quorum and fencing were ignored.
-- Backups exist on paper, but **Disaster Recovery (DR)** fails during a real outage because restores were never tested under realistic RTO/RPO constraints.
+Without structured performance and reliability engineering:
+- **Cargo-cult tuning:** Engineers copy random `sysctl` parameters from blog posts without measuring whether CPU, memory bandwidth, disk I/O, or kernel lock contention is the actual bottleneck.
+- **The 100% uptime fallacy:** Teams aim for "100% availability," which is both physically impossible and operationally paralyzing (every code deploy, kernel patch, and hardware swap introduces risk).
+- **Split-brain data corruption:** High Availability (HA) clusters fail catastrophically during network partitions because quorum and fencing were omitted.
+- **Untested Disaster Recovery (DR):** Backups run daily with exit code `0`, but restores fail during a real outage because RTO/RPO constraints, key dependencies, and data integrity were never tested under realistic conditions.
 
 ---
 
 ## 2. History and Terminology
 
 ### Evolution
-- **1960s–1990s:** Queuing theory (Little's Law, M/M/1 queues) and Unix `vmstat`/`iostat`/`sar` (`sysstat` package) established resource-level performance analysis.
-- **2003–2016:** Google formalized **SRE** ("class of operations problems solved by software engineers"), introducing SLIs, SLOs, error budgets, and blameless postmortems.
+- **1960s–1990s:** Queuing theory (John Little's 1961 proof of $L = \lambda W$, M/M/1 queues) and Unix `vmstat`/`iostat`/`sar` (`sysstat` package) established quantitative resource-level performance analysis.
+- **2003–2016:** Google formalized **SRE** ("what happens when you ask a software engineer to design an operations team"), introducing SLIs, SLOs, error budgets, and blameless postmortems.
 - **2010–2016:** Brendan Gregg popularized the **USE Method** and **Flame Graphs** (`perf` + stack collapsing); Linux kernel **eBPF** (extended Berkeley Packet Filter, Linux 3.18+) transformed safe, dynamic kernel tracing, culminating in `bpftrace` (2018).
 - **2015–Present:** Tom Wilkie introduced the **RED Method** for microservices; Netflix's Chaos Monkey evolved into formal **Chaos Engineering** and **Game Days**.
 
 ### Canonical Vocabulary
-- **USE Method:** *Utilization, Saturation, Errors*—a checklist applied to every **resource** (CPU, RAM, disk, NIC).
+- **USE Method:** *Utilization, Saturation, Errors*—a checklist applied to every **hardware/OS resource** (CPU, RAM, disk, NIC).
 - **RED Method:** *Rate, Errors, Duration*—a checklist applied to every **request-driven service**.
-- **SLI (Service Level Indicator):** A quantitative measure of service behavior (e.g., ratio of HTTP 2xx responses to total requests).
-- **SLO (Service Level Objective):** The target reliability threshold for an SLI over a rolling window (e.g., 99.9% over 30 days).
-- **SLA (Service Level Agreement):** A legal/commercial contract with financial penalties if an SLO (usually looser than the internal SLO) is breached.
+- **SLI (Service Level Indicator):** A quantitative measure of service behavior (e.g., ratio of HTTP 2xx responses to total valid requests).
+- **SLO (Service Level Objective):** The target reliability threshold for an SLI over a rolling window (e.g., `99.9%` over 30 days).
+- **SLA (Service Level Agreement):** A legal/commercial contract with financial penalties if an SLO (typically looser than the internal SLO) is breached.
 - **Error Budget:** $1 - \text{SLO}$ (e.g., $0.1\%$ of 30 days $\approx 43.2\text{ minutes}$ of allowable unavailability).
-- **RTO (Recovery Time Objective):** Maximum tolerable duration of an outage before recovery completes.
+- **RTO (Recovery Time Objective):** Maximum tolerable duration of an outage before service recovery completes.
 - **RPO (Recovery Point Objective):** Maximum tolerable data loss measured in time (e.g., 5 minutes of transactions).
-- **Split-Brain:** A state where two partitioned nodes both believe they are the sole primary/active writer, causing divergent data corruption.
+- **Split-Brain:** A failure state where two partitioned nodes both believe they are the sole primary/active writer, causing divergent data corruption.
 
 ---
 
 ## 3. Fundamentals
 
 ### USE Method vs. RED Method
+These two methodologies are complementary: **RED** diagnoses *user-facing symptoms* at the service boundary; **USE** diagnoses *resource-level causes* inside the host.
 
 | Methodology | Target | Metrics | Primary Question Answered |
 | :--- | :--- | :--- | :--- |
 | **USE** (Gregg) | Infrastructure **Resources** (CPU, RAM, Disk, NIC) | **U**tilization (% busy), **S**aturation (queue length / wait), **E**rrors (hardware/driver drops) | "Is a hardware or OS resource bottlenecking the host?" |
 | **RED** (Wilkie) | Microservices / **Requests** (HTTP, gRPC, Queues) | **R**ate (req/s), **E**rrors (failed req/s), **D**uration (latency histogram: p50, p95, p99) | "Are users experiencing degraded service?" |
 
-### Queuing Theory & Capacity Planning
-By **Little's Law**:
+### Queuing Theory, Little's Law, and Capacity Planning
+**Little's Law** (1961) holds for *any* stable queuing system regardless of arrival distribution:
 $$L = \lambda W$$
-where $L$ is the average number of requests in the system (concurrency), $\lambda$ is the arrival rate, and $W$ is the average response time. As resource utilization $\rho \to 1.0$ (100%), wait time grows non-linearly ($\propto \frac{1}{1 - \rho}$), creating the **"knee of the curve"** around 70–80% utilization. Capacity planning maintains headroom below this knee (e.g., N+1 or N+2 redundancy so losing a node does not push survivors past 80% utilization).
+where $L$ is the average number of requests in the system (concurrency), $\lambda$ is the average arrival rate (req/s), and $W$ is the average time a request spends in the system (latency).
 
-### SLIs, SLOs, and Error Budgets
+For a single-server Markovian queue (**M/M/1**) with service rate $\mu$ (mean service time $S = 1/\mu$) and utilization $\rho = \lambda / \mu$ (for $\rho < 1$):
+$$W = \frac{1}{\mu - \lambda} = \frac{S}{1 - \rho}$$
+
+**Why 70–80% Utilization Is the "Knee of the Curve":**
+- At $\rho = 0.50$ (50% busy): $W = \frac{S}{1 - 0.50} = 2S$ (latency is $2\times$ bare service time).
+- At $\rho = 0.80$ (80% busy): $W = \frac{S}{1 - 0.80} = 5S$.
+- At $\rho = 0.95$ (95% busy): $W = \frac{S}{1 - 0.95} = 20S$ (queues explode asymptotically as $\rho \to 1$).
+
+*Worked Capacity Example:* Suppose a database handles $\lambda = 400\text{ req/s}$ across $N = 2$ replicas ($200\text{ req/s}$ each), and each replica has $\mu = 400\text{ req/s}$ ($\rho = 0.50$). If one replica fails, the survivor absorbs all $400\text{ req/s}$ ($\rho = 1.0 \implies W \to \infty$, total outage). **N+1 / N+2 redundancy** ensures that losing a node keeps surviving nodes below $\rho \le 0.75$.
+
+### SLIs, SLOs, Composite Availability, and Error Budgets
 $$\text{SLI}_{\text{availability}} = \frac{\text{Good Events}}{\text{Valid Events}} \times 100\%$$
-If $\text{SLO} = 99.9\%$ over 30 days ($43{,}200$ minutes):
-- **Error Budget** $= 0.1\% \times 43{,}200 = 43.2\text{ minutes}$ (or $0.1\%$ of total valid requests).
-- **Policy:** While budget remains $> 0$, teams ship features rapidly. When the budget is exhausted, feature releases freeze and engineering prioritizes reliability fixes.
+If $\text{SLO} = 99.9\%$ over 30 days ($43{,}200$ minutes), the **Error Budget** is $0.1\% \times 43{,}200 = 43.2\text{ minutes}$. While budget remains $> 0$, teams ship features rapidly; when exhausted, feature releases freeze until reliability work restores margin.
+
+**Composite Availability Math:**
+- **Serial Dependencies** ($k$ required services in the critical path):
+  $$A_{\text{serial}} = \prod_{i=1}^{k} A_i$$
+  If a checkout flow depends on 3 serial services each at $99.9\%$ ($0.999$), total availability is $0.999^3 \approx 99.7\%$—already breaching a $99.9\%$ product SLO!
+- **Parallel Redundancy** ($k$ independent active-active replicas):
+  $$A_{\text{parallel}} = 1 - \prod_{i=1}^{k} (1 - A_i)$$
+  Two independent $99.9\%$ ($0.001$ failure) paths yield $1 - 0.001^2 = 99.9999\%$ ("six nines")—provided they share **no common-mode failure** (same AZ, same power, same bad config push).
 
 ---
 
@@ -91,7 +109,7 @@ flowchart LR
     VIP --> N1
 ```
 
-In stateful distributed systems (etcd, Consul, Patroni/PostgreSQL, Ceph), VRRP alone is unsafe because a network partition causes both nodes to claim the VIP (**split-brain**). Instead, consensus protocols (**Raft**, **Paxos**) require a strict **quorum** of $\lfloor N/2 \rfloor + 1$ nodes:
+In stateless load balancers (HAProxy/Nginx), VRRP provides sub-3-second VIP failover. In **stateful** distributed systems (etcd, Consul, Patroni/PostgreSQL, Ceph), VRRP alone is unsafe because a network partition causes both nodes to claim the VIP (**split-brain**). Instead, consensus protocols (**Raft**, **Paxos**) require a strict **quorum** of $\lfloor N/2 \rfloor + 1$ nodes:
 - **3 nodes:** Quorum = 2 (tolerates 1 failure).
 - **5 nodes:** Quorum = 3 (tolerates 2 failures).
 - **2 nodes:** Quorum = 2 (tolerates *0* failures—never deploy a 2-node consensus cluster without a tie-breaker witness/arbiter).
@@ -101,17 +119,19 @@ In stateful distributed systems (etcd, Consul, Patroni/PostgreSQL, Ceph), VRRP a
 ## 5. Internal Mechanisms
 
 ### `perf` & Flame Graphs
-`perf record -F 99 -a -g` configures the kernel **Performance Monitoring Unit (PMU)** via the `perf_event_open(2)` syscall to trigger an NMI (Non-Maskable Interrupt) 99 times per second on every CPU core, capturing the instruction pointer and kernel/user call stacks (via frame pointers `-fno-omit-frame-pointer` or DWARF unwind tables). Collapsing identical stack traces into a **Flame Graph** renders width proportional to CPU time and height as stack depth—making hot code paths immediately visible.
+`perf record -F 99 -a -g` configures the kernel **Performance Monitoring Unit (PMU)** via the `perf_event_open(2)` syscall to trigger an NMI (Non-Maskable Interrupt) 99 times per second on every CPU core (99 Hz avoids lockstep sampling with 100 Hz kernel timer ticks). On each sample, the kernel captures the instruction pointer and kernel/user call stacks (via frame pointers `-fno-omit-frame-pointer` or DWARF unwind tables). Collapsing identical stack traces into a **Flame Graph** renders horizontal width proportional to CPU time and vertical height as stack depth—making hot code paths immediately visible.
 
 ### eBPF & `bpftrace` Safety Model
-Traditional kernel modules could panic the kernel. **eBPF** compiles scripts into eBPF bytecode, which the kernel **in-kernel verifier** statically proves before execution:
-1. No unbounded loops (guaranteed termination).
-2. No out-of-bounds pointer arithmetic or uninitialized stack reads.
-3. All kernel memory reads go through safe helpers (`bpf_probe_read_kernel`).
-Aggregations (histograms, counts) happen inside **eBPF maps** in kernel space; only summarized maps are copied to user space, keeping overhead minimal even at millions of events/sec.
+Traditional kernel modules could dereference null pointers or loop infinitely, panicking the entire OS. **eBPF** compiles `bpftrace` scripts into eBPF bytecode, which the kernel **in-kernel verifier** statically proves safe before execution:
+1. **Bounded execution:** No unbounded loops (guaranteed termination).
+2. **Memory safety:** No out-of-bounds pointer arithmetic or uninitialized stack reads.
+3. **Controlled kernel reads:** All kernel memory reads go through safe helpers (`bpf_probe_read_kernel`).
+Aggregations (counts, `hist()`, `lhist()`) occur inside **eBPF maps** in kernel space; only summarized maps are copied to user space, keeping overhead minimal even at millions of events/sec.
 
-### VRRP & Keepalived Failover
-Keepalived opens a raw socket for IP Protocol `112` (VRRP) targeting multicast `224.0.0.18` (IPv4) or `ff02::12` (IPv6). The `MASTER` sends advertisements every `advert_int` (e.g., `1s`). If a `BACKUP` misses $3 \times \text{advert\_int} + \text{skew\_time}$ advertisements, it transitions to `MASTER`, configures the VIP on its interface via Netlink, and broadcasts **Gratuitous ARP (GARP)** frames to update upstream L2 switch MAC tables.
+### VRRP & Keepalived Failover Timing
+Keepalived opens a raw socket for IP Protocol `112` (VRRP) targeting multicast `224.0.0.18` (IPv4) or `ff02::12` (IPv6). The `MASTER` transmits advertisements every `advert_int` seconds (e.g., `1s`). A `BACKUP` transitions to `MASTER` after missing $3$ advertisements plus a priority-dependent skew time:
+$$\text{Master\_Down\_Interval} = 3 \times \text{advert\_int} + \text{skew\_time}, \quad \text{skew\_time} = \frac{256 - \text{priority}}{256} \times \text{advert\_int}$$
+For `advert_int = 1s` and `priority = 100`: $\text{Master\_Down\_Interval} = 3 + \frac{156}{256} \approx 3.61\text{ seconds}$. Upon promotion, Keepalived adds the VIP via Netlink and broadcasts **Gratuitous ARP (GARP)** frames to update upstream L2 switch MAC tables.
 
 ---
 
@@ -128,105 +148,161 @@ Keepalived opens a raw socket for IP Protocol `112` (VRRP) targeting multicast `
 
 ## 7. Command-Line Interface
 
-### 7.1 `perf` (13-Dimension Analysis)
-1. **Binary identity:** `/usr/bin/perf` (`linux-perf` / `linux-tools-common` on Debian/Ubuntu; `perf` on RHEL).
-2. **Purpose & problem solved:** Hardware/software event profiling, CPU sampling, syscall counting, and stack-trace capture for latency and CPU bottleneck analysis.
-3. **Syntax grammar:** `perf <subcommand> [options] [-- <command>]` (`stat`, `record`, `report`, `top`, `script`).
-4. **Options & modifiers:** `-F <hz>` (sampling frequency, e.g. `99`), `-a` (all CPUs), `-g` (call-graph/stack traces), `-p <pid>` (target process), `--call-graph dwarf`.
-5. **Input:** Live kernel `perf_event_open(2)` ring buffers or `perf.data` files.
-6. **Output:** Terminal TUI (`perf report`), summary counters (`perf stat` on `stderr`), or folded text (`perf script`).
-7. **Side effects:** `perf record` writes `perf.data` (can grow hundreds of MBs rapidly on busy hosts).
-8. **Permissions:** `root` or `CAP_PERFMON` (or `kernel.perf_event_paranoid <= -1` for unprivileged profiling).
-9. **Exit status:** `0` on success; non-zero on invalid flags, missing permissions, or target command failure.
-10. **Verification:** `perf stat -e cycles,instructions,cache-misses -- ls` confirms PMU counters are readable (not `<not supported>` in VMs without vPMU).
-11. **Error diagnosis:** `Access to performance monitoring and observability operations is limited` → `perf_event_paranoid` is `>= 2`; run as `root` or adjust sysctl.
-12. **Discovery:** `man perf`, `man perf-record`, `perf list` (lists all hardware/software/tracepoint events).
-13. **Distribution/version notes:** On Debian/Ubuntu, `/usr/bin/perf` is a wrapper script checking `uname -r`; you must install `linux-tools-$(uname -r)` (or `linux-perf` on Debian 12+). On RHEL, `yum install perf` matches the active kernel.
+### 7.1 `perf` — Full 10-Part Command Pedagogy
 
-### 7.2 `bpftrace` (13-Dimension Analysis)
-1. **Binary identity:** `/usr/bin/bpftrace` (package `bpftrace`, built on LLVM/Clang + `libbpf`).
-2. **Purpose & problem solved:** High-level dynamic tracing language for Linux eBPF—measuring kernel/user latency histograms, syscall counts, and block I/O sizes safely in production.
-3. **Syntax grammar:** `bpftrace -e '<probe> /<filter>/ { <actions> }'` or `bpftrace <script.bt>`.
-4. **Options & modifiers:** `-l '<pattern>'` (list probes), `-c '<cmd>'` (trace command), `-p <pid>`, `-f json` (JSON output).
-5. **Input:** Inline one-liner, `.bt` script file, or `/usr/share/bpftrace/tools/*.bt`.
-6. **Output:** Real-time or exit-time `stdout` (ASCII histograms `@us = hist(...)`, maps); compiler/verifier errors on `stderr`.
-7. **Side effects:** Loads eBPF programs into the kernel and attaches probes until `Ctrl+C` (automatically detached on exit).
-8. **Permissions:** `root` or `CAP_BPF` + `CAP_PERFMON` + `CAP_SYS_ADMIN` (older kernels).
-9. **Exit status:** `0` on clean exit; non-zero on syntax error, verifier rejection, or missing probe.
-10. **Verification:** `bpftrace -l 'tracepoint:syscalls:sys_enter_read*'` verifies BTF/tracepoint availability.
-11. **Error diagnosis:** `ERROR: Can't find BTF` → Kernel lacks `CONFIG_DEBUG_INFO_BTF=y` or `/sys/kernel/btf/vmlinux`; install kernel headers (`linux-headers-$(uname -r)`).
-12. **Discovery:** `man bpftrace`, `bpftrace -l`, `/usr/share/bpftrace/tools/` (prebuilt tools like `biolatency.bt`, `runqlat.bt`).
-13. **Distribution/version notes:** Requires modern kernels ($\ge 5.x$ recommended for BTF). RHEL 8/9 and Ubuntu 20.04+ ship BTF-enabled kernels by default.
+- **A. Problem & Motivation:** When `vmstat` shows 95% user CPU (`us=95`), you know *which* resource is saturated, but not *which function* is burning CPU. `perf` samples the hardware PMU and kernel events to pinpoint exact hot functions and call stacks.
+- **B. Command Identity:** `/usr/bin/perf` (`linux-perf` / `linux-tools-common` on Debian/Ubuntu; `perf` on RHEL).
+- **C. Syntax Grammar:** `perf <subcommand> [options] [-- <command>]` (`stat`, `record`, `report`, `top`, `script`).
+- **D. Token-by-Token Explanation:**
+  ```bash
+  sudo perf record -F 99 -a -g -- sleep 15
+  ```
+  - `perf`: Invokes the Linux performance counter CLI.
+  - `record`: Captures samples into `perf.data` for offline analysis.
+  - `-F 99`: Samples at `99 Hz` (avoids lockstep aliasing with 100 Hz kernel timer interrupts).
+  - `-a`: System-wide profiling across **all** CPU cores.
+  - `-g`: Captures call-graph (stack traces) so you see *who called* the hot function.
+  - `--`: Separates `perf` flags from the target command.
+  - `sleep 15`: Bounds profiling duration to exactly 15 seconds.
+- **E. Engineering Decision Analysis (`perf` vs. `bpftrace`):**
+  - Use **`perf`** for **on-CPU profiling**, hardware PMU counters (IPC, L3 cache misses, branch mispredictions), and **Flame Graphs**.
+  - Use **`bpftrace`** for **off-CPU / latency distributions** (block I/O latency, scheduler run-queue latency, syscall duration histograms) and ad-hoc kernel/user event filtering without writing huge `perf.data` files.
+- **F. Input/Output Semantics:** Reads `perf_event_open(2)` kernel ring buffers; `perf record` writes `./perf.data`; `perf report --stdio` prints percentage-sorted call trees to `stdout`.
+- **G. Reproducible Execution & Observation:**
+  ```bash
+  sudo perf stat -e cycles,instructions,cache-misses -- ls /usr/bin > /dev/null
+  # Observe IPC (instructions per cycle) and cache-miss % on stderr
+  ```
+- **H. Variations & Counterexamples:**
+  - *Variation:* `perf record -F 99 -p $(pgrep nginx | head -1) --call-graph dwarf -- sleep 10` (uses DWARF unwinding when binaries lack frame pointers).
+  - *Counterexample:* Running `perf record -a` indefinitely without `sleep` or timeout fills disk with multi-GB `perf.data`.
+- **I. Verification & Troubleshooting:** `Access to performance monitoring and observability operations is limited` → `kernel.perf_event_paranoid >= 2`; run as `root` or grant `CAP_PERFMON`. In VMs without vPMU, `perf stat` shows `<not supported>` for hardware events—use software/tracepoint events (`-e task-clock,context-switches`).
+- **J. Discovery & Transfer:** `man perf`, `man perf-record`, `perf list`.
 
-### 7.3 `iostat` (13-Dimension Analysis)
-1. **Binary identity:** `/usr/bin/iostat` (from the `sysstat` package).
-2. **Purpose & problem solved:** Reports CPU utilization and block device I/O statistics (throughput, IOPS, queue depth, latency, and %utilization) to diagnose storage bottlenecks.
-3. **Syntax grammar:** `iostat [options] [interval [count]]` (e.g., `iostat -xz 1 5`).
-4. **Options & modifiers:** `-x` (extended stats: `r_await`, `w_await`, `aqu-sz`, `%util`), `-z` (omit zero-activity devices), `-m` (MB/s), `-d` (devices only), `-o JSON` (machine-readable JSON).
-5. **Input:** Reads `/proc/diskstats` and `/proc/stat`.
-6. **Output:** Tabular `stdout` (note: the *first* report is always averages since boot; subsequent `interval` reports are live deltas).
-7. **Side effects:** Read-only.
-8. **Permissions:** Unprivileged user.
-9. **Exit status:** `0` on success; `1` on invalid device or options.
-10. **Verification:** Cross-check device names against `lsblk`.
-11. **Error diagnosis:** High `%util` (100%) on NVMe/RAID with low `await` (< 1ms) is normal because modern NVMe queues multiple parallel requests—check `await` and `aqu-sz` for true saturation.
-12. **Discovery:** `man iostat`, `iostat --help`.
-13. **Distribution/version notes:** `sysstat` v12+ (Debian 11+, RHEL 9) renamed `avgqu-sz` to `aqu-sz` and `svctm` was removed as misleading.
+### 7.2 `bpftrace` — Full 10-Part Command Pedagogy
 
-### 7.4 `vmstat` (13-Dimension Analysis)
-1. **Binary identity:** `/usr/bin/vmstat` (from the `procps` / `procps-ng` package).
-2. **Purpose & problem solved:** Displays a high-level snapshot of virtual memory, process run queues, paging/swapping, interrupts, context switches, and CPU breakdown.
-3. **Syntax grammar:** `vmstat [options] [delay [count]]` (e.g., `vmstat -SM 1 10`).
-4. **Options & modifiers:** `-S M` (display in MiB), `-t` (append timestamps), `-w` (wide output), `-d` (disk stats), `-a` (active/inactive memory).
-5. **Input:** Reads `/proc/meminfo`, `/proc/stat`, `/proc/vmstat`.
-6. **Output:** Fixed-column `stdout`: `r` (runnable threads—saturation if $> \text{vCPUs}$), `b` (uninterruptible I/O sleep), `si`/`so` (swap in/out—non-zero indicates memory pressure), `cs` (context switches), `us`/`sy`/`id`/`wa`/`st` (user, kernel, idle, iowait, steal CPU %).
-7. **Side effects:** Read-only.
-8. **Permissions:** Unprivileged user.
-9. **Exit status:** `0` on success; non-zero on invalid flags.
-10. **Verification:** Compare `free` / `buff` / `cache` against `free -m`.
-11. **Error diagnosis:** High `wa` (iowait) means CPUs are idle *waiting* for disk/NFS I/O; high `st` (steal) means the hypervisor is throttling the VM's CPU.
-12. **Discovery:** `man vmstat`, `vmstat --help`.
-13. **Distribution/version notes:** Consistent across Debian/Ubuntu (`procps`) and RHEL (`procps-ng`); `-t` timestamp flag available in `procps-ng` 3.3+.
+- **A. Problem & Motivation:** `perf` excels at "what is running on CPU," but cannot easily answer "how long did `write()` syscalls take?" or "which process is issuing 4KB random reads?" `bpftrace` safely attaches eBPF probes to kernel tracepoints, kprobes, and user uprobes with in-kernel histograms.
+- **B. Command Identity:** `/usr/bin/bpftrace` (package `bpftrace`, built on LLVM/Clang + `libbpf`).
+- **C. Syntax Grammar:** `bpftrace -e '<probe> /<filter>/ { <actions> }'` or `bpftrace <script.bt>`.
+- **D. Token-by-Token Explanation:**
+  ```bash
+  sudo bpftrace -e 'tracepoint:syscalls:sys_enter_openat { @[comm] = count(); } interval:s:5 { exit(); }'
+  ```
+  - `-e '...'`: Executes an inline `bpftrace` program.
+  - `tracepoint:syscalls:sys_enter_openat`: Attaches to the stable kernel syscall entry tracepoint for `openat(2)`.
+  - `{ @[comm] = count(); }`: Increments an in-kernel eBPF map `@` keyed by process name (`comm`).
+  - `interval:s:5 { exit(); }`: Fires after 5 seconds and cleanly exits, printing the map to `stdout`.
+- **E. Engineering Decision Analysis (Tracepoints vs. Kprobes vs. Uprobes):**
+  - Prefer **static `tracepoint:`** probes whenever available—their ABI is stable across kernel versions. Use **`kprobe:`** only when no tracepoint exists (internal kernel function names/args can change across kernel releases). Use **`uprobe:`** for user-space functions (e.g., `ssl_write`), mindful of higher overhead on ultra-hot functions.
+- **F. Input/Output Semantics:** Compiles script to eBPF bytecode; prints ASCII histograms (`hist()`) and associative maps to `stdout` on exit (or `Ctrl+C`); compiler/verifier errors go to `stderr`.
+- **G. Reproducible Execution & Observation:**
+  ```bash
+  sudo bpftrace -l 'tracepoint:block:block_rq_*'
+  ```
+- **H. Variations & Counterexamples:**
+  - *Variation:* `/usr/share/bpftrace/tools/biolatency.bt` (prebuilt block I/O latency histogram).
+  - *Counterexample:* Tracing `kprobe:tcp_sendmsg` without filtering on a 100Gbps host without aggregation (printing every packet with `printf()`) floods the ring buffer and drops events. Always aggregate in `@maps`.
+- **I. Verification & Troubleshooting:** `ERROR: Can't find BTF` → Kernel lacks `CONFIG_DEBUG_INFO_BTF=y` (`/sys/kernel/btf/vmlinux`); install `linux-headers-$(uname -r)` or upgrade kernel.
+- **J. Discovery & Transfer:** `man bpftrace`, `bpftrace -l`, `/usr/share/bpftrace/tools/*.bt`.
+
+### 7.3 `iostat` — Full 10-Part Command Pedagogy
+
+- **A. Problem & Motivation:** When application latency spikes while CPU is mostly idle (`wa` high in `vmstat`), you need to know *which* block device (`nvme0n1`, `sda`, `dm-0`) is saturated, its IOPS, throughput, queue depth, and average I/O wait time.
+- **B. Command Identity:** `/usr/bin/iostat` (from the `sysstat` package).
+- **C. Syntax Grammar:** `iostat [options] [interval [count]]`
+- **D. Token-by-Token Explanation:**
+  ```bash
+  iostat -xz 1 5
+  ```
+  - `-x`: Extended statistics (`r_await`, `w_await`, `aqu-sz`, `%util`).
+  - `-z`: Suppresses devices with zero activity during the interval (reduces noise from `loop*` devices).
+  - `1`: Sampling interval of 1 second.
+  - `5`: Print 5 reports and exit.
+- **E. Engineering Decision Analysis (`%util` vs. `await` & `aqu-sz`):**
+  - On single-spindle HDDs, `%util = 100%` meant complete saturation. On modern **NVMe SSDs and hardware RAID**, devices process dozens of parallel queues; `%util` can hit `100%` even when the device is only 10% busy. Always judge saturation by **`r_await` / `w_await`** (latency in ms) and **`aqu-sz`** (average queue length), not `%util` alone.
+- **F. Input/Output Semantics:** Reads `/proc/diskstats` and `/proc/stat`. **Critical quirk:** The *first* report is always cumulative averages since boot; only reports $2 \dots N$ show live 1-second deltas!
+- **G. Reproducible Execution & Observation:** `iostat -xz -o JSON 1 2` (machine-readable JSON).
+- **H. Variations & Counterexamples:** *Counterexample:* Running `iostat -x` with no `interval` argument—you only get the boot-time average, which completely hides a 10-second I/O storm.
+- **I. Verification & Troubleshooting:** Cross-check device names against `lsblk` or `/dev/mapper/`.
+- **J. Discovery & Transfer:** `man iostat`, `iostat --help`.
+
+### 7.4 `vmstat` — Full 10-Part Command Pedagogy
+
+- **A. Problem & Motivation:** During an incident, you need a 5-second "single pane of glass" across CPU run queues, memory paging/swapping, context switches, and I/O wait before diving into specialized profilers.
+- **B. Command Identity:** `/usr/bin/vmstat` (`procps` / `procps-ng`).
+- **C. Syntax Grammar:** `vmstat [options] [delay [count]]`
+- **D. Token-by-Token Explanation:**
+  ```bash
+  vmstat -SM -t 1 5
+  ```
+  - `-SM`: Displays memory columns (`swpd`, `free`, `buff`, `cache`) in MiB (`1048576` bytes).
+  - `-t`: Appends wall-clock timestamp to every row (vital for correlating with logs).
+  - `1`: 1-second sampling interval.
+  - `5`: 5 iterations.
+- **E. Engineering Decision Analysis (`vmstat` vs. `iostat`):**
+  - Start with `vmstat 1` to triage **CPU (`r`, `us`, `sy`, `wa`, `st`) vs. Memory (`si`, `so`)**. If `wa` is high, pivot to `iostat -xz 1`. If `us`/`sy` is high or `r > vCPUs`, pivot to `perf`.
+- **F. Input/Output Semantics:** Reads `/proc/meminfo`, `/proc/stat`, `/proc/vmstat`. Like `iostat`, row 1 is since-boot average; rows $2+$ are live deltas.
+- **G. Reproducible Execution & Observation:** `vmstat -w -t 1 3` (`-w` wide output prevents column misalignment on large-RAM hosts).
+- **H. Variations & Counterexamples:** *Counterexample:* Treating low `free` memory in `vmstat` as a memory leak—Linux uses unused RAM for `cache` (page cache), which is immediately reclaimable. Watch `si`/`so` (swap in/out) and `free -m` (`available`), not `free`.
+- **I. Verification & Troubleshooting:** `st` (steal time) $> 5\%$ indicates hypervisor CPU contention on a noisy-neighbor VM.
+- **J. Discovery & Transfer:** `man vmstat`, `vmstat --help`.
+
+---
+
+### Quick Reference (13-Dimension Summaries)
+- **`perf`:** `/usr/bin/perf` (`linux-perf`/`perf`); `perf <subcmd> [opts]`; `-F`, `-a`, `-g`, `-p`; reads `perf_event_open(2)`; writes `perf.data`; needs `root`/`CAP_PERFMON`; exit `0` ok; `man perf`, `perf list`.
+- **`bpftrace`:** `/usr/bin/bpftrace`; `bpftrace -e '<probe> /<filter>/ { <act> }'`; `-l`, `-p`, `-f json`; reads eBPF maps; `stdout` histograms; needs `root`/`CAP_BPF`+`CAP_PERFMON` + BTF; `man bpftrace`.
+- **`iostat`:** `/usr/bin/iostat` (`sysstat`); `iostat -xz 1 5`; reads `/proc/diskstats`; unprivileged; `sysstat` v12+ uses `aqu-sz` (removed `svctm`); `man iostat`.
+- **`vmstat`:** `/usr/bin/vmstat` (`procps-ng`); `vmstat -SM -t 1 5`; reads `/proc/meminfo`,`/proc/stat`; unprivileged; `man vmstat`.
 
 ---
 
 ## 8. Configuration Language
 
-### 8.1 `keepalived.conf` Grammar
-- **Purpose & parser:** Parsed by `keepalived` (`/etc/keepalived/keepalived.conf`) at startup and `SIGHUP`.
-- **Lexical & syntactic structure:** C-like curly-brace blocks (`{ ... }`) with whitespace-separated keywords and values. Comments use `#` or `!`.
-- **Scope & precedence:** `global_defs` applies daemon-wide (`router_id`, `enable_script_security`). `vrrp_script` defines health checks; `vrrp_instance` binds a VIP to an interface with a `state` (`MASTER`/`BACKUP`), `virtual_router_id` (1–255, must match peers), `priority` (higher wins), and `track_script`.
-- **Validation & error behavior:** `keepalived -t -f /etc/keepalived/keepalived.conf`. Fail-closed on syntax error.
+### 8.1 `keepalived.conf` (Character-Level & Semantic Analysis)
+- **Parser:** Custom C parser in `keepalived` (`/etc/keepalived/keepalived.conf`), read on startup and `SIGHUP`.
+- **Character-Level Rules:**
+  - **Blocks & Delimiters:** Nested C-style curly braces `{ ... }`. Opening brace `{` must be separated from the block keyword by whitespace (`vrrp_instance VI_1 {`). No trailing semicolons `;` are used.
+  - **Comments:** Both `#` and `!` start single-line comments anywhere on a line.
+  - **Quoting:** Strings with spaces (like script commands) are double-quoted: `script "/usr/bin/killall -0 haproxy"`.
+  - **VRRPv2 Password Truncation:** In `auth_pass`, the VRRPv2 RFC/Keepalived implementation silently **truncates passwords to 8 characters** (`S3cr3tP4ss` becomes `S3cr3tP4`).
+- **Semantic Rules (`vrrp_script`, `vrrp_instance`, `virtual_ipaddress`, `track_script`):**
+  - `global_defs`: Sets `router_id` and `enable_script_security` (refuses to run `vrrp_script` as root if the script is writable by non-root users).
+  - `vrrp_script`: Runs an external health check every `interval` seconds. After `fall` consecutive failures, it applies `weight` (e.g., `-20`) to the instance's `priority`. After `rise` consecutive successes, it restores the priority.
+  - `vrrp_instance`: Binds a Virtual Router ID (`virtual_router_id 51`, `1–255`, must match across peers) to `interface`. Highest effective `priority` wins `MASTER`.
+  - `virtual_ipaddress`: List of CIDR IPs (`10.0.1.100/24 dev eth0`) added via Netlink only when in `MASTER` state.
+  - **Validation:** `keepalived -t -f /etc/keepalived/keepalived.conf`. **Fail-closed** on syntax error.
 
 ```text
+! /etc/keepalived/keepalived.conf ('!' or '#' are comments)
 global_defs {
-    router_id LB_NODE_01
-    enable_script_security
+    router_id LB_NODE_01          ! Unique identifier in VRRP logs/SMTP
+    enable_script_security        ! Drops script privileges; blocks world-writable scripts
 }
 
 vrrp_script chk_haproxy {
     script "/usr/bin/killall -0 haproxy"
-    interval 2
-    weight -20
-    fall 2
-    rise 2
+    interval 2                    ! Run check every 2 seconds
+    weight -20                    ! Subtract 20 from priority on failure (110 -> 90 < 100)
+    fall 2                        ! Require 2 consecutive failures before weight applies
+    rise 2                        ! Require 2 consecutive successes to recover
 }
 
 vrrp_instance VI_1 {
-    state MASTER
+    state MASTER                  ! Initial state; election still decided by priority
     interface eth0
-    virtual_router_id 51
-    priority 110
-    advert_int 1
+    virtual_router_id 51          ! 1..255; must match peer exactly
+    priority 110                  ! Node 2 uses 100; 110 - 20 = 90 triggers failover
+    advert_int 1                  ! Heartbeat interval in seconds
     authentication {
         auth_type PASS
-        auth_pass S3cr3tP4ss   # Truncated to 8 chars by VRRPv2 spec
+        auth_pass S3cr3tP4        ! Keep <= 8 chars (VRRPv2 truncates beyond 8)
     }
     virtual_ipaddress {
-        10.0.1.100/24 dev eth0
+        10.0.1.100/24 dev eth0    ! VIP managed via Netlink + GARP
     }
     track_script {
-        chk_haproxy
+        chk_haproxy               ! Links vrrp_script to this instance
     }
 }
 ```
@@ -235,7 +311,7 @@ vrrp_instance VI_1 {
 - **Structure:** `probe1, probe2 /filter_predicate/ { statements }`
 - **Special probes:** `BEGIN` (runs at start), `END` (runs on exit), `interval:s:1` (periodic timer).
 - **Built-ins:** `pid`, `tid`, `comm`, `kstack`, `ustack`, `nsecs`, `arg0..argN`, `retval`.
-- **Maps:** Associative arrays `@name[key] = count();` or histograms `@lat = hist(nsecs - @start[tid]);`. Maps are automatically printed on `END`.
+- **Maps:** Associative arrays `@name[key] = count();` or power-of-2 histograms `@lat = hist(nsecs - @start[tid]);`. Maps are automatically printed on `END`.
 
 ---
 
@@ -293,7 +369,7 @@ sudo sysctl --system
 2. **Check RED metrics first:** Confirm whether the issue is global or isolated to one endpoint/AZ.
 3. **Run the 60-second Linux USE checklist:**
    - `uptime` (load average vs vCPU count)
-   - `vmstat 1` (`r` > vCPUs = CPU saturation; `si`/`so` > 0 = memory thrashing; `wa` = I/O wait)
+   - `vmstat -t 1` (`r` > vCPUs = CPU saturation; `si`/`so` > 0 = memory thrashing; `wa` = I/O wait)
    - `iostat -xz 1` (`await` and `aqu-sz` spikes = storage saturation)
    - `sar -n DEV,TCP 1` (NIC drops/retransmits)
 4. **Check `dmesg -T`:** Look for OOM kills, NVMe/SCSI resets, or conntrack table full (`nf_conntrack: table full`).
@@ -352,10 +428,10 @@ Human error ("engineer ran `rm -rf`") is never a root cause—it is a symptom of
 5. **Addressing & Naming Plan:** `node1` (`10.0.1.11/24`), `node2` (`10.0.1.12/24`), VIP (`10.0.1.100/24`).
 6. **Initial Conditions:** Both nodes reachable via ICMP; `keepalived` not yet configured.
 7. **Tasks:**
-   - **Part A (Performance):** Run `stress-ng --cpu 4 --timeout 20s` on `node1`. Simultaneously observe `vmstat 1` (`r` queue) and capture CPU profile with `perf record -F 99 -a -g -- sleep 10`.
+   - **Part A (Performance):** Run `stress-ng --cpu 4 --timeout 20s` on `node1`. Simultaneously observe `vmstat -t 1` (`r` queue) and capture CPU profile with `perf record -F 99 -a -g -- sleep 10`.
    - **Part B (I/O):** Run `stress-ng --hdd 2 --timeout 20s` and observe `iostat -xz 1` (`aqu-sz`, `w_await`, `%util`) and `bpftrace` syscall counts.
    - **Part C (HA):** Configure `keepalived.conf` on `node1` (priority 110) and `node2` (priority 100) for VIP `10.0.1.100/24`.
-8. **Expected Behavior:** `node1` holds `10.0.1.100/24`; stopping `keepalived` on `node1` moves the VIP to `node2` within ~3 seconds.
+8. **Expected Behavior:** `node1` holds `10.0.1.100/24`; stopping `keepalived` on `node1` moves the VIP to `node2` within ~3.6 seconds.
 9. **Verification Commands:**
    ```bash
    ip -br addr show dev eth0   # Confirm VIP on MASTER only
@@ -366,7 +442,7 @@ Human error ("engineer ran `rm -rf`") is never a root cause—it is a symptom of
     - **Fault B (Missing Non-Local Bind):** Set `net.ipv4.ip_nonlocal_bind=0` on `node2` and attempt to start a service bound explicitly to `10.0.1.100:8080` while `node2` is `BACKUP` → `Cannot assign requested address`.
 11. **Systematic Troubleshooting Guide:** Run `tcpdump -i eth0 proto 112` on both nodes to see one-way/dropped VRRP packets, inspect `nft list ruleset`, and verify `sysctl net.ipv4.ip_nonlocal_bind`.
 12. **Cleanup and Recovery:** Flush the injected `nft` drop rule, verify `node2` yields the VIP back to `node1`, and remove temporary `perf.data` files.
-13. **Further Experiments:** Measure actual `read` latency distribution during `stress-ng --hdd 2` using `bpftrace -e 'tracepoint:syscalls:sys_enter_write { @s[tid]=nsecs; } tracepoint:syscalls:sys_exit_write /@s[tid]/ { @ns=hist(nsecs-@s[tid]); delete(@s[tid]); }'`.
+13. **Further Experiments:** Measure actual `write` latency distribution during `stress-ng --hdd 2` using `bpftrace -e 'tracepoint:syscalls:sys_enter_write { @s[tid]=nsecs; } tracepoint:syscalls:sys_exit_write /@s[tid]/ { @ns=hist(nsecs-@s[tid]); delete(@s[tid]); }'`.
 
 ---
 
@@ -375,7 +451,7 @@ Human error ("engineer ran `rm -rf`") is never a root cause—it is a symptom of
 | Level | Focus | Assessment Prompt |
 | :--- | :--- | :--- |
 | **Level 1 (Recall)** | Methodologies | State what USE and RED stand for and give one concrete Linux metric for each letter. |
-| **Level 2 (Comprehension)** | SRE Math | A service has a 99.95% monthly (30-day) availability SLO. Calculate the exact monthly error budget in minutes. |
+| **Level 2 (Comprehension)** | SRE & Queuing Math | A service has a 99.95% monthly (30-day) availability SLO. Calculate the exact monthly error budget in minutes. Using M/M/1 queuing, explain why latency triples when utilization rises from 50% to 83.3%. |
 | **Level 3 (Application)** | CLI Profiling | Write a `bpftrace` one-liner that counts `execve` syscalls per process name (`comm`) and prints the map on exit. |
 | **Level 4 (Analysis)** | Troubleshooting | `vmstat 1` shows `r=18`, `b=0`, `us=95`, `wa=0` on a 4-vCPU host, while `iostat -xz 1` shows `%util=1.0`. Identify the saturated subsystem and which tool you will run next to isolate the offending function. |
 | **Level 5 (Synthesis)** | HA & DR Design | Design an active-passive multi-AZ PostgreSQL + HAProxy architecture with RTO < 60s and RPO < 5s, explaining how you prevent split-brain and how you validate DR quarterly via a Game Day. |
@@ -386,6 +462,7 @@ Human error ("engineer ran `rm -rf`") is never a root cause—it is a symptom of
 
 - **Brendan Gregg:** *Systems Performance: Enterprise and the Cloud* (2nd Ed., Addison-Wesley, 2020) — USE Method, Flame Graphs, eBPF/bpftrace.
 - **Google SRE Book:** *Site Reliability Engineering: How Google Runs Production Systems* (Beyer, Jones, Petoff, Murphy; O'Reilly, 2016) — SLIs, SLOs, Error Budgets, Blameless Postmortems.
+- **Little, J. D. C. (1961):** *A Proof for the Queuing Formula: $L = \lambda W$*. Operations Research, 9(3), 383–387.
 - **RFC 5798:** *Virtual Router Redundancy Protocol (VRRP) Version 3 for IPv4 and IPv6* (IETF, March 2010).
 - **Linux Kernel Documentation:** *eBPF & `perf_event_open`* (`Documentation/bpf/`, `man 2 perf_event_open`).
 - **Linux Man-Pages:** `perf(1)`, `perf-record(1)`, `bpftrace(8)`, `iostat(1)`, `vmstat(8)`, `sar(1)`, `keepalived(8)`, `keepalived.conf(5)`.

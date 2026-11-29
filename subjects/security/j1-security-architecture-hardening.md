@@ -93,10 +93,26 @@ Alternatives to ad-hoc, reactive patching include:
 - **Host/Local Attack Surface**: SUID/SGID binaries, writable `PATH` directories, kernel sysctls, unpatched libraries, enabled kernel modules (e.g., `dccp`, `sctp`, `usb-storage`).
 - **Identity Attack Surface**: Stale accounts, shared root credentials, long-lived API keys, overly broad `sudoers` rules.
 
-### 3.3 Access Control Models
-- **DAC (Discretionary)**: Owner controls permissions (`chmod`, `chown`, POSIX ACLs). Weakness: any process running as the user inherits full rights to that user's files.
-- **MAC (Mandatory)**: Kernel enforces system-wide policy (`SELinux` labels `user:role:type:level` or `AppArmor` path profiles). Even `uid=0` (root) is restricted by the domain's policy.
-- **RBAC / ABAC**: Permissions bound to roles (e.g., Kubernetes `ClusterRole`) or dynamic attributes (e.g., AWS IAM conditions: `aws:SourceIp`, `aws:MultiFactorAuthPresent`).
+### 3.3 Access Control Models: DAC vs. MAC (SELinux / AppArmor) vs. RBAC/ABAC
+
+Understanding why POSIX file permissions alone cannot contain a compromised daemon requires comparing the underlying mathematical models:
+
+1. **DAC (Discretionary Access Control)**:
+   - *Model*: Access is governed by an access matrix indexed by `(UID, GID, mode_bits)` or POSIX ACLs, where the **resource owner** can arbitrarily grant permissions (`chmod`, `chown`).
+   - *Fundamental Flaw (Confused Deputy & Ambient Authority)*: Every process running as user $u$ inherits **100% of $u$'s privileges**. If `nginx` runs as `www-data` (or `root` for port 80) and is compromised via RCE, the attacker can read *every* file owned by or readable by that UID (e.g., `/etc/shadow` if root, or TLS private keys).
+2. **MAC (Mandatory Access Control)**:
+   - *Model*: A system-wide security policy loaded into the kernel overrides all user discretion—even `uid=0` (`root`) cannot bypass MAC.
+   - **SELinux (Type Enforcement + MLS)**: Every process (**subject**) has a security context `user:role:type:level` (e.g., `system_u:system_r:httpd_t:s0`), and every file/socket (**object**) has a context (e.g., `system_u:object_r:httpd_sys_content_t:s0`). Access is granted *only* if an explicit policy rule exists for the tuple `(source_type, target_type, object_class) -> {permissions}` (e.g., `allow httpd_t httpd_sys_content_t:file { read open getattr };`). Because `httpd_t` has no rule allowing `read` on `shadow_t`, even a `root`-owned `httpd` process is blocked from reading `/etc/shadow`.
+   - **AppArmor (Path-Based Confinement)**: Confines programs by executable path (`/usr/sbin/nginx`) using allow-lists of filesystem paths, capabilities, and network families. Simpler to author than SELinux, but tied to filesystem paths rather than persistent inode extended attributes (`security.selinux`).
+3. **RBAC / ABAC**: Permissions bound to roles (e.g., Kubernetes `ClusterRole`) or dynamic boolean predicates over attributes of subject, resource, and environment (e.g., AWS IAM `aws:SourceIp`, `aws:MultiFactorAuthPresent`).
+
+| Property | POSIX DAC | SELinux (MAC) | AppArmor (MAC) |
+| :--- | :--- | :--- | :--- |
+| **Policy Authority** | Resource owner (`chmod`) | Kernel policy (admin-only) | Kernel policy (admin-only) |
+| **Binding Mechanism** | UID / GID / mode bits | Inode xattr labels (`security.selinux`) | Filesystem pathnames |
+| **Constrains `uid=0`?** | **No** (root bypasses DAC) | **Yes** | **Yes** |
+| **Hardlink/Rename Resilience** | N/A | **High** (label follows inode) | **Moderate** (path-dependent) |
+| **Default Distro** | All Linux | RHEL / Rocky / Alma / Fedora | Debian / Ubuntu / SUSE |
 
 ---
 
@@ -176,9 +192,9 @@ TLS 1.3 (RFC 8446) removes legacy RSA key transport, static DH, CBC-mode ciphers
 
 ## 7. Command-Line Interface
 
-Below is the 13-dimension analysis for three core security architecture and hardening tools: `ssh-keygen`, `ss`, and `lynis`.
+Sections 7.1–7.3 provide the **13-dimension quick reference** for core security tools. Sections 7.4–7.5 provide **full 10-part Command Pedagogy** for `ssh-keygen` and `lynis`.
 
-### 7.1 `ssh-keygen` — SSH Key, FIDO2, and Certificate Authority Tool
+### 7.1 `ssh-keygen` — SSH Key, FIDO2, and Certificate Authority Tool (13-Dimension Quick Reference)
 
 1. **Binary identity**: `/usr/bin/ssh-keygen` — owned by `openssh-client` (Debian/Ubuntu) or `openssh` (RHEL-family).
 2. **Purpose & problem solved**: Generates, converts, manages, and signs SSH key pairs, FIDO2/U2F hardware-backed keys, and SSH user/host certificates, eliminating password-based authentication and static key sprawl.
@@ -258,34 +274,107 @@ Below is the 13-dimension analysis for three core security architecture and hard
 
 ---
 
+### 7.4 Command Pedagogy: `ssh-keygen`
+
+- **A. Problem & Motivation**: Distributing static `authorized_keys` across hundreds of servers creates an unrevokable, unexpiring credential sprawl problem—and TOFU (Trust On First Use) host keys invite MITM warnings on rebuilt hosts. `ssh-keygen` solves both by generating modern Ed25519/FIDO2 keys *and* acting as an offline/automated **SSH Certificate Authority (CA)** that mints short-lived, principal-scoped certificates.
+- **B. Command Identity**: `/usr/bin/ssh-keygen` (`openssh-client` / `openssh`).
+- **C. Syntax Grammar**: `ssh-keygen -s <ca_key> -I <key_id> [-h] [-n <principals>] [-V <validity>] [-O <option>] <pubkey.pub>`
+- **D. Token-by-Token Explanation of a Real Command**:
+  ```bash
+  ssh-keygen -s ~/.ssh/sea_user_ca -I "alice@corp-20261129" -n ops-admin,deploy -V -5m:+8h -z 42 ~/.ssh/id_ed25519.pub
+  ```
+  - `-s ~/.ssh/sea_user_ca`: Signs the target public key using the CA private key (never copied to servers).
+  - `-I "alice@corp-20261129"`: Embeds the Key ID string, which `sshd` logs verbatim in `journalctl` / `auth.log` on every login for non-repudiation.
+  - `-n ops-admin,deploy`: Restricts the certificate to these comma-separated **principals** (matched against `AuthorizedPrincipalsFile` or the Linux username).
+  - `-V -5m:+8h`: Sets validity from 5 minutes *before* now (absorbing minor NTP clock skew) to 8 hours *after* now—eliminating permanent key compromise.
+  - `-z 42`: Assigns a monotonic serial number (`42`) for revocation (`krl` / `RevokedKeys`) and audit correlation.
+  - `~/.ssh/id_ed25519.pub`: The user's public key; `ssh-keygen` writes the signed certificate alongside it as `~/.ssh/id_ed25519-cert.pub`.
+- **E. Engineering Decision Analysis**: Why `-t ed25519` (or `ed25519-sk` for hardware FIDO2) over RSA-2048? Ed25519 offers 128-bit security with 256-bit keys, constant-time operations (immune to padding-oracle/timing side channels), and tiny signatures. Pair with `-a 100` (100 bcrypt KDF rounds) when encrypting private keys on disk.
+- **F. Input/Output Semantics**: Reads PEM/OpenSSH key files; writes private key (`0600`), public key (`0644`), or `-cert.pub` (`0644`). `-L -f <cert>` decodes all certificate fields to `stdout`.
+- **G. Reproducible Execution & Observation**:
+  ```bash
+  ssh-keygen -t ed25519 -N "" -f /tmp/test_ca -C "test-ca"
+  ssh-keygen -t ed25519 -N "" -f /tmp/user_key
+  ssh-keygen -s /tmp/test_ca -I "test-user" -n ops -V +1h /tmp/user_key.pub
+  ssh-keygen -L -f /tmp/user_key-cert.pub
+  ```
+- **H. Variations & Counterexamples**:
+  - *Counterexample*: Omitting `-n` when signing a user certificate creates a certificate valid for **zero** principals (or worse, if `AuthorizedPrincipalsFile` is misconfigured, ambiguous matching). Always explicitly specify `-n`.
+  - *Host certificates*: Add `-h` (`ssh-keygen -s host_ca -I web01 -h -n web01.internal -V +365d /etc/ssh/ssh_host_ed25519_key.pub`).
+- **I. Verification & Troubleshooting**: Run `ssh-keygen -L -f *-cert.pub` and verify `Type: ssh-ed25519-cert-v01@openssh.com user certificate`, `Principals`, and `Valid` timestamps.
+- **J. Discovery & Transfer**: `man 1 ssh-keygen`, `ssh-keygen --help`.
+
+---
+
+### 7.5 Command Pedagogy: `lynis`
+
+- **A. Problem & Motivation**: Manual hardening drifts over time as packages are installed, services are added, and admins apply quick fixes. `lynis` automates a comprehensive, read-only local security audit across kernel sysctls, SSH, PAM, filesystems, and compilers, turning invisible configuration drift into a prioritized, repeatable baseline check.
+- **B. Command Identity**: `/usr/sbin/lynis` (`lynis` package; shell-script-based modular auditor).
+- **C. Syntax Grammar**: `lynis audit system [--quick] [--pentest] [--tests "<IDs>"] [--profile <file.prf>]`
+- **D. Token-by-Token Explanation of a Real Command**:
+  ```bash
+  sudo lynis audit system --quick --tests-from-group "ssh,kernel" --report-file /tmp/lynis-audit.dat
+  ```
+  - `sudo`: Required for full visibility into `/etc/shadow`, `/etc/ssh/sshd_config`, `/proc/sys/`, and `nftables`.
+  - `audit system`: Runs the local host security audit mode (vs `audit dockerfile`).
+  - `--quick` (`-Q`): Runs non-interactively without pausing between sections for `[Press ENTER to continue]`—essential for Ansible/CI pipelines.
+  - `--tests-from-group "ssh,kernel"`: Scopes execution to specific test categories for fast regression checks after hardening changes.
+  - `--report-file /tmp/lynis-audit.dat`: Redirects the machine-parseable key=value report away from `/var/log/lynis-report.dat`.
+- **E. Engineering Decision Analysis**: Never chase a `100` `hardening_index` blindly! Some Lynis suggestions (e.g., disabling USB storage or adding `aide`) may conflict with your architecture or duplicate an external control. Treat Lynis findings as engineering inputs to risk-triage, and suppress accepted exceptions in `/etc/lynis/custom.prf` (`skip-test=KRNL-5788`).
+- **F. Input/Output Semantics**: Emits colorized status (`[ OK ]`, `[ SUGGESTION ]`, `[ WARNING ]`) to `stdout`, verbose execution trace to `/var/log/lynis.log`, and structured `key=value` / `suggestion[]=...` lines to `/var/log/lynis-report.dat`.
+- **G. Reproducible Execution & Observation**:
+  ```bash
+  sudo lynis audit system --quick
+  sudo grep -E '^(hardening_index|warning\[\]|suggestion\[\])' /var/log/lynis-report.dat | head -n 20
+  ```
+- **H. Variations & Counterexamples**:
+  - *Counterexample*: Running `lynis audit system` *without* `sudo` (or `--pentest`) immediately aborts with `This program can only be run by root`. Using `--pentest` works unprivileged but skips root-only checks, artificially lowering coverage.
+- **I. Verification & Troubleshooting**: Confirm exit code `0` and parse `hardening_index` + `warning[]` entries in `lynis-report.dat`.
+- **J. Discovery & Transfer**: `man 8 lynis`, `lynis show tests`, `lynis show groups`.
+
+---
+
 ## 8. Configuration Language
 
 ### 8.1 `sshd_config` — OpenSSH Daemon Configuration Language
-- **Purpose & Parser**: Parsed by `sshd` (`/usr/sbin/sshd`) at daemon startup and upon `SIGHUP` (`systemctl reload sshd`).
-- **Lexical & Syntactic Structure**:
-  - Line-oriented `Keyword Value` (or `Keyword=Value`) directives, case-insensitive keywords, case-sensitive values (paths, usernames, cipher names).
-  - Comments begin with `#` and extend to end of line.
-  - Whitespace separates tokens; arguments containing spaces must be double-quoted (`"..."`).
-  - `Include <pattern>` (OpenSSH >= 7.3) includes drop-in files (e.g., `/etc/ssh/sshd_config.d/*.conf`).
-- **Data Types & Primitives**:
-  - Booleans: `yes` / `no` (strictly lowercase recommended).
-  - Integers & Durations: `Port 22`, `LoginGraceTime 30` (seconds or `30s`, `2m`).
-  - Comma-separated lists / algorithm modifiers: `Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com` (prefix `+` appends, `-` removes, `^` prepends to defaults).
-  - Address/CIDR/Pattern lists: `AllowUsers deploy@10.10.0.0/24`.
-- **Scope & Precedence (Critical Rule)**:
-  - **First-match-wins**: Unlike Apache or Nginx where the *last* directive wins, in `sshd_config` the **first obtained value** for each option takes precedence!
-  - Therefore, drop-in files in `/etc/ssh/sshd_config.d/*.conf` (often included at the *top* of `/etc/ssh/sshd_config` on Debian/Ubuntu/RHEL9) override later lines in the main file.
-  - **Conditional `Match` Blocks**: `Match User|Group|Host|Address|LocalPort <pattern>` scopes subsequent directives until the next `Match` or EOF. `Match` blocks **must** appear at the bottom of the file; global directives cannot follow a `Match` block. Only a subset of directives are valid inside `Match` (e.g., `AllowTcpForwarding`, `ForceCommand`, `ChrootDirectory`, `PasswordAuthentication`).
-- **Validation**:
-  - `sshd -t` (syntax and semantic check; exits `0` if valid).
-  - `sshd -T` (dumps the effective evaluated configuration; `sshd -T -C user=deploy,addr=10.10.0.5` tests `Match` resolution).
-- **Error Behavior**: **Fail-closed on startup/reload**. If `sshd -t` fails, `sshd` refuses to start or ignores `SIGHUP` reload (keeping the old running master process alive, though `systemctl restart` will fail and drop new connections if syntax is broken).
+
+#### Character-Level & Lexical Mechanics
+- **Parser**: Line-oriented parser inside `/usr/sbin/sshd`, evaluated at startup and on `SIGHUP` (`systemctl reload sshd`).
+- **Syntax**: `Keyword Value` (or `Keyword=Value`). Keywords are **case-insensitive** (`PermitRootLogin` == `permitrootlogin`), while values (paths, usernames, cipher strings) are **case-sensitive**.
+- **Comments & Quoting**: `#` starts a comment to end-of-line. Arguments containing spaces must be double-quoted (`"..."`).
+- **Algorithm List Modifiers**: Comma-separated algorithm directives (`Ciphers`, `KexAlgorithms`, `MACs`) support three character prefixes:
+  - `+` appends to the built-in default list (`Ciphers +aes256-cbc`).
+  - `-` removes from the default list (`KexAlgorithms -diffie-hellman-group1-sha1`).
+  - `^` prepends to the default list.
+  - *No prefix* replaces the entire default list (recommended for strict AEAD baselines).
+
+#### Semantic-Level Mechanics (First-Match-Wins + `Match` Blocks)
+1. **First-Match-Wins Precedence**:
+   Unlike Nginx or `sysctl`, `sshd_config` uses **first-obtained value wins**. Once `sshd` parses `PasswordAuthentication yes`, any *subsequent* `PasswordAuthentication no` is **silently ignored**.
+   - **The `Include` Trap**: Modern Debian/Ubuntu and RHEL 9 place `Include /etc/ssh/sshd_config.d/*.conf` at the **very top** of `/etc/ssh/sshd_config`. Files inside `sshd_config.d/` are loaded in lexicographical order (`00-` before `50-` before `99-`). Therefore, your hardening drop-in **must** be named `00-sea-hardening.conf` so it beats `50-cloud-init.conf`!
+2. **Conditional `Match` Blocks**:
+   `Match User|Group|Host|Address|LocalPort <pattern>` scopes all following directives until the next `Match` or `EOF`.
+   - **Placement Rule**: `Match` blocks **must** live at the bottom of `sshd_config`. Any global directive placed *after* a `Match` block is absorbed into that `Match` block (or rejected).
+   - Only a subset of directives is valid inside `Match` (e.g., `PasswordAuthentication`, `AllowTcpForwarding`, `ForceCommand`, `ChrootDirectory`).
+3. **Validation & Error Behavior**:
+   - `sudo sshd -t`: Syntax and semantic validation (exits `0` if valid).
+   - `sudo sshd -T -C user=deploy,addr=10.10.0.5`: Dumps the **effective evaluated configuration** for that exact connection tuple, proving `Match` and `Include` precedence.
+   - **Fail-Closed**: Broken syntax causes `sshd -t` and `sshd` startup to abort with non-zero exit status.
 
 ### 8.2 `sysctl.conf` / `sysctl.d/*.conf` — Kernel Parameter Configuration
-- **Purpose & Parser**: Parsed by `systemd-sysctl` at boot and `sysctl --system` at runtime, writing values directly to `/proc/sys/<key>`.
-- **Lexical & Syntactic Structure**: `key = value` (dots or slashes separate path components: `net.ipv4.ip_forward = 0` maps to `/proc/sys/net/ipv4/ip_forward`). Lines starting with `#` or `;` are comments. Prefixing a key with `-` (e.g., `-net.ipv6.conf.all.disable_ipv6 = 1`) ignores errors if the sysctl path does not exist.
-- **Scope & Precedence**: `systemd-sysctl` processes directories in order: `/etc/sysctl.d/*.conf`, `/run/sysctl.d/*.conf`, `/usr/lib/sysctl.d/*.conf`, sorted lexicographically by filename. **Last-match-wins** across files with the same key (specifically, files in `/etc/sysctl.d/` override `/usr/lib/sysctl.d/` if they share the same filename, and higher-numbered files like `99-hardening.conf` override `10-*.conf`).
-- **Validation**: `sysctl -p /etc/sysctl.d/99-hardening.conf` (applies and reports invalid keys/values).
+
+#### Character-Level & Lexical Mechanics
+- **Parser**: `systemd-sysctl` at boot and `sysctl --system` at runtime; writes directly to `/proc/sys/<path>`.
+- **Key-to-Path Mapping**: Dots (`.`) or slashes (`/`) in the key map to directories under `/proc/sys/`:
+  `net.ipv4.ip_forward = 0` $\iff$ `echo 0 > /proc/sys/net/ipv4/ip_forward`.
+  (If a network interface name itself contains a dot, e.g., VLAN `eth0.10`, you *must* use slashes: `net/ipv4/conf/eth0.10/rp_filter = 1`.)
+- **Comments & Ignore Prefix**: Both `#` and `;` start comments. Prefixing a key with `-` (e.g., `-net.ipv6.conf.all.disable_ipv6 = 1`) instructs `sysctl` to **ignore `ENOENT`/errors** if that kernel module or sysctl is absent.
+
+#### Semantic-Level Mechanics (Last-Match-Wins)
+- **Precedence**: `systemd-sysctl` scans `/etc/sysctl.d/*.conf`, `/run/sysctl.d/*.conf`, and `/usr/lib/sysctl.d/*.conf`.
+  - If two directories contain the *same filename*, `/etc/sysctl.d/` overrides `/usr/lib/sysctl.d/`.
+  - Across different filenames, files are sorted lexicographically and applied in order—**last-match-wins** (`99-sea-hardening.conf` overrides `10-network-security.conf`).
+- **Validation**: `sudo sysctl -p /etc/sysctl.d/99-sea-hardening.conf` applies and reports any invalid keys or values. Note that `sysctl` is **not** transactional: valid keys before an invalid line are still written to `/proc/sys/`.
 
 ---
 

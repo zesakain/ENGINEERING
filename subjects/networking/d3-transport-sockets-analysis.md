@@ -9,13 +9,17 @@
 
 ## 1. Introduction and Problem Definition
 
-Layer 3 (IP) provides best-effort, connectionless, host-to-host packet delivery: packets may arrive out of order, be duplicated, be dropped under congestion, or arrive faster than an application can `read()` them. Furthermore, a single host runs dozens of concurrent network processes.
+Layer 3 (IP) provides best-effort, connectionless, host-to-host packet delivery: packets may arrive out of order, be duplicated, be dropped under congestion, or arrive faster than an application can `read()` them. Furthermore, a single host runs dozens of concurrent network processes (`sshd`, `nginx`, `postgres`, `curl`) all sharing one IP address.
+
+### Mental Model: Multiplexed Pipes vs. Postcards
+- **UDP** is like sending numbered postcards: minimal overhead (8-byte header), no handshake, no delivery guarantee, no ordering. If postcard #2 is lost, postcard #3 is still delivered immediately to the application (**no head-of-line blocking**).
+- **TCP** is like a bidirectional, ordered byte-stream pipe built on top of unreliable postcards: the sender and receiver kernels negotiate sequence numbers, buffer out-of-order segments, acknowledge received bytes, throttle speed when the receiver's buffer fills (**flow control**), and back off when network queues congest (**congestion control**).
 
 ### Problems Solved by Layer 4 (Transport Layer)
 1. **Process-to-Process Multiplexing:** 16-bit source and destination **ports** (`0–65535`) combined with L3 IPs and L4 protocol form a **5-tuple** `(proto, src_ip, src_port, dst_ip, dst_port)` identifying each communication channel.
 2. **Reliable, Ordered Byte-Stream Delivery (TCP):** Sequence numbers, cumulative/selective acknowledgments, timers, and retransmissions recover from packet loss and reordering.
-3. **Flow Control & Congestion Control (TCP):** **Sliding Window** prevents a fast sender from overflowing a slow receiver's kernel buffer (`rcvwnd`), while **Congestion Control** (`cwnd`) prevents senders from collapsing intermediate router queues.
-4. **Low-Overhead, Unordered Datagram Delivery (UDP):** Real-time media, DNS, and QUIC/WireGuard require minimal framing (8 bytes) without head-of-line blocking or handshake latency.
+3. **Flow Control & Congestion Control (TCP):** **Sliding Window** prevents a fast sender from overflowing a slow receiver's kernel buffer (`rwnd`), while **Congestion Control** (`cwnd`) prevents senders from collapsing intermediate router queues.
+4. **Low-Overhead, Unordered Datagram Delivery (UDP):** Real-time media, DNS, and QUIC/WireGuard require minimal framing without handshake latency.
 5. **Userspace-to-Kernel Abstraction (BSD Sockets):** Standardizes how applications allocate buffers, bind ports, listen for connections, and inspect kernel socket state (`ss`) or wire captures (`tcpdump`).
 
 ---
@@ -94,7 +98,7 @@ sequenceDiagram
     C->>S: PSH-ACK (Seq=1001, Ack=5001, Len=100)
     S->>C: ACK (Seq=5001, Ack=1101)
 ```
-- **Rule:** `SYN` and `FIN` each consume **1 sequence number** even with 0 payload bytes. Data segments advance `Seq` by `Len`. `Ack` always equals the *next expected byte*.
+- **Sequence Arithmetic Rule:** `SYN` and `FIN` each consume **1 sequence number** even with `Len=0`. Data segments advance `Seq` by `Len`. `Ack` always equals the *next expected byte* (`1001 + 100 = 1101`).
 
 ### TCP 11-State Finite State Machine (FSM)
 ```mermaid
@@ -113,8 +117,8 @@ stateDiagram-v2
     CLOSE_WAIT --> LAST_ACK: close() / send FIN
     LAST_ACK --> CLOSED: recv ACK
 ```
-- **`CLOSE_WAIT` Leak:** Indicates the *local application* received `FIN` from the peer (kernel ACKed it) but forgot to call `close()` on the socket—an application bug, not a network issue!
-- **`TIME_WAIT` Accumulation:** Normal on the side that initiates active `close()` (e.g., HTTP clients or reverse proxies). Reusing connections via HTTP keep-alive or `SO_REUSEADDR` avoids ephemeral port exhaustion.
+- **`CLOSE_WAIT` Leak (Failure Mode):** Indicates the *local application* received `FIN` from the peer (kernel ACKed it) but forgot to call `close()` on the file descriptor—an application bug, not a network issue!
+- **`TIME_WAIT` Accumulation:** Normal on the side that initiates active `close()` (e.g., HTTP clients or reverse proxies). Exists for $2\text{MSL}$ (60 s on Linux) so delayed duplicate packets from the old connection die in the network instead of corrupting a new connection on the same 4-tuple.
 
 ---
 
@@ -123,21 +127,23 @@ stateDiagram-v2
 ### Linux Socket Buffers, Queues, and Congestion Control
 1. **Server `listen(fd, backlog)` Queues:**
    - **SYN Queue (`tcp_max_syn_backlog`):** Holds half-open `SYN_RCVD` sockets awaiting final `ACK`. Protected against SYN floods by **SYN Cookies** (`net.ipv4.tcp_syncookies = 1`).
-   - **Accept Queue (`min(backlog, net.core.somaxconn)`):** Holds fully `ESTABLISHED` sockets waiting for the application to call `accept()`. If full, new `ACK`s are dropped or `RST`ed (`ListenOverflows` / `ListenDrops` in `nstat -az`).
-2. **Sliding Window & Congestion Control:**
-   - Effective send window = `min(cwnd, rwnd)`.
-   - **Window Scaling (RFC 7323):** Shifts the 16-bit window field left by `0–14` bits, scaling max window from `64 KB` to `1 GB` for high-BDP (Bandwidth-Delay Product) links.
-   - **Slow Start $\to$ Congestion Avoidance:** `cwnd` doubles every RTT until reaching `ssthresh` or packet loss.
-   - **CUBIC vs. BBR:** CUBIC reacts to *packet loss* (halving/reducing `cwnd` by 0.7x), which underperforms on lossy wireless/WAN links. **BBR** estimates bottleneck bandwidth and minimum RTT continuously without waiting for buffer-fill packet loss.
+   - **Accept Queue (`min(backlog, net.core.somaxconn)`):** Holds fully `ESTABLISHED` sockets waiting for the application to call `accept()`. **Failure Mode:** If the application accepts too slowly, the Accept Queue overflows and new `ACK`s are dropped (`ListenOverflows` / `ListenDrops` in `nstat -az`), making clients hang after `SYN-ACK`.
+2. **Sliding Window & Window Scaling (RFC 7323):**
+   - Effective send window = $\min(\text{cwnd}, \text{rwnd})$ bytes in flight unacknowledged.
+   - The 16-bit TCP `Window` header field caps at `65,535` bytes (~64 KB). **Window Scaling** negotiates a shift count $S \in [0, 14]$ in `SYN`/`SYN-ACK` so $\text{Effective Window} = \text{Window} \times 2^S$ (up to $65535 \times 2^{14} \approx 1\text{ GiB}$) for high-BDP links.
+3. **Congestion Control Algorithms (CUBIC vs. BBR):**
+   - **Slow Start $\to$ Congestion Avoidance:** `cwnd` starts at `IW10` (10 MSS $\approx 14.6$ KB) and grows by 1 MSS per ACK (doubling every RTT) until reaching `ssthresh` or packet loss.
+   - **CUBIC (Loss-Based, RFC 9438):** Grows `cwnd` via a cubic function $W_{\text{cubic}}(t) = C(t - K)^3 + W_{\max}$ and reduces `cwnd` by $\beta_{\text{cubic}} = 0.7$ on packet loss. **Weakness:** On lossy WAN/wireless links, CUBIC mistakes random noise loss for congestion and throttles prematurely; on deep-buffered links, it fills queues until drop (**bufferbloat**).
+   - **BBR (Model-Based):** Continuously estimates **Bottleneck Bandwidth ($\text{BtlBw}$)** and **Minimum RTT ($\text{RTprop}$)**, pacing packets at $\text{BtlBw}$ without waiting for buffer-fill packet loss. Requires `fq` (`net.core.default_qdisc = fq`) for accurate kernel packet pacing.
 
 ---
 
 ## 5. Internal Mechanisms
 
 ### `sk_buff` and Socket Memory Accounting
-- Every packet in the Linux kernel is wrapped in a `struct sk_buff` (`skb`), containing pointers (`head`, `data`, `tail`, `end`) that allow headers to be pushed/pulled in $O(1)$ without copying payload bytes.
-- Socket receive/send buffers (`sk_rmem_alloc` / `sk_wmem_queued`) are bounded by `net.ipv4.tcp_rmem` (`min default max`, e.g., `4096 131072 6291456`) and `net.core.rmem_max`.
-- **Zero Window:** When an application stops calling `recv()`, `sk_rmem_alloc` hits `rcvbuf`, and the kernel advertises `Win=0` in ACKs, pausing the sender until space frees up (`Window Update`).
+- Every packet in the Linux kernel is wrapped in a `struct sk_buff` (`skb`), containing four key pointers (`head`, `data`, `tail`, `end`). Adding a TCP, IP, or Ethernet header simply decrements `skb->data` in $O(1)$ without copying payload bytes!
+- Socket receive/send buffers (`sk_rmem_alloc` / `sk_wmem_queued`) are auto-tuned between `min`, `default`, and `max` in `net.ipv4.tcp_rmem` (`4096 131072 6291456`) and bounded by `net.core.rmem_max`.
+- **Zero Window (`win 0`):** When an application stops calling `recv()`, `sk_rmem_alloc` hits `rcvbuf`, and the kernel advertises `Win=0` in ACKs, pausing the sender until space frees up (`Window Update`).
 
 ---
 
@@ -155,60 +161,157 @@ stateDiagram-v2
 
 ## 7. Command-Line Interface
 
-### Tool 1: `ss` (Socket Statistics)
-1. **Binary identity:** `/usr/sbin/ss`, package `iproute2`.
-2. **Purpose & problem solved:** Fast Netlink-based replacement for deprecated `netstat` (which parsed `/proc/net/tcp` slowly on busy servers).
-3. **Syntax grammar:** `ss [ OPTIONS ] [ FILTER ]` (e.g., `ss -tulnp`, `ss -tin state established '( dport = :443 )'`).
-4. **Options & modifiers:**
-   - `-t` / `-u` / `-x` / `-w`: TCP / UDP / UNIX domain / RAW sockets.
-   - `-l` / `-a`: Listening only (`-l`) vs. all (`-a`, listening + established + time-wait).
-   - `-n`: Numeric ports/IPs (skip DNS & `/etc/services` lookups).
-   - `-p`: Show owning PID and process name (requires `root` for other users' processes).
-   - `-i`: Internal TCP info (`cwnd`, `rtt`, `retrans`, `pacing_rate`, `cubic`/`bbr`).
-   - `-m` / `-e`: Socket memory (`skmem:(r...,rb...,t...,tb...)`) and extended UID/inode info.
-   - `-s`: Summary counts across all states.
-5. **Input:** CLI flags and `ss` filter expressions (`state`, `dport`, `sport`, `src`, `dst`).
-6. **Output:** Tabular socket list to `stdout`; `stderr` on invalid filter syntax.
-7. **Side effects:** Read-only (except `ss -K` which forcefully destroys matching sockets via `SOCK_DESTROY`).
-8. **Permissions:** Unprivileged for basic listing; `root` / `CAP_DAC_READ_SEARCH` + `CAP_SYS_PTRACE` needed to resolve `-p` PIDs of other users, `CAP_NET_ADMIN` for `-K`.
-9. **Exit status:** `0` success; `1` syntax error; `2` Netlink error.
-10. **Verification:** Cross-check `ss -s` against `/proc/net/sockstat` and `nstat -az`.
-11. **Error diagnosis:** Empty PID column with `-p` means insufficient privileges (`sudo ss -tulnp`).
-12. **Discovery:** `ss --help`, `man 8 ss`.
-13. **Distribution/version notes:** Identical `iproute2` behavior on Debian/Ubuntu and RHEL 8/9.
+### Quick Reference (13-Dimension Summary)
 
-### Tool 2: `tcpdump`
-1. **Binary identity:** `/usr/bin/tcpdump` (or `/usr/sbin/tcpdump`), package `tcpdump`.
-2. **Purpose & problem solved:** Captures, filters (in-kernel via BPF), and decodes live network frames or `.pcap` files.
-3. **Syntax grammar:** `tcpdump [ OPTIONS ] [ 'BPF_EXPRESSION' ]`.
-4. **Options & modifiers:**
-   - `-i <iface|any>`: Interface to capture on (`any` uses Linux cooked SLL2 header).
-   - `-nn`: Do not resolve hostnames OR port names (critical for speed and accuracy).
-   - `-e`: Print L2 Ethernet MAC headers and 802.1Q VLAN tags.
-   - `-v` / `-vv` / `-vvv`: Increase protocol decode verbosity (TTL, IP ID, TCP options).
-   - `-s 0` (default in modern versions = `262144`): Snaplen (capture full packet, no truncation).
-   - `-w <file.pcap>` / `-r <file.pcap>`: Write raw binary pcap (zero-decode overhead) / read pcap.
-   - `-c N`: Exit after capturing `N` packets.
-   - `-X` / `-A`: Hex+ASCII / ASCII-only payload dump.
-5. **Input:** Live NIC via `AF_PACKET` or `-r file.pcap`; BPF filter expression as trailing argument.
-6. **Output:** Decoded packet summaries to `stdout` (or raw pcap to `-w` file); capture stats (`packets captured`, `packets received by filter`, `packets dropped by kernel`) to `stderr`.
-7. **Side effects:** Puts NIC into **promiscuous mode** (unless `-p` is passed); heavy captures without BPF filters can drop packets or fill disk.
-8. **Permissions:** Requires `root` or `CAP_NET_RAW` + `CAP_NET_ADMIN` (on Debian/Ubuntu, members of `pcap` or `wireshark` group can be granted dumpcap access).
-9. **Exit status:** `0` clean exit; `1` error (invalid BPF, missing interface, permission denied).
-10. **Verification:** Check `0 packets dropped by kernel` on exit; verify `-r out.pcap` opens cleanly in `tshark`/`wireshark`.
-11. **Error diagnosis:** `SIOCETHTOOL(ETHTOOL_GET_TS_INFO)` warnings or `Permission denied` (check AppArmor on Ubuntu when writing `-w /tmp/...` or reading outside `/home`).
+#### Tool 1: `ss` (`iproute2`)
+1. **Binary identity:** `/usr/sbin/ss`, package `iproute2`.
+2. **Purpose:** Fast Netlink (`SOCK_DIAG`) replacement for deprecated `netstat`.
+3. **Syntax:** `ss [OPTIONS] [FILTER]`.
+4. **Options:** `-t`/`-u`/`-x` (TCP/UDP/UNIX), `-l`/`-a` (listening/all), `-n` (numeric), `-p` (PID), `-i` (internal TCP metrics), `-m` (skmem), `-s` (summary).
+5. **Input:** CLI flags and filter expressions (`state`, `dport`, `sport`, `src`, `dst`).
+6. **Output:** Tabular socket list to `stdout`; `stderr` on invalid filter.
+7. **Side effects:** Read-only (except `ss -K` which destroys sockets via `SOCK_DESTROY`).
+8. **Permissions:** Unprivileged for basic listing; `root` needed for `-p` on other users' PIDs and `-K`.
+9. **Exit codes:** `0` success; `1` syntax error; `2` Netlink error.
+10. **Verification:** Cross-check `ss -s` against `/proc/net/sockstat` and `nstat -az`.
+11. **Error diagnosis:** Empty PID column with `-p` = insufficient privileges.
+12. **Discovery:** `ss --help`, `man 8 ss`.
+13. **Distro notes:** Identical across Debian/Ubuntu and RHEL 8/9.
+
+#### Tool 2: `tcpdump`
+1. **Binary identity:** `/usr/bin/tcpdump`, package `tcpdump`.
+2. **Purpose:** Captures, filters (in-kernel via BPF), and decodes live frames or `.pcap` files.
+3. **Syntax:** `tcpdump [OPTIONS] ['BPF_EXPRESSION']`.
+4. **Options:** `-i <iface|any>`, `-nn` (no DNS/port resolution), `-e` (L2 MAC/VLAN), `-v`/`-vv`, `-s 0` (full snaplen), `-w`/`-r` (pcap), `-c N`, `-X`/`-A`.
+5. **Input:** Live NIC via `AF_PACKET` or `-r file.pcap`; BPF filter expression.
+6. **Output:** Decoded summaries to `stdout` (or raw pcap to `-w`); capture/drop stats to `stderr`.
+7. **Side effects:** Enables **promiscuous mode** (unless `-p`); unbuffered capture can drop packets or fill disk.
+8. **Permissions:** `root` or `CAP_NET_RAW` + `CAP_NET_ADMIN`.
+9. **Exit codes:** `0` clean exit; `1` error.
+10. **Verification:** `0 packets dropped by kernel` on exit.
+11. **Error diagnosis:** `Permission denied` on `-w` (check Ubuntu AppArmor `/etc/apparmor.d/usr.bin.tcpdump`).
 12. **Discovery:** `tcpdump --help`, `man 8 tcpdump`, `man 7 pcap-filter`.
-13. **Distribution/version notes:** Ubuntu enforces an AppArmor profile (`/etc/apparmor.d/usr.bin.tcpdump`) restricting file paths; RHEL uses standard DAC + SELinux (`netutils_t`).
+13. **Distro notes:** Ubuntu restricts `-w` paths via AppArmor; RHEL uses SELinux (`netutils_t`).
+
+---
+
+### Full 10-Part Command Pedagogy: `ss`
+
+#### A. Problem & Motivation
+On a server with 50,000 active sockets, legacy `netstat` parses `/proc/net/tcp` text files in userspace—taking seconds and stalling under load. `ss` queries the kernel's `inet_diag` Netlink interface directly in binary, returning thousands of sockets in milliseconds along with internal TCP state (`cwnd`, `rtt`, `retrans`).
+
+#### B. Command Identity
+- **Binary:** `/usr/sbin/ss`
+- **Package:** `iproute2` (Debian/Ubuntu), `iproute` (RHEL)
+- **Subsystem:** `NETLINK_SOCK_DIAG` (`tcp_diag`, `udp_diag`)
+
+#### C. Syntax Grammar
+```text
+ss [ -t | -u | -x | -w ] [ -l | -a ] [ -n ] [ -p ] [ -i ] [ -m ] [ -e ] [ -s ] [ state STATE ] [ '( FILTER )' ]
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+Command:
+```bash
+sudo ss -tin state established '( dport = :443 or sport = :443 )'
+```
+- `sudo`: Ensures `-p` (if added) and all socket diagnostics are visible.
+- `ss`: Invokes Socket Statistics.
+- `-t`: Restrict to TCP sockets.
+- `-i`: Show internal TCP info (`cubic`/`bbr`, `rtt`, `cwnd`, `pacing_rate`, `retrans`).
+- `-n`: Numeric—do not resolve IPs to hostnames or `:443` to `https`.
+- `state established`: Filter in-kernel to `ESTABLISHED` sockets only.
+- `'( dport = :443 or sport = :443 )'`: Quoted `ss` filter expression matching destination or source port 443 (spaces inside parentheses and before `:` are **mandatory** in `ss` filter syntax!).
+
+#### E. Engineering Decision Analysis
+- **Always use `-n` in production:** Resolving thousands of remote IPs via DNS PTR stalls `ss`.
+- **`ss -tulnp` vs `ss -tanp`:** Use `-l` (`-tulnp`) to audit what services are *listening* (`LISTEN` + UDP bound), and `-a` (`-tanp`) to inspect active connections, `CLOSE_WAIT` leaks, and `TIME_WAIT` counts.
+
+#### F. Input / Output Semantics
+- `Recv-Q` / `Send-Q` meaning changes by state!
+  - In `LISTEN` state: `Recv-Q` = current Accept Queue depth; `Send-Q` = configured `backlog` (`min(backlog, somaxconn)`). If `Recv-Q == Send-Q`, the Accept Queue is full!
+  - In `ESTABLISHED` state: `Recv-Q` = unread bytes waiting for application `recv()`; `Send-Q` = sent/queued bytes not yet ACKed by peer.
+
+#### G. Reproducible Execution & Observation
+```bash
+$ sudo ss -tulnp
+Netid State  Recv-Q Send-Q Local Address:Port  Peer Address:Port Process
+tcp   LISTEN 0      4096   0.0.0.0:80          0.0.0.0:*         users:(("nginx",pid=1234,fd=6))
+tcp   LISTEN 0      128    127.0.0.1:5432      0.0.0.0:*         users:(("postgres",pid=1400,fd=5))
+```
+
+#### H. Variations & Counterexamples
+- **Summary of all socket states:** `ss -s`
+- **Force-close a hung socket:** `sudo ss -K dst 192.0.2.50 dport = 443`
+- **Counterexample (Missing Spaces in Filter):** `ss 'dport=:443'` fails with `ss: bison bellows (syntax error)`—`ss` requires spaces around `=` and inside `( ... )`.
+
+#### I. Verification & Troubleshooting
+- If `ss -tulnp` shows `127.0.0.1:5432`, remote clients cannot connect even with firewall rules open—the daemon is bound only to loopback.
+
+#### J. Discovery & Transfer
+- `man 8 ss` lists all 11 TCP states and filter operators (`le`, `ge`, `eq`, `ne`, `and`, `or`).
+
+---
+
+### Full 10-Part Command Pedagogy: `tcpdump`
+
+#### A. Problem & Motivation
+`ss` shows kernel socket state, but cannot tell you what actually crossed the wire (e.g., whether a `SYN` was dropped by an external firewall, whether `RST` arrived, or whether `ZeroWindow` stalled a transfer). `tcpdump` attaches an `AF_PACKET` socket with an in-kernel **BPF** filter to capture and decode raw frames.
+
+#### B. Command Identity
+- **Binary:** `/usr/bin/tcpdump`
+- **Package:** `tcpdump`
+- **Subsystem:** `AF_PACKET` + `libpcap` + in-kernel eBPF/cBPF JIT
+
+#### C. Syntax Grammar
+```text
+tcpdump [ -i IFACE|any ] [ -nn ] [ -e ] [ -v|-vv ] [ -c COUNT ] [ -w FILE.pcap | -r FILE.pcap ] [ 'BPF_FILTER' ]
+```
+
+#### D. Token-by-Token Explanation of a Real Command
+Command:
+```bash
+sudo tcpdump -nn -e -i eth0 -c 50 -w /tmp/cap.pcap 'host 192.0.2.10 and (tcp port 443 or icmp)'
+```
+- `sudo`: Grants `CAP_NET_RAW` + `CAP_NET_ADMIN`.
+- `-nn`: Disables *both* DNS hostname resolution and `/etc/services` port name resolution.
+- `-e`: Includes Layer 2 Ethernet MAC headers and 802.1Q VLAN tags in output.
+- `-i eth0`: Binds to `eth0` (use `-i any` when debugging routing across multiple interfaces).
+- `-c 50`: Automatically exits after 50 matching packets (prevents runaway disk fill).
+- `-w /tmp/cap.pcap`: Writes raw binary frames to disk without expensive ASCII decoding (zero packet-drop overhead).
+- `'host 192.0.2.10 and (tcp port 443 or icmp)'`: Single-quoted BPF filter compiled to kernel bytecode.
+
+#### E. Engineering Decision Analysis
+- **Always use `-w` on busy production servers:** Decoding packets to `stdout` over SSH is slow and causes `packets dropped by kernel`; worse, capturing SSH traffic *over* the SSH session you are viewing creates an infinite feedback loop unless filtered out (`not port 22`)!
+- **Ring-buffer rotation for long captures:** Use `-C 100 -W 10` (10 rotating files of 100 MB each) so disk never fills.
+
+#### F. Input / Output Semantics
+- TCP flags in `tcpdump` output: `[S]` (`SYN`), `[S.]` (`SYN-ACK`), `[.]` (`ACK`), `[P.]` (`PSH-ACK`), `[F.]` (`FIN-ACK`), `[R]` / `[R.]` (`RST`).
+
+#### G. Reproducible Execution & Observation
+```bash
+$ tcpdump -nn -r /tmp/cap.pcap
+12:00:01.000100 IP 10.3.0.10.54322 > 10.3.0.20.8080: Flags [S], seq 1000, win 64240, options [mss 1460,sackOK,TS val 123 ecr 0,nop,wscale 7], length 0
+12:00:01.000145 IP 10.3.0.20.8080 > 10.3.0.10.54322: Flags [S.], seq 5000, ack 1001, win 65160, options [mss 1460,sackOK,TS val 456 ecr 123,nop,wscale 7], length 0
+12:00:01.000160 IP 10.3.0.10.54322 > 10.3.0.20.8080: Flags [.], ack 1, win 502, length 0
+```
+*(Note: By default `tcpdump` prints relative sequence/ack numbers after the handshake unless `-S` is passed!)*
+
+#### H. Variations & Counterexamples
+- **Capture only TCP SYN or RST packets:** `sudo tcpdump -nn -i any 'tcp[tcpflags] & (tcp-syn|tcp-rst) != 0'`
+- **Counterexample (Unquoted Parentheses in Bash):** Running `tcpdump host 10.0.0.1 and (port 80 or port 443)` without quotes triggers `bash: syntax error near unexpected token '('`. Always single-quote BPF expressions.
+
+#### I. Verification & Troubleshooting
+- Always inspect the exit summary: `50 packets captured / 0 packets dropped by kernel`. Non-zero drops mean you must use `-w` or tighten the BPF filter.
+
+#### J. Discovery & Transfer
+- `man 7 pcap-filter` for complete BPF grammar; `tshark -r cap.pcap -Y 'tcp.analysis.retransmission'` for deep L4/L7 analysis.
 
 ---
 
 ## 8. Configuration Language
 
-### 1. Kernel Transport Tuning: `/etc/sysctl.d/*.conf`
-- **Parser & Reload:** `systemd-sysctl` at boot; `sysctl --system` or `sysctl -p <file>` at runtime.
-- **Syntax:** `key = value`, `#` or `;` comments, lexicographical precedence (`99-custom.conf` overrides `10-*.conf`).
-- **Validation:** `sysctl -p --dry-run` (or test key existence in `/proc/sys/`). Unknown keys fail with `sysctl: cannot stat /proc/sys/...: No such file or directory`.
-
+### 1. Kernel Transport Tuning: `/etc/sysctl.d/*.conf` — Character & Semantic Level
 ```ini
 # /etc/sysctl.d/99-tcp-tuning.conf
 net.core.somaxconn = 4096
@@ -217,69 +320,84 @@ net.ipv4.tcp_congestion_control = bbr
 net.core.default_qdisc = fq
 net.ipv4.tcp_tw_reuse = 1
 ```
+- **Character-level lexical rules:**
+  - `.` (dot): Maps directly to `/proc/sys/` directory hierarchy (`net.core.somaxconn` $\to$ `/proc/sys/net/core/somaxconn`).
+  - `=` : Key-value separator (spaces around `=` are optional and trimmed).
+  - `#` or `;`: Line comments.
+  - **Multi-value keys:** Space-separated integers (`net.ipv4.tcp_rmem = 4096 131072 6291456`).
+- **Semantic behavior & precedence:**
+  - `systemd-sysctl` reads `/usr/lib/sysctl.d/*.conf`, `/run/sysctl.d/*.conf`, and `/etc/sysctl.d/*.conf` in **lexicographical order** (`99-*.conf` overrides `10-*.conf`).
+  - Apply at runtime via `sudo sysctl --system` or `sudo sysctl -p /etc/sysctl.d/99-tcp-tuning.conf`.
+  - **Failure Mode:** Setting `tcp_congestion_control = bbr` before `tcp_bbr` kernel module is loaded fails if `CONFIG_TCP_CONG_BBR` is modular (`modprobe tcp_bbr` first).
 
 ### 2. BPF Capture Filters (`tcpdump`) vs. Wireshark Display Filters
 | Aspect | Capture Filter (`libpcap` / BPF) | Display Filter (`Wireshark` / `tshark`) |
 | :--- | :--- | :--- |
 | **When Applied** | In-kernel *before* copying to userspace | Userspace *after* capture, during dissection |
 | **Syntax** | `host 10.0.0.1 and (tcp port 443 or udp port 53)` | `ip.addr == 10.0.0.1 && (tcp.port == 443 || udp.port == 53)` |
-| **Capabilities** | Fast; L2–L4 offsets (`tcp[tcpflags] & tcp-syn != 0`) | Deep L7 dissection (`http.request.method == "POST"`, `tls.handshake.type == 1`, `tcp.analysis.retransmission`) |
+| **Byte-Offset Bitmask** | `tcp[tcpflags] & tcp-syn != 0` (`&` bitwise AND, `!=` comparison) | `tcp.flags.syn == 1` |
+| **Capabilities** | Fast; L2–L4 offsets only | Deep L7 dissection (`http.request.method == "POST"`, `tls.handshake.type == 1`, `tcp.analysis.retransmission`) |
 
 ---
 
 ## 9. Installation and Implementation
 
-- **Debian / Ubuntu:** `sudo apt install iproute2 tcpdump tshark` (`ss` is in `iproute2`).
-- **RHEL / Rocky / AlmaLinux:** `sudo dnf install iproute tcpdump wireshark-cli`.
+- **Debian / Ubuntu:** `sudo apt update && sudo apt install -y iproute2 tcpdump tshark` (`ss` is in `iproute2`).
+- **RHEL / Rocky / AlmaLinux:** `sudo dnf install -y iproute tcpdump wireshark-cli`.
 - **Non-root Capture (Best Practice):** Instead of running GUI Wireshark as `root`, add your user to the `wireshark` group (`sudo usermod -aG wireshark $USER`) so `dumpcap` runs with minimal `CAP_NET_RAW,CAP_NET_ADMIN` file capabilities.
 
 ---
 
-## 10. Verification
+## 10. Verification and Validation
 
-| Check | Command | Healthy Indicator |
-| :--- | :--- | :--- |
-| **Listening Services** | `ss -tulnp` | Expected daemon bound to `0.0.0.0:port` or `[::]:port` (not `127.0.0.1` if remote access needed) |
-| **TCP Congestion & RTT** | `ss -tin dst 192.0.2.10` | `bbr` or `cubic`, low `rtt`, `retrans:0/0` |
-| **Accept Queue Drops** | `nstat -az TcpExtListenOverflows TcpExtListenDrops` | Both counters `0` |
-| **3-Way Handshake** | `tcpdump -ni any -c 3 'tcp[tcpflags] & tcp-syn != 0'` | `[S]`, `[S.]`, `[.]` sequence completes |
+| Check | Command | Healthy Indicator (Validation Criteria) | Failure Indicator |
+| :--- | :--- | :--- | :--- |
+| **Listening Services** | `ss -tulnp` | Daemon bound to `0.0.0.0:port` or `[::]:port` | Bound to `127.0.0.1` (unreachable remotely) |
+| **TCP Congestion & RTT** | `ss -tin dst 192.0.2.10` | `bbr` or `cubic`, low `rtt`, `retrans:0/0` | High `retrans` or `cwnd` collapsed to `1–2` |
+| **Accept Queue Drops** | `nstat -az TcpExtListenOverflows TcpExtListenDrops` | Both counters `0` | Non-zero incrementing (increase `somaxconn` / app workers) |
+| **3-Way Handshake** | `tcpdump -ni any -c 3 'tcp[tcpflags] & tcp-syn != 0'` | `[S]`, `[S.]`, `[.]` sequence completes | Repeated `[S]` with no `[S.]`, or immediate `[R.]` |
 
 ---
 
 ## 11. Troubleshooting
 
-### Systematic Packet Analysis Workflow
-1. **Verify Socket Exists (`ss -tulnp`):** Is the server actually listening on the right IP/port? (`127.0.0.1` vs `0.0.0.0`).
-2. **Capture on Both Sides (`tcpdump -nn -i <if>`):**
-   - `SYN` sent, no reply $\to$ Firewall drop, routing issue, or host down.
-   - `SYN` sent, `RST` (`[R.]`) received immediately $\to$ Port closed (no listener) or active firewall `REJECT`.
-   - `SYN` sent, `SYN-ACK` received, no final `ACK` $\to$ Asymmetric routing or client firewall.
-3. **Diagnose Mid-Connection Stalls:**
-   - **Zero Window (`win 0`):** Receiver application is blocked (CPU/disk/lock contention) and not calling `read()`.
-   - **Duplicate ACKs (`3 dup ACKs`) + Fast Retransmit:** Packet loss on the path.
-   - **RTO (Retransmission Timeout, exponential backoff 0.2s $\to$ 0.4s $\to$ 0.8s):** Severe blackhole or tail loss.
-   - **High `CLOSE_WAIT` count in `ss -s`:** Application failing to close sockets.
+### 10-Step Structured Engineering Diagnostic Method (Transport & Sockets)
+1. **Define the Symptom:** Connection refused (instant), connection timeout (hang), or mid-stream stall/slow throughput?
+2. **Verify Local Listener (`ss -tulnp`):** Confirm daemon is `LISTEN`ing on the expected IP (`0.0.0.0` vs `127.0.0.1`) and port.
+3. **Check Accept Queue Saturation:** In `ss -ltn`, compare `Recv-Q` vs `Send-Q` and check `nstat -az TcpExtListenOverflows`.
+4. **Capture the Handshake (`tcpdump -nn -i <if>`):**
+   - `SYN` sent, immediate `RST-ACK` (`[R.]`) $\to$ Port closed (no listener) or active firewall `REJECT`.
+   - `SYN` sent, repeated `SYN` retries (`0s, 1s, 3s, 7s`) with zero reply $\to$ Silent firewall `DROP` or routing blackhole.
+   - `SYN` $\to$ `SYN-ACK` $\to$ no final `ACK` $\to$ Asymmetric routing or client firewall.
+5. **Diagnose Mid-Connection Stalls (`ZeroWindow`):** Look for `win 0` in `tcpdump` or high `Recv-Q` in `ss -tn`; indicates receiver app is blocked (disk/DB lock/CPU) and not calling `recv()`.
+6. **Diagnose Packet Loss:** Look for `3 dup ACKs` + Fast Retransmit or `RTO` exponential backoff in `tcpdump`, and `retrans` in `ss -tin`.
+7. **Check `CLOSE_WAIT` Leaks:** `ss -s` or `ss -tan state close-wait` — growing count indicates application forgot `close()`.
+8. **Check `TIME_WAIT` / Ephemeral Port Exhaustion:** If outbound connections fail with `EADDRNOTAVAIL`, check `ss -s` `timewait` count vs `sysctl net.ipv4.ip_local_port_range`.
+9. **Check BDP & Buffer Limits:** On high-RTT high-bandwidth links, inspect `ss -tin` for `cwnd` and `wscale`, and verify `net.ipv4.tcp_rmem` max.
+10. **Remediate & Validate:** Fix listener bind/firewall/app `close()`/buffers, then re-verify clean handshake and zero retransmissions.
 
 ---
 
 ## 12. Security
 
-- **SYN Flood Mitigation:** Enable `net.ipv4.tcp_syncookies = 1` (encodes connection state into the `SYN-ACK` ISN so no memory is allocated until the client returns a valid `ACK`).
-- **Ephemeral Port Randomization & Sequence Randomization:** Linux uses SipHash for ISN generation (RFC 6528) to prevent blind TCP spoofing/hijacking.
+- **SYN Flood Mitigation:** Enable `net.ipv4.tcp_syncookies = 1` (encodes connection state into the `SYN-ACK` ISN using SipHash so zero kernel memory is allocated until the client returns a valid `ACK`).
+- **Ephemeral Port & Sequence Randomization:** Linux uses SipHash for ISN generation (RFC 6528) to prevent blind TCP spoofing/hijacking.
 - **Least-Privilege Packet Capture:** Never run `wireshark` as `root`; capture to `.pcap` on production servers using `tcpdump -w` (with `-C` file rotation and `-W` max files) and analyze offline on a workstation.
 
 ---
 
 ## 13. Advanced Engineering
 
-- **BDP (Bandwidth-Delay Product) Sizing:** On a `10 Gbps` link with `50 ms` RTT, $\text{BDP} = 10 \times 10^9 \text{ bps} \times 0.05 \text{ s} / 8 = 62.5 \text{ MB}$. Default Linux `tcp_rmem` max (`6 MB`) caps single-stream throughput to $6 \text{ MB} / 0.05 \text{ s} = 960 \text{ Mbps}$! Raising `net.ipv4.tcp_rmem` and `tcp_wmem` max to `67108864` (64 MB) + `rmem_max`/`wmem_max` unlocks full 10 Gbps single-flow speed.
+- **BDP (Bandwidth-Delay Product) Sizing:** On a `10 Gbps` link with `50 ms` RTT:
+  $$\text{BDP} = \frac{10 \times 10^9\text{ bps} \times 0.05\text{ s}}{8\text{ bits/byte}} = 62.5\text{ MB}$$
+  Default Linux `tcp_rmem` max (`6 MB`) caps single-stream throughput to $6\text{ MB} / 0.05\text{ s} = 960\text{ Mbps}$! Raising `net.ipv4.tcp_rmem` and `tcp_wmem` max to `67108864` (64 MB) + `net.core.rmem_max`/`wmem_max` unlocks full 10 Gbps single-flow speed.
 - **Ephemeral Port Exhaustion on Proxies:** A reverse proxy connecting to one backend `IP:port` is limited by `ip_local_port_range` (~28,000 ports) if all connections share one source IP. Mitigate with HTTP connection pooling, multiple backend ports/IPs, or `IP_BIND_ADDRESS_NO_PORT` (`SO_REUSEADDR`).
 
 ---
 
-## 14. Laboratory: Socket State Inspection, `tcpdump` Capture, and `RST` / `Zero-Window` Fault Injection
+## 14. Practical Laboratories: Socket State Inspection, `tcpdump` Capture, and `RST` / `Drop` Fault Injection
 
-1. **Learning Objective:** Capture a TCP 3-way handshake and data transfer in namespaces, inspect `ss -tin`, and diagnose a closed-port `RST` and an `Accept Queue` / firewall drop.
+1. **Learning Objective:** Capture a TCP 3-way handshake and data transfer in namespaces, inspect `ss -tin`, and diagnose a closed-port `RST` vs. a silent firewall `DROP`.
 2. **Required Knowledge:** D1, D2, `ss`, `tcpdump`.
 3. **Required Environment:** Linux host with `iproute2`, `tcpdump`, `python3` (or `nc`), `nftables`.
 4. **Topology:** `[ns-cli (10.3.0.10/24)] <---> [ns-srv (10.3.0.20/24)]`
@@ -344,7 +462,8 @@ net.ipv4.tcp_tw_reuse = 1
 - **RFC 793 / RFC 9293:** *Transmission Control Protocol (TCP)* (1981 / 2022)
 - **RFC 2018:** *TCP Selective Acknowledgment Options (SACK)* (1996)
 - **RFC 5681:** *TCP Congestion Control* (2009)
-- **RFC 6335:** *Internet Assigned Numbers Authority (IANA) Procedures for Port Numbers* (2011)
+- **RFC 6335:** *IANA Procedures for Port Numbers* (2011)
 - **RFC 7323:** *TCP Extensions for High Performance (Window Scaling & Timestamps)* (2014)
+- **RFC 9438:** *CUBIC for Fast and Long-Distance Networks* (2023)
 - **Linux man-pages:** `ss(8)`, `tcpdump(8)`, `pcap-filter(7)`, `tcp(7)`, `socket(7)`
 - **Linux Kernel Documentation:** `Documentation/networking/ip-sysctl.rst`

@@ -85,7 +85,9 @@ Crystal oscillators drift with temperature (typically 10–50 ppm, or ~1–4 sec
 
 $$\delta = (T_4 - T_1) - (T_3 - T_2), \qquad \theta = \frac{(T_2 - T_1) + (T_3 - T_4)}{2}$$
 
-`chronyd` uses linear regression over recent samples to estimate both current offset and frequency drift rate, adjusting the kernel clock via `adjtimex(2)` (slewing) rather than jumping time backward—which would corrupt database WALs, `make` timestamps, and TLS session caches.
+`chronyd` uses linear regression over recent samples to estimate both current offset and frequency drift rate, adjusting the kernel clock via `adjtimex(2)` (**slewing**) rather than jumping time backward (**stepping**).
+
+> **Why Slewing Matters in Production:** Suppose a PostgreSQL primary node is 4 seconds ahead of UTC and an administrator steps the clock backward by 4 seconds. Transaction timestamps, Write-Ahead Log (WAL) LSN correlations, Prometheus scrape intervals, and `make` build dependencies suddenly appear to travel backward in time, while short-lived TLS/Kerberos tokens may fail replay checks. By contrast, **slewing** speeds up or slows down the kernel tick rate slightly (up to ~500 ppm, or ~43 seconds/day) so time remains strictly monotonic while converging smoothly to UTC. Stepping is reserved exclusively for early boot (`makestep 1.0 3`) before stateful daemons start.
 
 ### 3.3 User & Privilege Model
 Linux separates **authentication** (who you are), **authorization** (what you may do), and **accounting** (what you did).
@@ -122,9 +124,20 @@ flowchart TD
     ResolvConf -->|"Stub symlink or direct"| Upstream
 ```
 
-### 4.3 Network Management Planes: Debian/Ubuntu vs. RHEL
+### 4.3 Network Management Planes: Debian/Ubuntu vs. RHEL & Engineering Trade-Offs
 - **Ubuntu (Server) / Modern Debian:** `Netplan` (`/etc/netplan/*.yaml`) acts as a declarative frontend. At boot (`netplan generate`), it compiles YAML into native unit files under `/run/systemd/network/` for `systemd-networkd` (or `/run/NetworkManager/system-connections/` on desktop).
 - **RHEL-family (RHEL 8/9, Rocky, Alma):** `NetworkManager` is the sole default network daemon. `nmcli` and `nmtui` write persistent keyfiles to `/etc/NetworkManager/system-connections/*.nmconnection` (RHEL 9+) or legacy `ifcfg-*` files (RHEL 8). `systemd-networkd` is not installed by default on RHEL.
+
+#### Engineering Trade-Offs: Netplan / `systemd-networkd` vs. `NetworkManager`
+
+| Dimension | Netplan + `systemd-networkd` | `NetworkManager` (`nmcli` / keyfiles) |
+| :--- | :--- | :--- |
+| **Design Philosophy** | Declarative, static, headless-first infrastructure configuration. | Dynamic, event-driven, desktop-and-server unified daemon with D-Bus API. |
+| **Configuration Surface** | Single-file or layered YAML (`/etc/netplan/*.yaml`) compiled to `/run/systemd/network/*.network`. | Per-connection INI keyfiles (`/etc/NetworkManager/system-connections/*.nmconnection`). |
+| **Dynamic / Hotplug / Wi-Fi / VPN** | Minimal; no native Wi-Fi roaming, WWAN, or desktop VPN plugin ecosystem (`wpa_supplicant` must be wired separately). | First-class support for Wi-Fi, 802.1X, WireGuard/OpenVPN plugins, Bluetooth, and USB hotplugging. |
+| **Safe Remote Rollback** | `netplan try --timeout 60` automatically reverts unconfirmed changes—critical for remote headless servers. | No built-in auto-revert timer; a bad `nmcli con mod` + `up` over SSH locks you out until console/IPMI recovery (unless `nmcli` checkpoint/rollback D-Bus API is scripted). |
+| **Boot Footprint & Dependencies** | Ultra-lightweight, zero Python/GLib runtime in `networkd` itself (Netplan CLI uses Python/C `libnetplan`), ideal for containers/cloud VMs. | Larger daemon footprint (GLib, D-Bus, polkit integration). |
+| **When to Choose Which** | Ubuntu/Debian cloud VMs, bare-metal servers, and immutable images managed by Ansible/cloud-init. | All RHEL-family hosts (vendor-supported path) and workstations/laptops requiring Wi-Fi, VPNs, or dynamic interface switching. |
 
 ---
 
@@ -159,9 +172,11 @@ flowchart TD
 
 ---
 
-## 7. Command-Line Interface (13-Dimension Analysis)
+## 7. Command-Line Interface
 
-### 7.1 `nmcli` (NetworkManager CLI)
+### 7.1 13-Dimension Quick Reference
+
+#### `nmcli` (NetworkManager CLI)
 1. **Binary identity:** `/usr/bin/nmcli` (package `NetworkManager` on RHEL, `network-manager` on Debian/Ubuntu).
 2. **Purpose:** Inspect and control NetworkManager connections, devices, and networking state.
 3. **Syntax grammar:** `nmcli [OPTIONS] OBJECT { COMMAND | help }` where `OBJECT` is `general`, `networking`, `radio`, `connection`, `device`, `agent`, `monitor`.
@@ -174,9 +189,9 @@ flowchart TD
 10. **Verification:** `ip addr show`, `ip route show`, `nmcli con show --active`.
 11. **Error diagnosis:** `Error: Connection activation failed: IP configuration could not be reserved` → DHCP timeout or static IP conflict (ARP DAD failure).
 12. **Discovery:** `nmcli --help`, `man 1 nmcli`, `man 5 nm-settings-keyfile`, `nmcli con mod <id> --help`.
-13. **Distribution notes:** Primary tool on RHEL 8/9; optional on Ubuntu Server (where Netplan + `networkd` is default).
+13. **Distribution notes:** Primary tool on RHEL 8/9; optional on Ubuntu Server (where Netplan + `networkd` / `networkctl` is default).
 
-### 7.2 `chronyc` (Chrony Control Utility)
+#### `chronyc` (Chrony Control Utility)
 1. **Binary identity:** `/usr/bin/chronyc` (package `chrony` on both Debian/Ubuntu and RHEL).
 2. **Purpose:** Monitor and dynamically control the `chronyd` time daemon.
 3. **Syntax grammar:** `chronyc [OPTIONS] [COMMAND]` (interactive shell if no command is passed).
@@ -191,7 +206,7 @@ flowchart TD
 12. **Discovery:** `man 1 chronyc`, `chronyc help`.
 13. **Distribution notes:** Identical binary across distros; daemon user is `_chrony` on Debian/Ubuntu and `chrony` on RHEL.
 
-### 7.3 `useradd` & `chage` (User Lifecycle & Password Aging)
+#### `useradd` & `chage` (User Lifecycle & Password Aging)
 - **`useradd`** (`/usr/sbin/useradd`, pkg `passwd` on Debian / `shadow-utils` on RHEL):
   - **Syntax:** `useradd [OPTIONS] LOGIN` (`-m` create home, `-s` shell, `-u` UID, `-g` primary GID, `-G` supplementary groups, `-r` system account, `-e` expire date).
   - **Input/Side effects:** Reads `/etc/login.defs` and `/etc/default/useradd`, copies `/etc/skel` when `-m` is used, atomically updates `/etc/passwd`, `/etc/shadow`, `/etc/group`, `/etc/gshadow` using `lckpwdf(3)`.
@@ -201,7 +216,7 @@ flowchart TD
   - **Syntax:** `chage [OPTIONS] LOGIN` (`-l` list aging info, `-M` max days, `-m` min days, `-W` warn days, `-I` inactive days after expiry, `-E` account expiration `YYYY-MM-DD`, `-d 0` force password change at next login).
   - **Side effects:** Modifies fields 3–8 in `/etc/shadow`.
 
-### 7.4 `apt` / `dpkg` vs. `dnf` / `rpm`
+#### `apt` / `dpkg` vs. `dnf` / `rpm`
 - **`apt`** (`/usr/bin/apt`, pkg `apt` on Debian/Ubuntu):
   - **Syntax:** `apt [OPTIONS] {update | upgrade | full-upgrade | install | remove | purge | autoremove | search | show}`
   - **Side effects:** `update` refreshes `/var/lib/apt/lists/`; `install`/`upgrade` modifies `/var/lib/dpkg/status` and filesystem. `purge` removes `/etc/` conffiles too; `remove` preserves them.
@@ -211,7 +226,8 @@ flowchart TD
   - **Side effects:** Updates `/var/cache/dnf/` and `/var/lib/rpm/rpmdb.sqlite`. `dnf history undo <ID>` can roll back transactions.
   - **Exit status:** `0` success, `1` error, `100` (`check-update` only) updates available.
 
-### 7.5 `resolvectl`, `hostnamectl`, `timedatectl`, `systemctl`, `visudo`, `sshd`
+#### `networkctl`, `resolvectl`, `hostnamectl`, `timedatectl`, `visudo`, `sshd`
+- **`networkctl`:** (`/usr/bin/networkctl`, `systemd`). Inspects and controls `systemd-networkd` links (`networkctl status`, `networkctl list`, `networkctl reload`, `networkctl reconfigure <iface>`).
 - **`resolvectl`:** (`/usr/bin/resolvectl`, `systemd`). `resolvectl status` inspects per-link DNS servers, DNSSEC, and search domains; `resolvectl query <name>` tests resolution through `systemd-resolved`; `resolvectl flush-caches` clears the local DNS cache.
 - **`hostnamectl`:** (`/usr/bin/hostnamectl`, `systemd`). `hostnamectl set-hostname <fqdn>` sets static (`/etc/hostname`), transient, and pretty hostnames.
 - **`timedatectl`:** (`/usr/bin/timedatectl`, `systemd`). `timedatectl set-timezone UTC`, `timedatectl set-ntp true` (enables/starts `chronyd` or `systemd-timesyncd`).
@@ -220,15 +236,247 @@ flowchart TD
 
 ---
 
+### 7.2 Primary Command Pedagogy (10-Part Deep Dives)
+
+#### 7.2.1 `timedatectl`
+- **A. Problem & Motivation:** Distributed systems, TLS certificate validation, and log correlation fail if hosts run in mismatched local timezones or drift from UTC. Editing `/etc/localtime` manually or running `date -s` does not coordinate with `systemd-timedated`, RTC hardware clocks, or NTP daemons. `timedatectl` provides a single atomic interface to query and configure timezone, NTP enablement, and RTC policy.
+- **B. Command Identity:** `/usr/bin/timedatectl`, part of the `systemd` package on both Debian/Ubuntu and RHEL-family distributions. Communicates over D-Bus with `systemd-timedated.service`.
+- **C. Syntax Grammar:**
+  ```text
+  timedatectl [OPTIONS...] {COMMAND} [ARGUMENTS...]
+  ```
+  Key subcommands: `status`, `show`, `set-timezone <TZ>`, `list-timezones`, `set-ntp <BOOL>`, `set-local-rtc <BOOL>`.
+- **D. Token-by-Token Explanation:**
+  ```bash
+  timedatectl set-timezone UTC && timedatectl set-ntp true
+  ```
+  - `timedatectl`: Invokes the `systemd-timedated` D-Bus client.
+  - `set-timezone`: Subcommand instructing `systemd-timedated` to atomically replace `/etc/localtime`.
+  - `UTC`: Target zoneinfo identifier relative to `/usr/share/zoneinfo/` (e.g., `/usr/share/zoneinfo/UTC`).
+  - `&&`: Shell conditional operator; runs the second command only if the first exits `0`.
+  - `set-ntp`: Subcommand toggling network time synchronization.
+  - `true`: Boolean argument enabling and starting the registered NTP unit (`chronyd.service` / `chrony.service` or `systemd-timesyncd.service`).
+- **E. Engineering Decision Analysis:**
+  - *Why `timedatectl set-timezone UTC` instead of `ln -sf /usr/share/zoneinfo/UTC /etc/localtime`?* `timedatectl` validates the zone against `zoneinfo`, updates `/etc/localtime` atomically, and emits D-Bus properties so running `systemd` services observe the change cleanly.
+  - *Why `UTC` on servers?* Daylight Saving Time (DST) transitions create ambiguous or skipped local wall-clock hours twice a year; keeping all servers in UTC eliminates DST bugs in cron jobs and incident timelines.
+- **F. Input/Output Semantics:**
+  - `stdout`: Human-readable key-value block (`status`), or `Key=Value` lines (`show` for machine parsing, e.g., `timedatectl show -p NTPSynchronized --value`).
+  - `stderr`: PolicyKit/D-Bus permission errors or invalid timezone errors.
+  - Exit codes: `0` on success, non-zero (`1`) on invalid timezone or D-Bus/polkit failure.
+- **G. Reproducible Execution & Observation:**
+  ```text
+  $ timedatectl status
+                 Local time: Sun 2026-11-29 09:30:12 UTC
+             Universal time: Sun 2026-11-29 09:30:12 UTC
+                   RTC time: Sun 2026-11-29 09:30:12
+                  Time zone: UTC (UTC, +0000)
+  System clock synchronized: yes
+                NTP service: active
+            RTC in local TZ: no
+  ```
+- **H. Variations & Counterexamples:**
+  - *Counterexample:* Running `timedatectl set-time "2026-11-29 10:00:00"` while `NTP service: active` fails with `Failed to set time: Automatic time synchronization is enabled`. You must disable NTP first (`set-ntp false`) or let `chronyc makestep` sync from NTP.
+  - *Machine-readable variation:* `timedatectl show -p Timezone -p NTPSynchronized` outputs `Timezone=UTC` and `NTPSynchronized=yes` for Ansible/monitoring scripts.
+- **I. Verification & Troubleshooting:**
+  - Confirm `System clock synchronized: yes` and `RTC in local TZ: no` (dual-boot Windows hosts sometimes set RTC to local time; Linux servers must keep RTC in UTC).
+  - If `NTP service: n/a`, no NTP daemon (`chrony` or `systemd-timesyncd`) is installed or listed in `/usr/lib/systemd/ntp-units.d/`.
+- **J. Discovery & Transfer:** `man 1 timedatectl`, `timedatectl --help`, `timedatectl list-timezones | grep -i america`. The `systemd` `*ctl` pattern (`hostnamectl`, `localectl`, `resolvectl`) shares identical `--no-pager` and `show -p` conventions.
+
+#### 7.2.2 `chronyc`
+- **A. Problem & Motivation:** Knowing that `chronyd` is running (`systemctl is-active chrony`) does not prove the clock is actually synchronized—`chronyd` could be isolated from all upstream NTP peers by a firewall or drifting wildly. `chronyc` exposes `chronyd`'s internal regression state, stratum, offset, and peer reachability in real time.
+- **B. Command Identity:** `/usr/bin/chronyc` (`chrony` package). Connects to `chronyd` over UDP/323 (`127.0.0.1`) for read-only queries and `/run/chrony/chronyd.sock` for privileged control commands.
+- **C. Syntax Grammar:**
+  ```text
+  chronyc [-4|-6] [-n] [-c] [-m] [COMMAND [ARGS...]]
+  ```
+- **D. Token-by-Token Explanation:**
+  ```bash
+  chronyc -n sources -v
+  ```
+  - `chronyc`: Invokes the Chrony control client.
+  - `-n`: Suppresses reverse DNS lookups on peer IP addresses, preventing 5-second DNS timeouts when diagnosing a host with broken DNS.
+  - `sources`: Subcommand displaying all configured NTP servers/pools, their stratum, poll interval, reachability bitmask, and offset.
+  - `-v`: Verbose mode; prints the legend explaining symbols (`^`, `*`, `+`, `-`, `?`, `x`) above the table.
+- **E. Engineering Decision Analysis:**
+  - *Why `chronyc -n sources` over `chronyc sources`?* During an outage where DNS is broken, omitting `-n` causes `chronyc` to block on PTR lookups for every NTP IP, masking the real issue.
+  - *Why `chronyc makestep` over `systemctl restart chronyd`?* Restarting `chronyd` discards in-memory regression samples; `chronyc makestep` immediately steps the clock once while preserving daemon state.
+- **F. Input/Output Semantics:**
+  - `stdout`: Formatted ASCII tables or key-value telemetry; `-c` emits CSV for Prometheus/script ingestion.
+  - `stderr`: `506 Cannot talk to daemon` if `chronyd` is down or socket permissions deny access.
+  - Exit codes: `0` success, `1` daemon unreachable or command error.
+- **G. Reproducible Execution & Observation:**
+  ```text
+  $ chronyc -n tracking
+  Reference ID    : A29FC801 (162.159.200.1)
+  Stratum         : 4
+  Ref time (UTC)  : Sun Nov 29 09:28:44 2026
+  System time     : 0.000142310 seconds fast of NTP time
+  Last offset     : +0.000084112 seconds
+  RMS offset      : 0.000215400 seconds
+  Frequency       : 12.451 ppm slow
+  Skew            : 0.048 ppm
+  Root delay      : 0.014210 seconds
+  Root dispersion : 0.001892 seconds
+  Update interval : 64.2 seconds
+  Leap status     : Normal
+  ```
+- **H. Variations & Counterexamples:**
+  - *Variation:* `chronyc waitsync 10 0.01` blocks up to 10×10s until offset is < 10 ms—ideal in `systemd` `ExecStartPre` for Raft/etcd/database nodes.
+  - *Counterexample:* Running `chronyc makestep` as an unprivileged user fails with `501 Not authorised` because `/run/chrony/chronyd.sock` requires `root` or `chrony`/`_chrony` group membership.
+- **I. Verification & Troubleshooting:**
+  - In `chronyc sources`, `Reach` is an 8-bit **octal** shift register (`377` = `11111111` binary = last 8 polls succeeded; `0` = all failed).
+  - `^*` indicates the active synced peer; `^?` indicates unreachable (check UDP/123 firewall or DNS); `^x` indicates a falseticker (clock disagrees with majority).
+- **J. Discovery & Transfer:** `man 1 chronyc`, `chronyc help`. Understanding octal reachability masks (`377`) and stratum/dispersion metrics transfers directly to legacy `ntpq -pn` and PTP (`pmc`).
+
+#### 7.2.3 `nmcli` and `networkctl`
+- **A. Problem & Motivation:** Running `ip addr add` and `ip route add` mutates kernel Netlink state immediately, **but vanishes on reboot**. Production hosts require persistent, validated network profiles that survive reboots and interface re-enumeration. `nmcli` (RHEL-family / NetworkManager) and `networkctl` (`systemd-networkd` / Netplan) bridge persistent configuration and live kernel state.
+- **B. Command Identity:**
+  - `/usr/bin/nmcli` (`NetworkManager` / `network-manager`).
+  - `/usr/bin/networkctl` (`systemd`, manages `systemd-networkd` units generated by Netplan or `/etc/systemd/network/`).
+- **C. Syntax Grammar:**
+  ```text
+  nmcli [OPTIONS] {general|networking|connection|device} COMMAND [ARGS...]
+  networkctl [OPTIONS] {list|status|reconfigure|reload} [DEVICE...]
+  ```
+- **D. Token-by-Token Explanation:**
+  ```bash
+  nmcli con mod ens18 ipv4.method manual ipv4.addresses 10.20.1.50/24 ipv4.gateway 10.20.1.1 +ipv4.dns 10.20.0.10
+  ```
+  - `nmcli`: NetworkManager CLI client.
+  - `con mod`: Shorthand for `connection modify`—edits the persistent profile on disk rather than transient kernel state.
+  - `ens18`: Connection profile ID (note: profile name may differ from kernel interface name `ifname`).
+  - `ipv4.method manual`: Switches from `auto` (DHCP) to static addressing.
+  - `ipv4.addresses 10.20.1.50/24`: Sets IPv4 address and CIDR prefix length.
+  - `ipv4.gateway 10.20.1.1`: Sets the default IPv4 gateway (`0.0.0.0/0`).
+  - `+ipv4.dns 10.20.0.10`: The leading `+` **appends** a DNS server instead of overwriting existing `ipv4.dns` entries.
+- **E. Engineering Decision Analysis:**
+  - *Why `nmcli con mod` instead of editing `/etc/NetworkManager/system-connections/*.nmconnection` directly?* `nmcli` enforces schema validation, UUID consistency, and `0600` file permissions automatically, preventing NetworkManager from silently ignoring a `0644` keyfile.
+  - *When `networkctl` instead of `nmcli`?* On Ubuntu Server / Debian using Netplan with `renderer: networkd`, `NetworkManager` is absent; `netplan try` compiles YAML and calls `networkctl reload` / `reconfigure` under the hood.
+- **F. Input/Output Semantics:**
+  - `nmcli -t -f NAME,DEVICE,STATE con show` emits colon-delimited fields (`ens18:ens18:activated`) for scripts.
+  - `nmcli` exit codes: `0` success, `2` invalid input, `4` activation failed, `10` connection does not exist.
+- **G. Reproducible Execution & Observation:**
+  ```text
+  $ nmcli -f GENERAL.STATE,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS dev show ens18
+  GENERAL.STATE:                          100 (connected)
+  IP4.ADDRESS[1]:                         10.20.1.50/24
+  IP4.GATEWAY:                            10.20.1.1
+  IP4.DNS[1]:                             10.20.0.10
+  ```
+  And on a `systemd-networkd` / Netplan host:
+  ```text
+  $ networkctl list
+  IDX LINK   TYPE     OPERATIONAL SETUP
+    1 lo     loopback carrier     unmanaged
+    2 ens18  ether    routable    configured
+  ```
+- **H. Variations & Counterexamples:**
+  - *Counterexample (Critical Gotcha):* Running `nmcli con mod ens18 ipv4.addresses ...` writes the keyfile **but does not change the live IP** until you run `nmcli con up ens18` (or `nmcli dev reapply ens18`).
+  - *Counterexample (Netplan):* Running `networkctl reconfigure ens18` without running `netplan generate` / `netplan apply` first re-applies the *old* units in `/run/systemd/network/`.
+- **I. Verification & Troubleshooting:**
+  - Always verify kernel reality after activation with `ip -br addr` and `ip route get 8.8.8.8`.
+  - If `networkctl list` shows `SETUP: unmanaged`, check `/etc/netplan/` permissions (`0600`) and `renderer: networkd`.
+- **J. Discovery & Transfer:** `man 1 nmcli`, `man 5 nm-settings-keyfile`, `man 1 networkctl`, `nmcli con mod ens18 --help`.
+
+#### 7.2.4 `useradd`
+- **A. Problem & Motivation:** Creating a Linux user requires synchronized atomic updates across four files (`/etc/passwd`, `/etc/shadow`, `/etc/group`, `/etc/gshadow`), UID/GID collision avoidance, home directory creation with `/etc/skel` dotfile seeding, and correct `0700`/`0750` ownership. Hand-editing `/etc/passwd` risks race conditions and locked-out accounts.
+- **B. Command Identity:** `/usr/sbin/useradd` (package `passwd` on Debian/Ubuntu, `shadow-utils` on RHEL-family).
+- **C. Syntax Grammar:**
+  ```text
+  useradd [OPTIONS] LOGIN
+  ```
+- **D. Token-by-Token Explanation:**
+  ```bash
+  useradd -m -s /bin/bash -G wheel -c "Ops Admin" opsadmin
+  ```
+  - `useradd`: Invokes the low-level account creation binary.
+  - `-m`: Forces creation of `/home/opsadmin` and copies `/etc/skel` into it (mandatory on Debian/Ubuntu; default on RHEL).
+  - `-s /bin/bash`: Sets login shell (without `-s`, Debian defaults to `/bin/sh`!).
+  - `-G wheel`: Adds `opsadmin` to supplementary group `wheel` (use `sudo` on Debian/Ubuntu; never use `-g` for this, as `-g` changes the *primary* group).
+  - `-c "Ops Admin"`: Sets the GECOS comment field in `/etc/passwd`.
+  - `opsadmin`: The login name (POSIX username).
+- **E. Engineering Decision Analysis:**
+  - *Why `useradd` instead of `adduser` in automation?* On Debian/Ubuntu, `adduser` is an interactive Perl wrapper whose flags differ completely from RHEL (where `adduser` is just a symlink to `useradd`). Using `useradd -m -s /bin/bash` is portable across every Linux distribution and safe in Ansible/cloud-init/Dockerfiles.
+  - *Service accounts:* Use `useradd -r -s /usr/sbin/nologin -M svc_app` (`-r` allocates UID < 1000, `-M` skips home dir, `nologin` blocks interactive shells).
+- **F. Input/Output Semantics:**
+  - Reads defaults from `/etc/login.defs` and `/etc/default/useradd`.
+  - Silent (`0` bytes `stdout`) on success (exit `0`).
+  - Exit codes: `1` cannot update password file, `2` invalid syntax, `6` group does not exist (`-G`), `9` username already exists.
+- **G. Reproducible Execution & Observation:**
+  ```text
+  # useradd -m -s /bin/bash -G sudo opsadmin && id opsadmin
+  uid=1001(opsadmin) gid=1001(opsadmin) groups=1001(opsadmin),27(sudo)
+  ```
+- **H. Variations & Counterexamples:**
+  - *Counterexample:* Running `useradd opsadmin` on Ubuntu without `-m` creates the `/etc/passwd` entry with `/home/opsadmin` listed as home, **but the directory does not exist**, causing SSH/login to fall back to `/`.
+  - *Counterexample:* Running `usermod -G docker opsadmin` (forgetting `-a` for append) **removes** `opsadmin` from `sudo`/`wheel`! Always use `usermod -aG`.
+- **I. Verification & Troubleshooting:** Verify with `id opsadmin`, `getent passwd opsadmin`, and `ls -ld /home/opsadmin`. If exit `6`, check `getent group <group>`.
+- **J. Discovery & Transfer:** `man 8 useradd`, `man 5 login.defs`, `useradd -D` (prints distro defaults).
+
+#### 7.2.5 `apt` and `dnf`
+- **A. Problem & Motivation:** Installing software from raw `.deb` or `.rpm` archives via `dpkg -i` or `rpm -i` does not resolve transitive dependencies or verify upstream repository metadata signatures. `apt` (Debian/Ubuntu) and `dnf` (RHEL-family) provide SAT-based dependency resolution, cryptographic repository verification, and transactional package lifecycles.
+- **B. Command Identity:**
+  - `/usr/bin/apt` (`apt` package, frontend to `libapt-pkg` and `/usr/bin/dpkg`).
+  - `/usr/bin/dnf` (`dnf` package, frontend to `libsolv` and `/usr/bin/rpm`).
+- **C. Syntax Grammar:**
+  ```text
+  apt [OPTIONS] {update | upgrade | full-upgrade | install | remove | purge | autoremove} [PKG...]
+  dnf [OPTIONS] {makecache | check-update | upgrade | install | remove | history} [PKG...]
+  ```
+- **D. Token-by-Token Explanation:**
+  ```bash
+  DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y --no-install-recommends chrony
+  ```
+  - `DEBIAN_FRONTEND=noninteractive`: Suppresses `debconf` interactive TUI prompts (critical in CI/cloud-init).
+  - `apt-get`: Stable plumbing CLI (preferred over `apt` in scripts).
+  - `update`: Downloads `InRelease` metadata and verifies GPG signatures into `/var/lib/apt/lists/`.
+  - `install -y`: Non-interactively confirms package installation.
+  - `--no-install-recommends`: Installs hard `Depends` only, skipping `Recommends` to minimize image size and attack surface.
+  - `chrony`: Target package name.
+  RHEL equivalent: `dnf install -y --setopt=install_weak_deps=False chrony`.
+- **E. Engineering Decision Analysis:**
+  - *Why `apt-get` in scripts instead of `apt`?* `apt` prints a `WARNING: apt does not have a stable CLI interface` when stdout is piped and uses progress bars; `apt-get` guarantees stable machine-friendly behavior.
+  - *`apt remove` vs `apt purge`:* `remove` leaves `/etc/` config files behind (useful if reinstalling); `purge` deletes config files too.
+  - *`dnf history undo`:* `dnf` records every transaction in `/var/lib/dnf/history.sqlite`, allowing rollback (`dnf history undo <ID>`), whereas `apt` has no built-in transaction undo.
+- **F. Input/Output Semantics:**
+  - `apt`: Exit `0` success, `100` error (lock held `/var/lib/dpkg/lock-frontend`, broken deps, GPG failure).
+  - `dnf`: Exit `0` success, `1` error, **`100` on `dnf check-update` when updates are available** (not an error!).
+- **G. Reproducible Execution & Observation:**
+  ```text
+  # dnf install -y chrony
+  Dependencies resolved.
+  ================================================================================
+   Package       Architecture   Version               Repository          Size
+  ================================================================================
+  Installing:
+   chrony        x86_64         4.5-1.el9             baseos              333 k
+  ...
+  Complete!
+  ```
+- **H. Variations & Counterexamples:**
+  - *Counterexample:* Running `apt install -y pkg` without `apt update` on a fresh container fails with `E: Unable to locate package pkg` because `/var/lib/apt/lists/` is empty.
+  - *Counterexample:* Running `apt upgrade` when a kernel ABI bump requires a new package name (`linux-image-6.8...`) holds back the kernel; `apt full-upgrade` (or `dist-upgrade`) is required to install new dependencies / remove obsolete ones.
+- **I. Verification & Troubleshooting:**
+  - Debian/Ubuntu: `apt-get check`, `dpkg -l <pkg>`, `dpkg --configure -a` (recovers interrupted installs).
+  - RHEL: `dnf check`, `rpm -q <pkg>`, `rpm -V <pkg>` (verifies file checksums/permissions against RPM DB).
+- **J. Discovery & Transfer:** `man 8 apt-get`, `man 8 dnf`, `apt-cache policy <pkg>`, `dnf provides /usr/sbin/sshd`.
+
+---
+
 ## 8. Configuration Language
 
 ### 8.1 `cloud-init` (`#cloud-config` YAML)
 - **Purpose & Parser:** Read by `cloud-init` (Python `PyYAML` + JSONSchema validator) during `config` and `final` stages.
-- **Lexical & Syntactic Structure:** Must begin with the exact magic comment `#cloud-config` on line 1. Strictly 2-space-indented YAML (tabs are illegal). Comments start with `#`.
-- **Data Types:** Mappings (dicts), sequences (lists), scalars (strings, booleans `true`/`false`, integers), multiline block scalars (`|` literal, `>` folded).
-- **Scope & Precedence:** Cloud-init merges user-data, vendor-data, and `/etc/cloud/cloud.cfg.d/*.cfg` (lexicographical order; `99_*` overrides `00_*`).
-- **Validation:** `cloud-init schema --config-file user-data.yaml` (or `cloud-init schema --system` on a booted host).
-- **Error Behavior:** Invalid YAML syntax causes `cloud-init` to log a traceback to `/var/log/cloud-init.log` and skip module execution (fail-open for boot, fail-closed for the specific module).
+- **Character-Level Anatomy:**
+  1. **Magic Header (Line 1, Column 1):** Must begin with the exact 13-character sequence `#cloud-config` followed by a newline—any leading whitespace or preceding blank line causes `cloud-init` to ignore the file as a non-cloud-config user-data script.
+  2. **Indentation:** Strictly spaces (2 spaces per level is standard); literal tab characters (`\t`, ASCII `0x09`) are **illegal** in YAML and raise a `ScannerError`.
+  3. **Sequence & Mapping Tokens:** Mappings use `key: value` (note the mandatory space after `:`). Sequences use `- ` (hyphen + space).
+  4. **Quoting & Octal Traps:** Strings containing `: `, `#`, or leading zeros (e.g., file permissions in `write_files`) **must** be quoted: `permissions: '0640'` (unquoted `0640` can be parsed as decimal or octal depending on YAML 1.1 vs 1.2).
+  5. **Block Scalars:** `|` preserves newlines literally (for scripts/files); `>` folds newlines into spaces.
+- **Semantic-Level Evaluation:**
+  - **Scope & Precedence:** Cloud-init merges user-data, vendor-data, and `/etc/cloud/cloud.cfg.d/*.cfg` in lexicographical order (`99_*` overrides `00_*`). By default, lists replace rather than append unless `merge_how` is specified.
+  - **Stage Execution:** `users`, `ssh_authorized_keys`, and `write_files` run in `cloud-config.service`; `packages` and `runcmd` run in `cloud-final.service`.
+  - **Validation & Error Behavior:** `cloud-init schema --config-file user-data.yaml` (or `cloud-init schema --system` on a booted host). Invalid YAML syntax causes `cloud-init` to log a traceback to `/var/log/cloud-init.log` and skip module execution (fail-open for boot, fail-closed for the specific module).
 
 ```yaml
 #cloud-config
@@ -243,6 +491,11 @@ users:
     sudo: ALL=(ALL) NOPASSWD:ALL
     ssh_authorized_keys:
       - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... opsadmin@bastion
+write_files:
+  - path: /etc/sysctl.d/99-custom.conf
+    permissions: '0644'          # Quoted so YAML passes exact string '0644'
+    content: |
+      net.ipv4.ip_forward = 0
 package_update: true
 packages:
   - chrony
@@ -251,20 +504,41 @@ packages:
 
 ### 8.2 `chrony.conf` (`/etc/chrony/chrony.conf` or `/etc/chrony.conf`)
 - **Purpose & Parser:** Read by `chronyd` at startup (and partially re-evaluated via `chronyc reload sources`).
-- **Lexical & Syntactic Structure:** Line-oriented, whitespace-delimited directives. `#` or `!` starts a comment.
-- **Data Types:** Hostnames/IPs, integer/float seconds, CIDR networks (`allow 10.0.0.0/8`), keyword flags (`iburst`, `nts`, `offline`).
-- **Key Directives:**
-  - `pool 2.pool.ntp.org iburst` — Queries pool DNS and sends a burst of 4–8 packets at startup for rapid initial sync.
-  - `makestep 1.0 3` — Steps the clock if offset > 1.0s during the first 3 updates (prevents multi-hour slews at boot).
-  - `driftfile /var/lib/chrony/chrony.drift` — Persists measured oscillator drift across reboots.
-  - `rtcsync` — Periodically copies system time to hardware RTC every 11 minutes.
-- **Validation & Error Behavior:** `chronyd -p` parses and prints the configuration without starting; invalid syntax causes `chronyd` to exit non-zero (fail-closed).
+- **Character-Level Anatomy:**
+  1. **Line-Oriented Whitespace Delimitation:** Each directive occupies one line; tokens are separated by one or more spaces or tabs (`0x20`/`0x09`). No quotes, semicolons, or braces are used.
+  2. **Comments:** Any line whose first non-whitespace character is `#` or `!` (a legacy `ntpd` convention) is a comment. Inline `#` comments after directives are *not* universally supported—keep comments on their own lines.
+  3. **Data Types:** Hostnames/IPs, floating-point or integer seconds (`1.0`, `3`), CIDR networks (`allow 10.0.0.0/8`), filesystem paths (`/var/lib/chrony/chrony.drift`), and keyword flags (`iburst`, `nts`, `offline`).
+- **Semantic-Level Evaluation:**
+  - `pool 2.pool.ntp.org iburst` — Queries DNS for multiple A/AAAA records (unlike `server`, which picks one) and sends an initial burst of 4–8 packets at 2-second intervals for rapid startup convergence.
+  - `makestep 1.0 3` — Permits stepping (instead of slewing) only if the clock offset exceeds `1.0` second during the first `3` clock updates after `chronyd` starts.
+  - `driftfile /var/lib/chrony/chrony.drift` — Persists measured crystal oscillator drift (in ppm) across reboots so `chronyd` immediately compensates before reaching NTP peers.
+  - `rtcsync` — Enables kernel synchronization of the hardware RTC every 11 minutes.
+  - `sourcedir /etc/chrony/sources.d` — Modular drop-in directory for `.sources` files (evaluated on `chronyc reload sources`).
+- **Validation & Error Behavior:** `chronyd -p` parses and prints the effective configuration without starting; invalid syntax causes `chronyd` to exit non-zero (fail-closed).
 
 ### 8.3 `sshd_config` (`/etc/ssh/sshd_config` & `/etc/ssh/sshd_config.d/*.conf`)
 - **Purpose & Parser:** Read by `sshd` at startup and on `SIGHUP` (`systemctl reload sshd`).
-- **Lexical & Syntactic Structure:** Case-insensitive `Keyword Argument(s)` pairs per line. `#` comments. Quotes required only for arguments with spaces.
-- **Scope & Inheritance (Critical Rule):** **First match wins** for global directives (unlike most config languages where last wins!). `Include /etc/ssh/sshd_config.d/*.conf` is evaluated at the exact line it appears—so `50-cloud-init.conf` placed at the top overrides directives later in `sshd_config`. `Match` blocks (`Match User`, `Match Address`, `Match Group`) at the bottom override global settings for matching connections.
-- **Validation & Error Behavior:** `sshd -t` (syntax) and `sshd -T` (effective config). `sshd` refuses to start or reload if syntax is invalid (fail-closed, preserving existing active sessions).
+- **Character-Level Anatomy:**
+  1. **Syntax:** `Keyword Argument1 [Argument2 ...]` separated by whitespace (spaces/tabs) or a single `=` (`Port 22` and `Port=22` are both valid, though space is canonical).
+  2. **Case Sensitivity:** Directive keywords (`PermitRootLogin`, `permitrootlogin`) are **case-insensitive**; file paths, usernames, and group names (`AllowGroups wheel`) are **case-sensitive**.
+  3. **Quotes & Whitespace:** Quotes (`"..."`) are **only** required when an argument contains spaces (e.g., `AuthorizedKeysFile ".ssh/authorized_keys .ssh/authorized_keys2"`). Unquoted `#` starts a comment; `#` inside quotes is literal.
+- **Semantic-Level Evaluation (Critical Rules):**
+  1. **First-Match-Wins (Global Scope):** Unlike almost every other Unix config file, `sshd` binds the **first** occurrence of a global directive and silently ignores later duplicates!
+  2. **`Include` Is Positional:** `Include /etc/ssh/sshd_config.d/*.conf` is expanded **at the exact line it appears** in `/etc/ssh/sshd_config`. On Ubuntu 22.04+/24.04 and RHEL 9, `Include` appears near line 1—so `01-hardening.conf` wins over `50-cloud-init.conf`, and both win over lines at the bottom of `/etc/ssh/sshd_config`.
+  3. **`Match` Blocks (Conditional Scope):** A `Match` line (`Match User`, `Match Group`, `Match Address`) starts a conditional block that **ends only at the next `Match` line or EOF**. `Match` blocks **must** be placed at the bottom of the file (after all global directives), because any directive after a `Match` line belongs to that `Match` block! Within a matching connection, `Match` directives override global defaults (still first-match-wins across multiple `Match` blocks).
+- **Validation & Error Behavior:** `sshd -t` validates syntax; `sshd -T -C user=opsadmin,addr=10.0.0.5` dumps the exact effective parameters for a simulated connection. `sshd` refuses to start or reload if syntax is invalid (fail-closed, preserving existing active sessions).
+
+```text
+# /etc/ssh/sshd_config.d/01-hardening.conf
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+
+# Conditional override at bottom of /etc/ssh/sshd_config:
+Match Address 10.20.0.0/24 User backup_svc
+    AuthenticationMethods publickey
+    AllowTcpForwarding no
+```
 
 ### 8.4 `/etc/sudoers` & `/etc/sudoers.d/*`
 - **Purpose & Parser:** Read dynamically on every `sudo` invocation by `sudoers.so`.

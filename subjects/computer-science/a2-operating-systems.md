@@ -53,20 +53,22 @@ An **Operating System (OS)**—specifically its **kernel**—solves three fundam
 ## 3. Fundamentals
 
 ### 3.1 Privilege Separation: Kernel Space vs. User Space
-Modern CPUs enforce privilege separation in hardware:
+**Problem & Prerequisites**: If user code could write to `CR3` (the page table root from A1) or execute `HLT`, any process could read another process's secrets or halt the machine.
+
+**Mechanism**: Modern CPUs enforce privilege rings in hardware:
 - **x86_64**: Uses **Ring 0** (Kernel) and **Ring 3** (Userspace); Rings 1 and 2 are unused by Linux. Instructions like `HLT`, `LGDT`, `WRMSR`, and `MOV CR3` trigger a **General Protection Fault (`#GP`)** if executed in Ring 3.
 - **ARM64 (AArch64)**: Uses **EL0** (Userspace), **EL1** (OS Kernel), **EL2** (Hypervisor), and **EL3** (Secure Monitor).
 
-A userspace program transitions into Ring 0 only via controlled gates:
-1. **System Calls** (`SYSCALL` instruction on x86_64, `SVC` on ARM64): Synchronous request for kernel services (`read`, `write`, `mmap`).
-2. **Hardware Interrupts** (APIC timer, NVMe/NIC MSI-X): Asynchronous preemption of userspace.
+A userspace program transitions into Ring 0 only via controlled hardware gates:
+1. **System Calls** (`SYSCALL` instruction on x86_64, `SVC` on ARM64): `SYSCALL` reads the kernel entry address from `IA32_LSTAR` MSR, saves `RIP` into `RCX` and `RFLAGS` into `R11`, switches privilege to Ring 0, and enters the kernel syscall dispatcher.
+2. **Hardware Interrupts** (APIC timer, NVMe/NIC MSI-X): Asynchronous preemption of userspace via the Interrupt Descriptor Table (IDT).
 3. **CPU Exceptions** (Page Fault `#PF`, Divide-by-Zero `#DE`): Synchronous hardware traps.
 
-### 3.2 Processes vs. Threads
+### 3.2 Processes, Threads, and Copy-on-Write
 - **Process**: An isolated execution container owning a **virtual address space** (`mm_struct`), **file descriptor table** (`files_struct`), **signal handlers**, and **security credentials** (UID/GID/capabilities).
 - **Thread**: A schedulable execution unit (program counter `RIP`, stack `RSP`, registers) within a process. Threads in the same process **share** the virtual address space, heap, and file descriptors, but each has its own **user stack** and **kernel stack**.
-- **Linux Implementation**: Linux does not distinguish processes and threads at the scheduler level—both are represented by `struct task_struct` and created via the `clone()` syscall:
-  - `fork()` calls `clone()` with no sharing flags (creates a new `mm_struct` using **Copy-on-Write**).
+- **Linux Implementation (`clone()` unification)**: Linux does not distinguish processes and threads at the scheduler level—both are represented by `struct task_struct` and created via the `clone()` syscall:
+  - `fork()` calls `clone()` with no sharing flags, creating a new `mm_struct` using **Copy-on-Write (CoW)**: instead of copying gigabytes of RAM, the kernel duplicates only the page tables and marks all writable PTEs **read-only** in both parent and child. When either writes to a shared page, the MMU raises `#PF`; the kernel allocates a new 4 KB frame, copies the page, and marks both PTEs writable.
   - `pthread_create()` calls `clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD ...)` so all threads share the same TGID (Thread Group ID = POSIX PID) while having distinct TIDs.
 
 ```text
@@ -90,13 +92,13 @@ Linux 64-bit Process Virtual Address Space (x86_64):
 ```
 
 ### 3.3 Deadlocks and the Four Coffman Conditions
-A **deadlock** occurs when a set of threads are permanently blocked because each holds a resource and waits for another held by a thread in the same set. All four **Coffman conditions** must hold simultaneously:
+A **deadlock** occurs when a set of threads are permanently blocked because each holds a resource and waits for another held by a thread in the same set. For example, if Thread 1 locks `Mutex A` then waits for `Mutex B`, while Thread 2 locks `Mutex B` then waits for `Mutex A`, both stall forever. All four **Coffman conditions** must hold simultaneously:
 1. **Mutual Exclusion**: At least one resource cannot be shared concurrently.
 2. **Hold and Wait**: A thread holds at least one resource while waiting to acquire another.
 3. **No Preemption**: Resources cannot be forcibly revoked; they must be released voluntarily.
 4. **Circular Wait**: A closed chain of threads $T_0 \to T_1 \to \dots \to T_n \to T_0$ exists where each waits for a resource held by the next.
 
-**Remediation**: Break any single condition—most practically **Circular Wait** via **strict global lock ordering** (always acquire Mutex A before Mutex B).
+**Remediation**: Break any single condition—most practically **Circular Wait** via **strict global lock ordering** (always acquire `Mutex A` before `Mutex B` across all code paths).
 
 ---
 
@@ -145,26 +147,36 @@ A **context switch** transfers CPU execution from Task A to Task B:
 3. **Restore State**: Kernel loads Task B's saved registers and stack pointer, then returns to Ring 3 via `SYSRET` or `IRETQ`.
 4. **Indirect Cost**: Beyond the ~1–3 $\mu$s direct switch cost, Task B suffers **cold L1/L2 caches** and TLB misses until its working set warms up.
 
-### 5.2 CPU Scheduling: CFS to EEVDF
-- **CFS** assigned each runnable task a **virtual runtime (`vruntime`)** weighted by its `nice` value ($-20$ highest priority to $+19$ lowest). A Red-Black tree ordered tasks by `vruntime`, always picking the leftmost (smallest `vruntime`) task.
-- **EEVDF** (Linux 6.6+) refines this using **lag** (how much CPU time a task is owed relative to its fair share) and **virtual deadline** ($v_d = v_e + \frac{\text{slice}}{\text{weight}}$). A task is **eligible** only if its lag $\ge 0$, and among eligible tasks, EEVDF picks the one with the **earliest virtual deadline**, giving latency-sensitive tasks (small time slices) deterministic responsiveness without CFS's ad-hoc `wakeup_granularity` heuristics.
+### 5.2 CPU Scheduling: CFS to EEVDF Math
+**CFS (Completely Fair Scheduler)** assigned each runnable task a **virtual runtime (`vruntime`)** weighted by its `nice` value ($-20$ highest priority to $+19$ lowest; `nice=0` has weight $w_0 = 1024$, and each nice step scales weight by $\approx 1.25\times$):
+$$\Delta v_i = \Delta t \times \frac{1024}{w_i}$$
+A Red-Black tree ordered tasks by `vruntime`, always picking the leftmost (smallest `vruntime`) task. However, CFS struggled with latency-sensitive tasks, requiring ad-hoc `wakeup_granularity` heuristics.
+
+**EEVDF (Earliest Eligible Virtual Deadline First, Linux 6.6+)** replaces heuristics with exact mathematical scheduling:
+1. **Lag ($L_i$)**: Measures how much CPU time a task is owed relative to ideal processor sharing ($L_i = S_i - s_i$, ideal service minus actual service).
+2. **Eligibility**: A task is **eligible** to run only if $L_i \ge 0$ (it has not exceeded its fair share).
+3. **Virtual Deadline ($v_d$)**: Each task requests a time slice $q_i$ (default `sysctl_sched_base_slice` = 3 ms, or smaller for latency-sensitive tasks):
+   $$v_d = v_e + \frac{q_i}{w_i}$$
+   where $v_e$ is the task's eligible virtual time. Among all eligible tasks, EEVDF picks the one with the **earliest $v_d$** ($O(\log n)$ in an augmented Red-Black tree). A task requesting a 0.5 ms slice gets an earlier virtual deadline than a batch task requesting a 10 ms slice, guaranteeing low tail latency without sacrificing long-term fairness.
 
 ### 5.3 Synchronization Primitives
 | Primitive | Behavior on Contention | Context Allowed | Typical Use Case |
 | :--- | :--- | :--- | :--- |
 | **Atomic (`LOCK CMPXCHG`)** | Hardware bus/cache-line lock (no sleep) | User & Kernel (incl. IRQ) | Reference counters, lock-free queues |
 | **Spinlock** | Busy-waits in a tight loop burning CPU | Kernel (disables preemption/IRQs) | Very short critical sections (< context switch time) |
-| **Mutex (`futex`)** | Sleeps in kernel waitqueue, yields CPU | User & Kernel (sleepable context) | General-purpose mutual exclusion |
+| **Mutex (`futex`)** | Fast-path atomic `cmpxchg` in Ring 3; sleeps via `futex(FUTEX_WAIT)` syscall only on contention | User & Kernel (sleepable context) | General-purpose mutual exclusion |
 | **Semaphore** | Counting sleep lock (`wait`/`post`) | User & Kernel | Resource pools, producer-consumer signaling |
-| **RCU** | Readers never lock; writers copy, swap pointer, and free after grace period | Kernel (read-mostly) | Routing tables, VFS dentry cache, module lists |
+| **RCU** | Readers never lock (`rcu_read_lock()` = zero overhead); writers copy, swap pointer, and free after grace period (`synchronize_rcu()`) | Kernel (read-mostly) | Routing tables, VFS dentry cache, module lists |
 
-### 5.4 Memory Management: Page Faults, Buddy, SLUB, and OOM
+### 5.4 Memory Management: Page Faults, Buddy Math, SLUB, and OOM
 - **Demand Paging & Page Faults (`#PF`)**: `malloc()`/`mmap()` only reserve virtual address ranges (`vm_area_struct`). Physical frames are allocated lazily on first access when the MMU raises `#PF`:
   - **Minor Page Fault**: Page is already in RAM (e.g., in the **Page Cache** or shared zero page) or needs CoW duplication—no disk I/O required.
   - **Major Page Fault**: Page must be read from block storage (swap or file-backed `mmap`), stalling the thread for microseconds to milliseconds.
-- **Buddy Allocator**: Manages physical page frames in power-of-2 orders ($2^0 = 4\text{ KB}$ up to $2^{10} = 4\text{ MB}$), coalescing adjacent free blocks to combat external fragmentation.
-- **SLUB Allocator**: Sits atop the Buddy allocator, carving 4 KB/larger slabs into fixed-size object caches (`task_struct`, `dentry`, `ext4_inode_cache`) to eliminate internal fragmentation and constructor overhead.
-- **Page Cache & Reclamation**: Unused RAM is used as **Page Cache** for disk files. Under memory pressure, `kswapd` evicts clean page cache pages first, then writes dirty pages (`pdflush`/writeback) or swaps anonymous pages. If reclamation fails, the **OOM Killer** scores processes (`oom_score` + `oom_score_adj` from `-1000` to `+1000`) and sends `SIGKILL` to the highest-scoring process.
+- **Buddy Allocator**: Manages physical page frames in power-of-2 orders ($2^k \times 4\text{ KB}$, for $k \in [0, 10]$, i.e., 4 KB up to 4 MB). When a block of order $k$ is freed, the kernel computes its buddy's Page Frame Number via bitwise XOR ($\text{buddy\_pfn} = \text{pfn} \oplus 2^k$) and coalesces them into order $k+1$ if the buddy is also free, combating external fragmentation.
+- **SLUB Allocator**: Sits atop the Buddy allocator, carving 4 KB/larger slabs into fixed-size object caches (`task_struct`, `dentry`, `ext4_inode_cache`) with lock-free per-CPU partial lists, eliminating internal fragmentation.
+- **Overcommit & OOM Killer**: With `vm.overcommit_memory = 2`, the kernel enforces a strict virtual commit ceiling:
+  $$\text{CommitLimit} = \text{SwapTotal} + \left\lfloor \text{MemTotal} \times \frac{\text{vm.overcommit\_ratio}}{100} \right\rfloor$$
+  Under memory exhaustion, `kswapd` evicts clean Page Cache pages first, then writes dirty pages (`dirty_background_ratio` async vs. `dirty_ratio` synchronous stall) or swaps anonymous pages. If reclamation fails, the **OOM Killer** scores processes (`oom_score` + `oom_score_adj` from `-1000` to `+1000`) and sends `SIGKILL` to the highest-scoring process.
 
 ---
 
@@ -182,91 +194,171 @@ OS inspection and tuning rely on:
 
 ## 7. Command-Line Interface
 
-### 7.1 `ps`
-1. **Binary identity**: `/usr/bin/ps` (package: `procps` on Debian/Ubuntu, `procps-ng` on RHEL-family).
-2. **Purpose & problem solved**: Captures a point-in-time snapshot of active processes and threads from `/proc`.
-3. **Syntax grammar**: `ps [options]` (supports UNIX `-ef`, BSD `aux`, and GNU `--sort` styles).
-4. **Options & modifiers**:
-   - `-ef` / `aux`: Full process listing with UID, PID, PPID, CPU%, MEM%, VSZ, RSS, STAT, COMMAND.
-   - `-eLf` / `axms`: Show individual kernel threads (LWP/TID).
-   - `-eo pid,ppid,stat,wchan:32,comm`: Custom columns including kernel wait channel (`wchan`, critical for diagnosing `D`-state hangs).
-   - `--forest` / `axjf`: ASCII process hierarchy tree.
-5. **Input**: Reads `/proc/<pid>/stat`, `/proc/<pid>/status`, `/proc/<pid>/cmdline`.
-6. **Output**: Columnar text on `stdout`; syntax errors on `stderr`.
-7. **Side effects**: Read-only.
-8. **Permissions**: Unprivileged (though `hidepid=2` mount option on `/proc` restricts visibility to own UID).
-9. **Exit status**: `0` on success; `1` on no matching processes or syntax error.
-10. **Verification**: Cross-check `PID` and `VmRSS` against `/proc/<pid>/status`.
-11. **Error diagnosis**: Empty `wchan` (`-`) means the task is currently running (`R`); `Z` in `STAT` with `<defunct>` means an unreaped zombie whose parent (`PPID`) should be inspected.
-12. **Discovery**: `man 1 ps`, `ps --help all`, `ps L` (lists all format specifiers).
-13. **Distribution/version notes**: Package is named `procps` on Debian/Ubuntu and `procps-ng` on RHEL-family; flags are identical.
+### 13-Dimension Quick-Reference Summary Table
 
-### 7.2 `vmstat`
-1. **Binary identity**: `/usr/bin/vmstat` (package: `procps` / `procps-ng`).
-2. **Purpose & problem solved**: Reports real-time virtual memory, process runqueue, swap I/O, block I/O, interrupt/context-switch rates, and CPU breakdown.
-3. **Syntax grammar**: `vmstat [options] [delay [count]]`
-4. **Options & modifiers**:
-   - `-S M`: Display memory in megabytes.
-   - `-s`: Cumulative event counters (total page faults, context switches).
-   - `-d`: Disk I/O statistics.
-   - `-t`: Append timestamps to each sample line.
-5. **Input**: Reads `/proc/stat`, `/proc/meminfo`, `/proc/vmstat`, `/proc/diskstats`.
-6. **Output**: Tabular time-series on `stdout`. Note: the **first line** is always the average since boot; subsequent lines (`vmstat 1`) show per-interval deltas.
-7. **Side effects**: Read-only.
-8. **Permissions**: Unprivileged.
-9. **Exit status**: `0` on success; `1` on invalid arguments.
-10. **Verification**: Cross-check `si`/`so` (swap in/out) against `/proc/vmstat` `pswpin`/`pswpout`.
-11. **Error diagnosis**: High `r` (runnable > CPU count) = CPU saturation; high `b` (uninterruptible sleep) + high `wa` (iowait) = storage/NFS bottleneck; sustained `si`/`so > 0` = active memory thrashing.
-12. **Discovery**: `man 8 vmstat`, `vmstat --help`.
-13. **Distribution/version notes**: Consistent across Debian/Ubuntu and RHEL-family.
-
-### 7.3 `slabtop`
-1. **Binary identity**: `/usr/bin/slabtop` (package: `procps` / `procps-ng`).
-2. **Purpose & problem solved**: Displays real-time kernel SLUB/SLAB cache usage, identifying kernel memory leaks (e.g., unbounded `dentry` or `kmalloc-*` growth).
-3. **Syntax grammar**: `slabtop [options]`
-4. **Options & modifiers**:
-   - `-o`: Once mode (print once and exit, ideal for scripts/logs).
-   - `-s <sort>`: Sort by `c` (cache size), `o` (number of objects), `a` (active objects), `n` (name).
-   - `-d <secs>`: Refresh interval.
-5. **Input**: Reads `/proc/slabinfo` (or `/sys/kernel/slab/*`).
-6. **Output**: Sorted table of `OBJS`, `ACTIVE`, `USE%`, `OBJ SIZE`, `SLABS`, `OBJ/SLAB`, `CACHE SIZE`, `NAME`.
-7. **Side effects**: Read-only.
-8. **Permissions**: Requires `root` (`/proc/slabinfo` is `0400` root-only on modern kernels to prevent KASLR/heap side-channel leaks).
-9. **Exit status**: `0` on success; `1` on permission denied.
-10. **Verification**: Sum of `CACHE SIZE` approximates `SReclaimable + SUnreclaim` (`Slab`) in `/proc/meminfo`.
-11. **Error diagnosis**: `fopen /proc/slabinfo: Permission denied` means missing `sudo`. Huge `dentry` or `inode_cache` is reclaimable (`SReclaimable`); huge `kmalloc-1k` or `skbuff_head_cache` (`SUnreclaim`) indicates a kernel/driver memory leak or socket buffer buildup.
-12. **Discovery**: `man 1 slabtop`, `slabtop --help`.
-13. **Distribution/version notes**: Identical on Debian/Ubuntu and RHEL-family.
-
-### 7.4 `sysctl`
-1. **Binary identity**: `/usr/sbin/sysctl` (package: `procps` / `procps-ng`).
-2. **Purpose & problem solved**: Reads and modifies kernel runtime parameters exposed under `/proc/sys/`.
-3. **Syntax grammar**: `sysctl [options] [variable[=value]] ...`
-4. **Options & modifiers**:
-   - `-a`: Dump all readable kernel parameters.
-   - `-w key=value`: Write a runtime parameter immediately (non-persistent).
-   - `-p [file]`: Load settings from `/etc/sysctl.conf` or a specified file.
-   - `--system`: Load all `.conf` files from `/etc/sysctl.d/`, `/run/sysctl.d/`, `/usr/lib/sysctl.d/` in precedence order.
-5. **Input**: CLI key-value pairs and `.conf` files.
-6. **Output**: `key = value` on `stdout`; unknown key or permission errors on `stderr`.
-7. **Side effects**: Mutates live kernel subsystem behavior immediately in `/proc/sys/`.
-8. **Permissions**: Reading most keys is unprivileged; writing (`-w`, `-p`, `--system`) requires `root`.
-9. **Exit status**: `0` on success; non-zero on invalid key, read-only key, or permission failure.
-10. **Verification**: `cat /proc/sys/vm/swappiness` or `sysctl vm.swappiness`.
-11. **Error diagnosis**: `sysctl: cannot stat /proc/sys/...: No such file or directory` indicates the relevant kernel module (e.g., `br_netfilter` or `nf_conntrack`) is not loaded.
-12. **Discovery**: `man 8 sysctl`, `man 5 sysctl.conf`, `man 5 sysctl.d`.
-13. **Distribution/version notes**: Modern Debian/Ubuntu and RHEL-family both deprecate monolithic `/etc/sysctl.conf` in favor of drop-in `/etc/sysctl.d/*.conf` applied by `systemd-sysctl.service`.
+| Dimension | `ps` | `vmstat` | `slabtop` | `sysctl` |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. Binary Identity** | `/usr/bin/ps` (`procps` / `procps-ng`) | `/usr/bin/vmstat` (`procps` / `procps-ng`) | `/usr/bin/slabtop` (`procps` / `procps-ng`) | `/usr/sbin/sysctl` (`procps` / `procps-ng`) |
+| **2. Purpose** | Point-in-time process/thread snapshot | Real-time runqueue, VM, swap, I/O, CPU rates | Real-time kernel SLUB/SLAB cache usage | Reads/writes `/proc/sys/*` kernel tunables |
+| **3. Syntax** | `ps [options]` | `vmstat [options] [delay [count]]` | `slabtop [options]` | `sysctl [options] [var[=val]] ...` |
+| **4. Key Options** | `-ef`, `aux`, `-eLf`, `-eo ...`, `--forest` | `-S M`, `-s`, `-d`, `-t` | `-o`, `-s c\|o\|a\|n`, `-d <secs>` | `-a`, `-w`, `-p [file]`, `--system` |
+| **5. Input** | `/proc/<pid>/{stat,status,cmdline}` | `/proc/{stat,meminfo,vmstat,diskstats}` | `/proc/slabinfo` / `/sys/kernel/slab/*` | CLI args, `/etc/sysctl.d/*.conf` |
+| **6. Output** | Columnar text on `stdout`; errors `stderr` | Time-series table on `stdout` | Sorted slab table on `stdout` | `key = value` on `stdout`; errors `stderr` |
+| **7. Side Effects** | Read-only | Read-only | Read-only | Mutates live kernel behavior (`/proc/sys/`) |
+| **8. Permissions** | Unprivileged (unless `hidepid=2`) | Unprivileged | `root` (`/proc/slabinfo` is `0400`) | Read: unprivileged; Write: `root` |
+| **9. Exit Codes** | `0` ok, `1` no match / syntax error | `0` ok, `1` invalid arg | `0` ok, `1` permission denied | `0` ok, non-zero on bad key/perm |
+| **10. Verification** | `/proc/<pid>/status` | `/proc/vmstat` (`pswpin`/`pswpout`) | `SReclaimable+SUnreclaim` in `/proc/meminfo` | `cat /proc/sys/vm/swappiness` |
+| **11. Error Diagnosis** | `STAT=Z` -> unreaped zombie; `STAT=D` -> check `wchan` | `r > CPUs` -> CPU sat; `si/so > 0` -> thrashing | `Permission denied` -> missing `sudo` | `No such file` -> kernel module not loaded |
+| **12. Discovery** | `man 1 ps`, `ps L` | `man 8 vmstat`, `vmstat --help` | `man 1 slabtop`, `slabtop --help` | `man 8 sysctl`, `man 5 sysctl.d` |
+| **13. Distro Notes** | `procps` (Deb) vs `procps-ng` (RHEL) | Identical across Debian & RHEL | Identical across Debian & RHEL | Drop-in `/etc/sysctl.d/*.conf` preferred |
 
 ---
 
-## 8. Configuration Language (`sysctl.d` and `/proc` Inspection)
+### 7.1 `ps` — Deep Pedagogical Breakdown
 
-### 8.1 `sysctl.d(5)` Configuration Language
-- **Parser**: `systemd-sysctl` at boot and `sysctl --system` at runtime.
-- **Syntax**: Line-oriented `key = value` pairs. Lines starting with `#` or `;` are comments. Blank lines are ignored.
-- **Data Types**: Integers (`vm.swappiness = 10`), space-separated integer tuples (`kernel.printk = 3 4 1 3`), booleans (`0`/`1`), strings (`kernel.core_pattern`).
-- **Scope & Precedence**: Files are read in lexicographical order across `/etc/sysctl.d/*.conf`, `/run/sysctl.d/*.conf`, `/usr/lib/sysctl.d/*.conf`. If two files exist with the **same filename**, `/etc/sysctl.d/` overrides `/usr/lib/sysctl.d/`. Later lexicographical files (`99-custom.conf`) override earlier ones (`10-defaults.conf`).
-- **Error Behavior**: By default, `sysctl --system` logs invalid keys and continues; prefixing a line with `-` (e.g., `-net.ipv4.conf.all.rp_filter = 1`) suppresses errors if a key/module is absent.
+- **A. Problem & Motivation**: When a service hangs or consumes excessive CPU/RAM, engineers need an exact, scriptable snapshot of process states (`R`, `S`, `D`, `Z`), parent-child hierarchies, and kernel wait channels (`wchan`) without the screen-clearing overhead of `top`.
+- **B. Command Identity**: `/usr/bin/ps` (`procps` on Debian/Ubuntu, `procps-ng` on RHEL-family).
+- **C. Syntax Grammar**: `ps [options]` — uniquely supports three option styles: UNIX (`-ef`, preceded by `-`), BSD (`aux`, no `-`), and GNU (`--forest`, `--sort`, preceded by `--`). Mixing styles carelessly (e.g., `ps -aux`) triggers a syntax warning.
+- **D. Token-by-Token Explanation**:
+  ```bash
+  ps -eo pid,ppid,stat,wchan:32,comm --sort=-pid | head -n 15
+  ```
+  - `-e`: Selects **every** process on the system (equivalent to `-A`). Omitting `-e` shows only processes attached to your current terminal!
+  - `-o pid,ppid,stat,wchan:32,comm`: Custom output format specifier. `wchan:32` widens the kernel wait-channel column to 32 characters (preventing truncation of long kernel function names like `nfs_wait_bit_killable`).
+  - `--sort=-pid`: Sorts numerically descending (`-` prefix) by `pid`.
+  - `| head -n 15`: Pipelines `stdout` to display the top 15 lines.
+- **E. Engineering Decision Analysis**: Use `ps` for deterministic, parseable snapshots and `wchan`/`STAT` debugging. Use `top`/`htop` for interactive live monitoring, and `pidstat` (`sysstat`) for per-thread time-series CPU/I/O deltas.
+- **F. Input & Output Semantics**: Reads `/proc/<pid>/{stat,status,cmdline}`. Outputs columnar text to `stdout`, syntax errors to `stderr`. Read-only; exits `0` on success, `1` on syntax error or no matching processes.
+- **G. Execution & Observation**:
+  - Command: `ps -eo pid,ppid,stat,wchan:24,comm | head -n 6`
+  - Sample Output:
+    ```text
+        PID    PPID STAT WCHAN                    COMMAND
+          1       0 Ss   ep_poll                  systemd
+          2       0 S    kthreadd                 kthreadd
+    ```
+    Here `systemd` is in interruptible sleep (`S`), session leader (`s`), waiting in `ep_poll` (`epoll_wait`).
+- **H. Variations & Counterexamples**:
+  - `ps -eLf`: Adds `LWP` (thread ID) and `NLWP` (thread count) to inspect individual threads inside a multi-threaded process.
+  - Counterexample: Running `ps aux | grep nginx` often matches the `grep nginx` process itself; use `ps -C nginx -o pid,stat,comm` or `pgrep -a nginx` to avoid false positives.
+- **I. Verification & Troubleshooting**: If `ps` only shows your own processes, `/proc` is mounted with `hidepid=2`. Empty `wchan` (`-`) means the task is actively running (`R`).
+- **J. Discovery & Transfer**: `man 1 ps`, `ps --help all`, `ps L` (prints every valid `-o` format keyword).
+
+---
+
+### 7.2 `vmstat` — Deep Pedagogical Breakdown
+
+- **A. Problem & Motivation**: Instantaneous snapshots hide trends. To distinguish CPU saturation from disk I/O stalls or active swap thrashing, you need synchronized per-second deltas of runqueue depth, swap I/O, interrupts, context switches, and CPU time breakdown.
+- **B. Command Identity**: `/usr/bin/vmstat` (`procps` / `procps-ng`).
+- **C. Syntax Grammar**: `vmstat [options] [delay [count]]` — `delay` (seconds between samples) and `count` (number of samples) are optional positional integers. Without `delay`, `vmstat` prints one summary line since boot and exits.
+- **D. Token-by-Token Explanation**:
+  ```bash
+  vmstat -SM -t 1 5
+  ```
+  - `-SM`: Displays memory columns (`swpd`, `free`, `buff`, `cache`) in **megabytes** ($1024^2$ bytes) instead of kilobytes, preventing column overflow on large-RAM servers.
+  - `-t`: Appends a local wall-clock timestamp to each row (essential for correlating spikes with application logs).
+  - `1`: Sampling interval in seconds.
+  - `5`: Stop after 5 samples (omitting `5` runs indefinitely until `Ctrl+C`).
+- **E. Engineering Decision Analysis**: `vmstat` is the fastest first-response triage tool for overall system saturation. For per-device block latency (`await`, `aqu-sz`), switch to `iostat -xz 1`; for historical data across days, use `sar`.
+- **F. Input & Output Semantics**: Reads `/proc/stat`, `/proc/meminfo`, `/proc/vmstat`, `/proc/diskstats`. Writes tabular rows to `stdout`. Read-only; exits `0` on success, `1` on invalid arguments.
+- **G. Execution & Observation**:
+  - Command: `vmstat -SM -t 1 3`
+  - Sample Output:
+    ```text
+    procs -----------memory---------- ---swap-- -----io---- -system-- ------cpu----- -----timestamp-----
+     r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st                 UTC
+     1  0      0   4210    180   3120    0    0     2    14  320  540  2  1 97  0  0 2026-11-29 09:00:01
+     0  0      0   4210    180   3120    0    0     0     0  210  410  0  0 100 0 0 2026-11-29 09:00:02
+    ```
+    **Critical rule**: Line 1 is **always the average since boot**; only lines 2+ reflect the 1-second interval!
+- **H. Variations & Counterexamples**:
+  - `vmstat -s`: Prints cumulative event counters (total minor/major page faults, context switches, boot time).
+  - Counterexample: Treating line 1 of `vmstat 1` as current load causes false alarms if a spike occurred hours earlier after boot.
+- **I. Verification & Troubleshooting**: `r > vCPU count` = CPU saturation; `b > 0` + high `wa` = storage/NFS stall; `si`/`so > 0` = active swap thrashing; `st > 0` = noisy-neighbor CPU steal on a VM hypervisor.
+- **J. Discovery & Transfer**: `man 8 vmstat`, `vmstat --help`.
+
+---
+
+### 7.3 `slabtop` — Deep Pedagogical Breakdown
+
+- **A. Problem & Motivation**: When `/proc/meminfo` shows `MemAvailable` dropping toward zero while userspace `ps` RSS totals remain small, memory is trapped inside the kernel's **SLUB** object allocator. `slabtop` identifies which exact kernel cache (`dentry`, `inode_cache`, `kmalloc-1k`) is consuming RAM.
+- **B. Command Identity**: `/usr/bin/slabtop` (`procps` / `procps-ng`).
+- **C. Syntax Grammar**: `slabtop [options]` — defaults to an interactive full-screen `ncurses` loop unless `-o` is passed.
+- **D. Token-by-Token Explanation**:
+  ```bash
+  sudo slabtop -o -s c | head -n 12
+  ```
+  - `sudo`: Mandatory because `/proc/slabinfo` has `0400` root-only permissions (hiding kernel slab addresses/counts from unprivileged users to mitigate KASLR/heap side channels).
+  - `-o` (`--once`): Prints one snapshot to `stdout` and exits immediately, making it safe to pipe into `head` or save in incident logs.
+  - `-s c` (`--sort=c`): Sorts descending by **cache size** (`c`). Alternatives: `o` (object count), `a` (active objects), `n` (alphabetical name).
+- **E. Engineering Decision Analysis**: Use `slabtop` when `Slab` (`SReclaimable + SUnreclaim`) in `/proc/meminfo` is abnormally large. For userspace heap leaks, use `pmap -x <pid>` or Valgrind/ASan instead.
+- **F. Input & Output Semantics**: Reads `/proc/slabinfo` (or `/sys/kernel/slab/*`). Outputs formatted table to `stdout`, errors to `stderr`. Read-only; exits `0` on success, `1` on permission denied.
+- **G. Execution & Observation**:
+  - Command: `sudo slabtop -o -s c | head -n 10`
+  - Sample Output:
+    ```text
+     Active / Total Objects (% used)    : 1420100 / 1510200 (94.0%)
+     Active / Total Slabs (% used)      : 42100 / 42100 (100.0%)
+     Active / Total Caches (% used)     : 112 / 145 (77.2%)
+     Active / Total Size (% used)       : 384.20M / 412.50M (93.1%)
+
+      OBJS ACTIVE  USE OBJ SIZE  SLABS OBJ/SLAB CACHE SIZE NAME
+    512000 508120  99%    0.19K  24380       21     97520K dentry
+    180400 179100  99%    0.59K  13876       13     111008K inode_cache
+    ```
+- **H. Variations & Counterexamples**:
+  - Counterexample: Running `slabtop` inside a pipe without `-o` (e.g., `sudo slabtop | head`) hangs or garbles terminal escape sequences because it enters interactive `ncurses` mode.
+- **I. Verification & Troubleshooting**: Huge `dentry`/`inode_cache` is reclaimable (`SReclaimable`, often caused by scanning millions of tiny files); huge `kmalloc-*` or `skbuff_head_cache` (`SUnreclaim`) points to a kernel driver leak or network buffer buildup.
+- **J. Discovery & Transfer**: `man 1 slabtop`, `slabtop --help`.
+
+---
+
+### 7.4 `sysctl` — Deep Pedagogical Breakdown
+
+- **A. Problem & Motivation**: Tuning kernel subsystems (virtual memory, TCP buffers, security restrictions) at runtime requires writing to hundreds of `/proc/sys/*` paths. `sysctl` provides a standardized dotted-key interface to query, validate, and atomically reload persistent `.conf` drop-ins.
+- **B. Command Identity**: `/usr/sbin/sysctl` (`procps` / `procps-ng`).
+- **C. Syntax Grammar**: `sysctl [options] [variable[=value]] ...` — dotted keys map directly to `/proc/sys/` paths (`vm.swappiness` $\leftrightarrow$ `/proc/sys/vm/swappiness`).
+- **D. Token-by-Token Explanation**:
+  ```bash
+  sudo sysctl -w vm.swappiness=10
+  ```
+  - `sudo`: Required for writing any `/proc/sys/*` parameter.
+  - `-w`: Explicitly marks a write operation (optional in modern `sysctl` when `=` is present, but good practice for clarity). Note: `-w` is **ephemeral**—it does not survive a reboot!
+  - `vm.swappiness=10`: Sets `/proc/sys/vm/swappiness` to `10`. Do not put spaces around `=` on the CLI (unlike inside `.conf` files), or the shell will split them into separate tokens!
+- **E. Engineering Decision Analysis**: Use `sysctl --system` to apply persistent configuration from `/etc/sysctl.d/*.conf` cleanly. Avoid `echo 10 > /proc/sys/vm/swappiness` in scripts when `sysctl -w` provides clearer error reporting and logging, and avoid editing `/etc/sysctl.conf` directly on systemd distros.
+- **F. Input & Output Semantics**: Reads/writes `/proc/sys/*` and `.conf` files. Prints `key = value` to `stdout`, errors to `stderr`. **Side effects**: Mutates live kernel behavior immediately. Exit code `0` on success, non-zero on unknown key or permission failure.
+- **G. Execution & Observation**:
+  - Command: `sysctl vm.swappiness && sudo sysctl -w vm.swappiness=10`
+  - Sample Output:
+    ```text
+    vm.swappiness = 60
+    vm.swappiness = 10
+    ```
+- **H. Variations & Counterexamples**:
+  - `sysctl --system`: Loads all `.conf` files across `/etc/sysctl.d/`, `/run/sysctl.d/`, `/usr/lib/sysctl.d/` in strict systemd precedence order.
+  - Counterexample: Running `sudo sysctl -w vm.swappiness = 10` (with spaces around `=`) fails because the shell passes `vm.swappiness`, `=`, and `10` as three separate arguments.
+- **I. Verification & Troubleshooting**: `sysctl: cannot stat /proc/sys/net/bridge/...: No such file or directory` means the kernel module (`br_netfilter`) is not loaded yet. Cross-check with `cat /proc/sys/vm/swappiness`.
+- **J. Discovery & Transfer**: `man 8 sysctl`, `man 5 sysctl.conf`, `man 5 sysctl.d`.
+
+---
+
+## 8. Configuration Language (`sysctl.d(5)` and `/proc/*` Inspection)
+
+### 8.1 `sysctl.d(5)` Formal Configuration Language
+- **Parsers**: `systemd-sysctl` (at boot via `systemd-sysctl.service`) and `sysctl --system` (at runtime).
+- **Character-Level Syntax**:
+  - **Key-Value Pairs**: `key = value` (whitespace around `=` is allowed and stripped in `.conf` files).
+  - **Path Separator Mapping**: Dots (`.`) and slashes (`/`) are interchangeable in keys (`net.ipv4.ip_forward` $\equiv$ `net/ipv4/ip_forward`). If a network interface name itself contains a dot (e.g., VLAN `eth0.100`), use `/` as the path separator and `.` inside the interface name: `net/ipv4/conf/eth0.100/rp_filter = 1` (or `net.ipv4.conf.eth0/100.rp_filter = 1`).
+  - **Comments**: Lines whose first non-whitespace character is `#` or `;` are comments. Blank lines are ignored.
+  - **Error-Suppression Prefix (`-`)**: Prefixing a key with `-` (e.g., `-net.ipv4.conf.all.rp_filter = 1`) instructs `systemd-sysctl` / `sysctl` to ignore errors if the key does not exist (e.g., module not loaded).
+  - **Line Continuation**: Lines ending with `\` continue onto the next line.
+- **Data Types**:
+  - Scalar integers (`vm.swappiness = 10`), booleans (`0`/`1`), space-separated integer tuples (`kernel.printk = 3 4 1 3`), strings (`kernel.core_pattern = |/usr/lib/systemd/systemd-coredump ...`).
+- **Scope & Precedence**:
+  - Directories searched: `/etc/sysctl.d/*.conf`, `/run/sysctl.d/*.conf`, `/usr/local/lib/sysctl.d/*.conf`, `/usr/lib/sysctl.d/*.conf`.
+  - **Override Rule 1 (Same Filename)**: `/etc/sysctl.d/50-default.conf` completely shadows `/usr/lib/sysctl.d/50-default.conf`.
+  - **Override Rule 2 (Lexicographical Order)**: Files across all directories are sorted lexicographically by filename; later files (`99-custom.conf`) override earlier files (`10-defaults.conf`).
+- **Validation & Reload**: Inspect effective merged configuration with `/usr/lib/systemd/systemd-sysctl --cat-config`; apply live without reboot via `sudo sysctl --system`.
 
 ### 8.2 Key Kernel Memory & Scheduler Tunables
 | Parameter | Default (Typical) | Engineering Meaning |
@@ -276,6 +368,11 @@ OS inspection and tuning rely on:
 | `vm.dirty_background_ratio` | `10` (%) | Dirty page cache % triggering asynchronous background writeback (`flusher` threads). |
 | `vm.dirty_ratio` | `20` (%) | Dirty page cache % blocking writing processes synchronously until I/O drains. |
 | `vm.panic_on_oom` | `0` | `0`: invoke OOM killer; `1`: kernel panic on OOM (used in HA clusters to trigger immediate failover). |
+
+### 8.3 `/proc/*` Formal Inspection Interfaces
+- `/proc/<pid>/status`: Human-readable `Key:\tValue` stanzas (`VmRSS`, `VmSwap`, `Threads`, `voluntary_ctxt_switches`).
+- `/proc/<pid>/maps`: Space-separated virtual memory regions (`start-end perms offset dev inode pathname`).
+- `/proc/pressure/{cpu,memory,io}`: PSI metrics formatted as `some avg10=0.00 avg60=0.00 avg300=0.00 total=0` and `full ...`.
 
 ---
 
@@ -293,6 +390,7 @@ stat -fc %T /sys/fs/cgroup/
 ```
 Persist custom kernel tunables cleanly via `/etc/sysctl.d/99-systems-tuning.conf`:
 ```ini
+# /etc/sysctl.d/99-systems-tuning.conf
 vm.swappiness = 10
 vm.dirty_background_ratio = 5
 vm.dirty_ratio = 15
@@ -397,7 +495,7 @@ Apply without reboot: `sudo sysctl --system`.
 | **Level 2** | **Administrator** | How do you make `vm.swappiness=10` active immediately and persistent across reboots? | Create `/etc/sysctl.d/99-swap.conf` with `vm.swappiness = 10` and run `sudo sysctl --system`. |
 | **Level 3** | **Engineer** | Explain why `fork()` of a 16 GB process succeeds almost instantaneously without copying 16 GB of RAM. | `fork()` uses Copy-on-Write (CoW): it duplicates only the page tables and marks shared physical pages read-only; physical pages are copied lazily only when either process writes and triggers `#PF`. |
 | **Level 4** | **Senior Engineer** | A server has 128 GB RAM, `ps` shows processes using only 20 GB RSS, yet `MemAvailable` is near 0 and OOM kills occur. Diagnose the cause and the exact command to isolate it. | Kernel memory leak or massive un-reclaimable kernel allocation (`SUnreclaim` in `/proc/meminfo`). Run `sudo slabtop -o -s c` to identify the specific leaking SLUB cache (e.g., `kmalloc-*` or `skbuff_*`). |
-| **Level 5** | **Architect** | Compare CFS vs. EEVDF and spinlocks vs. futexes vs. RCU for a 64-core packet-filtering/routing daemon. | EEVDF uses virtual deadlines and lag for better tail-latency fairness than CFS. Use RCU for read-mostly routing table lookups (zero reader lock overhead), spinlocks only for brief per-CPU IRQ-safe updates, and futexes for sleepable control-plane coordination. |
+| **Level 5** | **Architect** | Compare CFS vs. EEVDF and spinlocks vs. futexes vs. RCU for a 64-core packet-filtering/routing daemon. | EEVDF uses virtual deadlines ($v_d = v_e + \text{slice}/w_i$) and lag ($L_i \ge 0$) for better tail-latency fairness than CFS. Use RCU for read-mostly routing table lookups (zero reader lock overhead), spinlocks only for brief per-CPU IRQ-safe updates, and futexes for sleepable control-plane coordination. |
 
 ---
 

@@ -19,6 +19,14 @@ Because there is only one kernel, container startup takes milliseconds (`fork` +
 ### 1.2 The Problem Solved
 Before containers, deploying applications across environments suffered from **"works on my machine"** drift: shared library mismatches (`glibc`, OpenSSL), conflicting Python/Node runtimes, and mutable host configurations. Containers solve this by bundling the application binary and its entire user-space dependency tree into an immutable, content-addressable OCI image while isolating runtime state.
 
+### 1.3 Engineering Trade-off: Podman (Daemonless/Rootless) vs. Docker (`dockerd`)
+| Dimension | Podman (`libpod` + `crun`) | Docker (`dockerd` + `containerd`) |
+| :--- | :--- | :--- |
+| **Process Model** | **Daemonless**: `fork`/`exec` per container (`conmon` monitor) | **Daemonful**: persistent root-owned `dockerd` + `containerd` |
+| **Rootless Security** | First-class default via `user` namespaces & `pasta` | Optional (`dockerd-rootless.sh`); standard install gives `docker` group root-equivalent access |
+| **Systemd Integration** | Native (`Quadlet` `.container` units managed by `systemd`) | `dockerd` manages restart policies independently of `systemd` |
+| **Ecosystem & Compose** | OCI-compatible; `podman compose` or `podman kube play` | De facto CI/desktop standard; mature `docker compose` & BuildKit |
+
 ---
 
 ## 2. History and Terminology
@@ -63,13 +71,18 @@ While namespaces control visibility, **cgroups v2** (mounted at `/sys/fs/cgroup`
 - **I/O**: `io.max` (read/write BPS and IOPS limits per block device `major:minor`).
 
 ### 3.3 `overlayfs` Image Layers
-An OCI image consists of read-only tar layers stacked using Linux **`overlayfs`**:
-- **`lowerdir`**: One or more read-only image layers (e.g., `base_os:runtime_deps:app_code`).
-- **`upperdir`**: Single writable layer for the running container.
-- **`workdir`**: Empty scratch directory on the same filesystem as `upperdir` for atomic operations.
-- **`merged`**: Unified mount point exposed as the container's `/`.
-
-When a container modifies a file from `lowerdir`, `overlayfs` performs **copy-up**—copying the entire file into `upperdir` before writing. Deletions create **whiteout** files (character device `0/0`) in `upperdir` to mask lower-layer files.
+- **Problem**: If 20 containers all start from `debian:12` (80 MB), copying `debian:12` 20 times wastes 1.6 GB of disk and slows startup.
+- **Mental Model**: `overlayfs` is a **union filesystem** that stacks read-only image layers (`lowerdir`) underneath a single thin per-container writable layer (`upperdir`), presenting a unified directory tree (`merged`).
+- **Mechanism**:
+  - **`lowerdir`**: One or more read-only image layers (e.g., `base_os:runtime_deps:app_code`).
+  - **`upperdir`**: Single writable layer for the running container.
+  - **`workdir`**: Empty scratch directory on the same filesystem as `upperdir` for atomic operations.
+  - **`merged`**: Unified mount point exposed as the container's `/`.
+- **Minimal Example (Copy-up & Whiteout)**:
+  1. Container reads `/etc/nginx/nginx.conf` → served directly from `lowerdir` (zero extra disk).
+  2. Container appends a line to `/etc/nginx/nginx.conf` → `overlayfs` performs **copy-up**, copying the *entire* file into `upperdir` before modifying it (`lowerdir` stays immutable).
+  3. Container runs `rm /usr/bin/curl` → `overlayfs` creates a **whiteout** file (character device `0/0`) in `upperdir` masking `/usr/bin/curl` in `lowerdir`.
+- **Failure Mode (Image Bloat)**: Running `RUN apt-get install ...` in Layer 1 and `RUN rm -rf /var/lib/apt/lists/*` in Layer 2 does **not** shrink the OCI image—Layer 1 still holds the deleted bytes, and Layer 2 merely adds whiteouts! Always clean caches in the *same* `RUN` instruction.
 
 ---
 
@@ -128,9 +141,11 @@ An unprivileged user cannot create a `veth` pair in the host root network namesp
 
 ---
 
-## 7. Command-Line Interface
+## 7. Command-Line Interface (13-Dimension Reference + 10-Part Pedagogy)
 
-### 7.1 `podman` — 13-Dimension Analysis
+### 7.1 `podman`
+
+#### 13-Dimension Quick Reference
 1. **Binary identity**: `/usr/bin/podman`, provided by the `podman` package (Go binary using `libpod`).
 2. **Purpose & problem solved**: Daemonless, rootless-capable CLI for building, running, and managing OCI containers and Kubernetes-compatible Pods.
 3. **Syntax grammar**: `podman [global-options] <subcommand> [options] [target]` (e.g., `podman run -d --name web -p 8080:80 nginx:alpine`).
@@ -151,7 +166,39 @@ An unprivileged user cannot create a `veth` pair in the host root network namesp
 12. **Discovery**: `podman --help`, `podman <cmd> --help`, `man 1 podman`, `man 1 podman-run`.
 13. **Distribution/version notes**: RHEL 9 / Fedora ships Podman 4/5 with `netavark` + `crun` + `pasta`; Ubuntu 22.04/24.04 ships Podman 3/4 (`sudo apt install podman`).
 
-### 7.2 `docker` — 13-Dimension Analysis
+#### 10-Part Command Pedagogy: `podman`
+- **A. Problem & Motivation**: Running an untrusted or dependency-heavy service directly on the host pollutes `/usr/lib` and risks host compromise; running a root-owned container daemon (`dockerd`) still leaves a root privilege-escalation socket. `podman` runs isolated containers under your unprivileged UID with zero daemon.
+- **B. Command Identity**: `/usr/bin/podman` (`podman` package, `libpod` + `crun`).
+- **C. Syntax Grammar**: `podman run [isolation_and_cgroup_flags] <image[:tag]> [command...]`
+- **D. Token-by-Token Explanation**:
+  ```bash
+  podman run -d --name api --read-only --cap-drop=ALL -m 256m -p 127.0.0.1:8080:8080 -v ./data:/data:Z ghcr.io/org/api:1.0
+  ```
+  - `run` — Pulls image if missing, creates OCI bundle + namespaces/cgroups, and starts process.
+  - `-d` — Detaches from TTY; `conmon` holds stdio and logs to journald/file.
+  - `--name api` — Assigns a deterministic container name (for `podman logs api`).
+  - `--read-only` — Mounts the container's `overlayfs` rootfs read-only (blocks runtime binary tampering).
+  - `--cap-drop=ALL` — Strips all Linux capabilities (`CAP_NET_RAW`, `CAP_CHOWN`, etc.).
+  - `-m 256m` — Sets `memory.max = 268435456` in cgroups v2.
+  - `-p 127.0.0.1:8080:8080` — Publishes container port 8080 **only** on host loopback (not `0.0.0.0`).
+  - `-v ./data:/data:Z` — Bind-mounts `./data` and relabels it with a private MCS SELinux context (`:Z`).
+  - `ghcr.io/org/api:1.0` — Fully qualified OCI image reference.
+- **E. Engineering Decision Analysis**: Binding `-p 127.0.0.1:8080:8080` instead of `-p 8080:8080` prevents bypassing host firewall expectations (or exposing internal services on `eth0`) when behind a reverse proxy like `nginx`.
+- **F. Input/Output Semantics**: Reads OCI image layers from local storage/registry; prints 64-char container ID to `stdout` in `-d` mode.
+- **G. Reproducible Execution & Observation**:
+  ```bash
+  podman run --rm --read-only --cap-drop=ALL -m 64m alpine:3.20 cat /proc/self/status | grep CapEff
+  # Output: CapEff: 0000000000000000
+  ```
+- **H. Variations & Counterexamples**:
+  - *Variation*: `--userns=keep-id` maps your host UID (e.g., `1000`) to `1000` inside the container so bind-mounted files match your ownership.
+  - *Counterexample*: Using `:Z` on a shared system directory like `/home/user` relabels your entire home directory to `container_file_t`, breaking SSH logins! Only use `:Z` on dedicated container data subdirectories.
+- **I. Verification & Troubleshooting**: Use `podman inspect api` to verify `HostConfig.ReadonlyRootfs`, `Memory`, and `State.OOMKilled`.
+- **J. Discovery & Transfer**: `man 1 podman-run`, `podman run --help`. Flag syntax is 99% identical to `docker run`.
+
+### 7.2 `docker`
+
+#### 13-Dimension Quick Reference
 1. **Binary identity**: `/usr/bin/docker`, provided by `docker-ce-cli` (upstream) or `docker.io` (Debian/Ubuntu).
 2. **Purpose & problem solved**: Client CLI communicating with `dockerd` over `/var/run/docker.sock` (or TCP/TLS) to manage containers, images, networks, and volumes.
 3. **Syntax grammar**: `docker [global-options] <object> <verb> [options] [args]` (e.g., `docker container ls`, `docker image build -t app:1.0 .`).
@@ -167,14 +214,45 @@ An unprivileged user cannot create a `veth` pair in the host root network namesp
 12. **Discovery**: `docker --help`, `man 1 docker-run`, `https://docs.docker.com/reference/cli/docker/`.
 13. **Distribution/version notes**: RHEL 9 does not ship Docker in base repos (uses Podman); install `docker-ce` from Docker's official repo if required.
 
+#### 10-Part Command Pedagogy: `docker`
+- **A. Problem & Motivation**: Building reproducible multi-architecture OCI images and orchestrating multi-container local stacks (`docker compose`) via a centralized BuildKit/containerd engine.
+- **B. Command Identity**: `/usr/bin/docker` (`docker-ce-cli` / `docker.io`).
+- **C. Syntax Grammar**: `docker build [options] <context_path>` / `docker <object> <verb> [options]`
+- **D. Token-by-Token Explanation**:
+  ```bash
+  docker build --no-cache --pull -f Containerfile -t registry.example.com/app:1.2.0 .
+  ```
+  - `build` — Invokes BuildKit to parse instructions and produce an OCI image.
+  - `--no-cache` — Ignores cached intermediate layers (forces fresh `apt`/`apk` security updates).
+  - `--pull` — Always checks the registry for a newer `FROM` base image digest before building.
+  - `-f Containerfile` — Specifies an alternate filename instead of default `./Dockerfile`.
+  - `-t registry.example.com/app:1.2.0` — Tags the resulting image manifest.
+  - `.` — Build context directory tarred and sent to BuildKit (filtered by `.dockerignore`/`.containerignore`).
+- **E. Engineering Decision Analysis**: Always pass `.` (or a minimal subdirectory) with a `.dockerignore` excluding `.git/` and `node_modules/`—otherwise `docker build .` tars gigabytes of local files into `dockerd` on every build.
+- **F. Input/Output Semantics**: Streams build context to `dockerd`/`buildkitd` over Unix socket; prints step-by-step BuildKit progress to `stderr` and final image digest to `stdout`.
+- **G. Reproducible Execution & Observation**:
+  ```bash
+  docker image inspect registry.example.com/app:1.2.0 --format '{{.Id}} {{.Architecture}}'
+  ```
+- **H. Variations & Counterexamples**:
+  - *Variation*: `docker compose up -d --wait` starts a multi-container stack and blocks until healthchecks pass.
+  - *Counterexample*: Running `docker build /` attempts to tar your entire root filesystem as the build context!
+- **I. Verification & Troubleshooting**: Use `docker system df` to inspect dangling layer cache; check `journalctl -u docker` if builds hang on network pulls.
+- **J. Discovery & Transfer**: `docker build --help`, `man 1 docker-build`. Transfers directly to `podman build`.
+
 ---
 
 ## 8. Configuration Language (`Containerfile` / `Dockerfile`)
 
-### 8.1 Parser, Lexical Structure, and Layer Caching
+### 8.1 Character-Level and Semantic Mechanics
 - **Parser**: `buildah` (used by `podman build`) or `BuildKit` (used by `docker build`). Reads line-by-line top-to-bottom.
-- **Syntax**: `INSTRUCTION arguments` (case-insensitive instructions, conventionally UPPERCASE). `#` denotes comments (except `# syntax=...` parser directives on line 1). Line continuation uses `\`.
-- **Layer Caching**: Every `RUN`, `COPY`, and `ADD` instruction creates a new immutable image layer. If an instruction and its inputs haven't changed, the builder reuses the cached layer; once a layer misses cache, all subsequent layers rebuild. *Engineering rule*: Place `COPY package.json` + `RUN npm ci` **before** `COPY . .` so source code edits don't invalidate dependency installation.
+
+| Syntax Construct | Character-Level Mechanics | Semantic Effect & Pitfalls |
+| :--- | :--- | :--- |
+| **`\` (Line Continuation)** | Backslash immediately before newline (`\n`) joins lines into one `RUN` instruction. | Trailing spaces *after* `\` break continuation; comments `#` inside a `\`-continued `RUN` work in BuildKit/Buildah, but keep scripts clean. |
+| **`ENTRYPOINT ["/srv"]` vs `ENTRYPOINT /srv`** | **Exec form** uses JSON double-quoted array `["/srv", "--port", "80"]`. **Shell form** omits `[...]`. | **Critical PID 1 rule**: Shell form wraps the command in `/bin/sh -c "/srv"`, making `sh` PID 1. `sh` does **not** forward `SIGTERM` to `/srv`, causing `podman stop` / Kubernetes to hang 10–30s and send `SIGKILL`! Always use **exec form** `["..."]` (double quotes only, never single quotes `'...'` in JSON). |
+| **`COPY src dest` vs `ADD`** | Space-separated source(s) and destination path. | `COPY` copies local build-context files deterministically. `ADD` auto-extracts tarballs and fetches URLs—prefer `COPY` for predictability. |
+| **Layer Caching** | Each `RUN`, `COPY`, `ADD` hashes its instruction text + input file checksums. | Place `COPY go.mod go.sum ./` + `RUN go mod download` *before* `COPY . .` so source edits don't invalidate dependency cache. |
 
 ### 8.2 Key Instructions and Multi-Stage Builds
 ```dockerfile

@@ -62,7 +62,7 @@ GPT Layout (UEFI & Modern Linux):
 ```
 - **Partition Alignment:** Partitions must start at **1 MiB** boundaries (`2048` sectors of 512B) so they align cleanly with 4 KiB physical sectors, SSD erase blocks, and RAID stripe boundaries.
 
-### 3.2 Filesystem Architecture Comparison
+### 3.2 Filesystem Architecture & Engineering Trade-Offs (`ext4` vs. `XFS` vs. `btrfs`)
 
 | Feature | `ext4` | `XFS` | `btrfs` |
 | :--- | :--- | :--- | :--- |
@@ -73,7 +73,21 @@ GPT Layout (UEFI & Modern Linux):
 | **Checksums** | Metadata only (optional) | Metadata CRC32c (v5 default) | **Data + Metadata** (CRC32c/xxhash) |
 | **Snapshots** | Via LVM2 | Via LVM2 (or `reflink` copies) | Native subvolume snapshots |
 
-### 3.3 Software RAID Levels (`mdadm`)
+#### Engineering Trade-Offs: `ext4` vs. `XFS`
+- **Choose `ext4` when:** You need **shrinkability** (e.g., shrinking VM root disks or rebalancing LVs), predictable performance on **small-file metadata-heavy workloads** (like Maildir, `git` objects, or `node_modules`), or alignment with Debian/Ubuntu defaults.
+- **Choose `XFS` when:** You run **high-concurrency parallel I/O** on large files (PostgreSQL tablespaces, Kafka logs, video/object stores, multi-TB NVMe arrays). XFS partitions the volume into independent **Allocation Groups (AGs)** with separate inode/free-space B+trees, eliminating global lock contention across CPU cores. Its `reflink` support also enables instant zero-copy VM image clones.
+- **Irreversibility Warning:** Because XFS **cannot be shrunk**, always under-allocate XFS Logical Volumes initially and grow them online with `lvextend -r` as demand materializes.
+
+#### Engineering Trade-Offs: LVM2 vs. ZFS vs. Raw Partitions
+
+| Dimension | Raw Partitions (`/dev/nvme0n1p1`) | LVM2 (`pv`/`vg`/`lv` + `ext4`/`XFS`) | ZFS (`zpool` + `zfs` datasets) |
+| :--- | :--- | :--- | :--- |
+| **Online Resize & Spanning** | None (bound to contiguous sectors on one disk). | Full online grow across multiple disks, live `pvmove` migration. | Full online pool expansion; datasets share pool space dynamically. |
+| **Data Integrity (Bit Rot)** | Relies on underlying FS/hardware. | Relies on underlying FS (`ext4`/`XFS` do not checksum data). | End-to-end **data + metadata checksums** with automatic self-healing on mirror/RAIDZ. |
+| **Memory & Kernel Footprint** | Zero overhead; native mainline kernel. | Minimal overhead; mainline `device-mapper` in every Linux kernel. | High RAM appetite (ARC cache); out-of-tree CDDL module (requires DKMS/kmod updates on kernel upgrades). |
+| **Best Fit** | Single-purpose cloud ephemeral disks or `/boot/efi`. | Enterprise Linux servers needing flexible volume sizing on mainline kernels. | Dedicated NAS/backup appliances and storage servers where bit-rot protection and instant CoW snapshots justify RAM and DKMS management. |
+
+### 3.3 Software RAID Levels (`mdadm`) & Engineering Trade-Offs
 
 | Level | Min Disks | Fault Tolerance | Usable Capacity | Read / Write Profile |
 | :--- | :--- | :--- | :--- | :--- |
@@ -82,6 +96,12 @@ GPT Layout (UEFI & Modern Linux):
 | **RAID 5** | 3 | 1 disk | $(N - 1) \times S$ | Fast reads, slow small writes (parity RMW) |
 | **RAID 6** | 4 | 2 disks | $(N - 2) \times S$ | High read, double parity write penalty |
 | **RAID 10** | 4 | 1 per mirror pair | $(N / 2) \times S$ | Fast random I/O, fast rebuilds |
+
+#### Engineering Trade-Offs: RAID 10 vs. RAID 5/6
+- **Write Amplification (Read-Modify-Write Penalty):** On RAID 5, a small random 4 KiB write requires **4 I/O operations** (read old data, read old parity, compute new parity, write new data + new parity). RAID 6 requires **6 I/O operations**. RAID 10 requires only **2 writes** (one to each mirror leg), making RAID 10 dramatically faster for databases and random-write workloads.
+- **Rebuild Risk & UREs:** Rebuilding a failed 16 TB drive in RAID 5 forces sequential reads of every remaining sector across all surviving disks—taking 12–24+ hours while the array has zero redundancy. A single Unrecoverable Read Error (URE) during a RAID 5 rebuild causes data loss; RAID 10 rebuilds by copying only the surviving mirror leg at full sequential speed.
+- **Write-Hole Vulnerability:** On power loss mid-stripe, RAID 5/6 data and parity can become desynchronized without a battery-backed cache or `mdadm` write-intent bitmap/journal.
+- **Rule of Thumb:** Use **RAID 10** for production databases, virtualization, and transactional workloads; use **RAID 6** only for high-capacity, mostly-sequential archive/backup tiers where capacity efficiency outweighs random-write IOPS. Avoid RAID 5 on multi-TB rotational HDDs.
 
 ### 3.4 Backup Strategy: The 3-2-1-1-0 Rule
 - **3** copies of data (1 primary + 2 backups).
@@ -152,9 +172,11 @@ flowchart LR
 
 ---
 
-## 7. Command-Line Interface (13-Dimension Analysis)
+## 7. Command-Line Interface
 
-### 7.1 `parted` & `sgdisk` (Partitioning)
+### 7.1 13-Dimension Quick Reference
+
+#### `parted` & `sgdisk` (Partitioning)
 - **`parted`** (`/usr/sbin/parted`, pkg `parted`):
   - **Syntax:** `parted [OPTIONS] [DEVICE [COMMAND [ARGUMENTS]]]` (use `-s` / `--script` for non-interactive automation, `-a optimal` for alignment).
   - **Example:** `parted -s -a optimal /dev/sdb mklabel gpt mkpart primary ext4 1MiB 100%`
@@ -164,7 +186,7 @@ flowchart LR
   - **Syntax:** `sgdisk [OPTIONS] DEVICE` (`-p` print, `-Z` zap GPT+MBR, `-n 1:0:+10G` new partition, `-t 1:8e00` set type Linux LVM, `-R /dev/sdc /dev/sdb` replicate GPT from `sdb` to `sdc`, `-G` randomize GUIDs after cloning).
   - **Purpose:** Scriptable, non-interactive GPT manipulation and header backup/restore (`-b gpt.bak`).
 
-### 7.2 `mkfs.ext4`, `tune2fs`, `xfs_repair`
+#### `mkfs.ext4`, `tune2fs`, `xfs_repair`
 - **`mkfs.ext4`** (`/sbin/mkfs.ext4`, pkg `e2fsprogs`):
   - **Syntax:** `mkfs.ext4 [-L label] [-m reserved-pct] [-b block-size] [-E stride=...,stripe-width=...] DEVICE`
   - **Options:** `-m 1` lowers root-reserved blocks from default 5% to 1% on large data disks; `-F` forces creation on whole disk or mounted check override.
@@ -174,7 +196,7 @@ flowchart LR
   - **Syntax:** `xfs_repair [-n] [-L] DEVICE` (`-n` dry-run check only; `-L` **last-resort** zero log if log is corrupt and mount fails).
   - **Permissions & Constraints:** Target **must be unmounted**. Never run `-L` without first attempting `mount` + `umount` to replay a clean journal, as `-L` discards unplayed metadata transactions.
 
-### 7.3 `lvm` (`pvcreate`, `vgcreate`, `lvcreate`, `lvextend`)
+#### `lvm` (`pvcreate`, `vgcreate`, `lvcreate`, `lvextend`)
 1. **Binary identity:** `/usr/sbin/lvm` (symlinked as `pvcreate`, `vgcreate`, `lvcreate`, `lvextend`, `pvs`, `vgs`, `lvs`; pkg `lvm2`).
 2. **Purpose:** Manage LVM2 Physical Volumes, Volume Groups, and Logical Volumes.
 3. **Syntax grammar:** `lvcreate -L <size> -n <lv_name> <vg_name>` (or `-l 100%FREE`, `-T` for thin pool, `-V` for thin volume, `-s` for snapshot).
@@ -184,7 +206,7 @@ flowchart LR
 7. **Exit status:** `0` success; `5` command/locking error or insufficient free extents.
 8. **Verification:** `lvs -a -o +devices,segtype,data_percent,metadata_percent`.
 
-### 7.4 `mdadm` (Software RAID)
+#### `mdadm` (Software RAID)
 1. **Binary identity:** `/sbin/mdadm` (pkg `mdadm`).
 2. **Purpose:** Create, assemble, monitor, and repair Linux kernel MD RAID arrays.
 3. **Syntax grammar:** `mdadm [MODE] <raid-device> [OPTIONS] <component-devices>` (modes: `--create`, `--assemble`, `--manage`, `--detail`, `--examine`).
@@ -193,7 +215,7 @@ flowchart LR
 6. **Exit status:** `0` success; `1` degraded or warning (`--detail --test`); `2` failure.
 7. **Verification:** `cat /proc/mdstat`, `mdadm --detail /dev/md0`.
 
-### 7.5 `rsync` & `borg` / `restic`
+#### `rsync` & `borg` / `restic`
 - **`rsync`** (`/usr/bin/rsync`, pkg `rsync`):
   - **Syntax:** `rsync [OPTIONS] SRC... [USER@]HOST:DEST`
   - **Key flags:** `-a` (`-rlptgoD` archive), `-H` (preserve hard links), `-A` (ACLs), `-X` (extended attributes), `--delete` (mirror deletions), `--dry-run` (`-n`), `--link-dest=<prev_dir>` (deduplicated hardlink snapshots).
@@ -203,7 +225,7 @@ flowchart LR
   - Content-defined chunking (CDC) deduplication + authenticated encryption (AES-256-GCM / ChaCha20-Poly1305).
   - `restic snapshots`, `restic restore latest --target /restore`, `restic check --read-data` (verifies cryptographic integrity of stored packs).
 
-### 7.6 `smartctl`, `vmstat`, `iostat`
+#### `smartctl`, `vmstat`, `iostat`
 - **`smartctl`** (`/usr/sbin/smartctl`, pkg `smartmontools`):
   - `smartctl -H /dev/sda` (overall SMART health), `smartctl -a /dev/nvme0` (NVMe temperature, `Percentage Used`, `Media and Data Integrity Errors`), `smartctl -t long /dev/sda` (non-destructive background surface test).
   - **Bitmask Exit Status:** `smartctl` uses an 8-bit exit code! Bit 0 (1): cmdline error; Bit 1 (2): device open failed; Bit 2 (4): SMART checksum error; Bit 3 (8): **DISK FAILING**; Bit 4 (16): pre-fail attribute below threshold; Bit 6 (64): error log contains errors.
@@ -216,20 +238,199 @@ flowchart LR
 
 ---
 
+### 7.2 Primary Command Pedagogy (10-Part Deep Dives)
+
+#### 7.2.1 `parted` and `sgdisk`
+- **A. Problem & Motivation:** Interactive partitioning tools (`fdisk`, `cfdisk`) require human keystrokes and cannot be safely embedded in Kickstart, Ansible, or cloud provisioning scripts. Furthermore, misaligned partitions (starting at sector 63 instead of sector 2048) cause read-modify-write amplification on 4K physical sectors and SSD erase blocks. `parted` and `sgdisk` provide deterministic, scriptable, 1 MiB-aligned GPT partitioning.
+- **B. Command Identity:**
+  - `/usr/sbin/parted` (`parted` package; supports MBR and GPT).
+  - `/usr/sbin/sgdisk` (`gdisk` package; GPT-only, non-interactive counterpart to `gdisk`).
+- **C. Syntax Grammar:**
+  ```text
+  parted [-s] [-a optimal|minimal|none] DEVICE [SUBCOMMAND [ARGS...]]
+  sgdisk [-Z] [-n partnum:start:end] [-t partnum:typecode] [-c partnum:name] DEVICE
+  ```
+- **D. Token-by-Token Explanation:**
+  ```bash
+  parted -s -a optimal /dev/sdb mklabel gpt mkpart primary 1MiB 100% set 1 lvm on
+  ```
+  - `parted`: Invokes GNU Parted.
+  - `-s`: Script mode; suppresses all interactive confirmation prompts (fails rather than asking).
+  - `-a optimal`: Instructs `parted` to align partition start/end to hardware I/O topology (1 MiB / 2048-sector boundaries or RAID stripe width).
+  - `/dev/sdb`: Target raw block device.
+  - `mklabel gpt`: Writes a fresh Protective MBR + Primary/Backup GPT header (destroying any prior partition table).
+  - `mkpart primary 1MiB 100%`: Creates partition 1 starting at 1 MiB and spanning to 100% of usable disk space (leaving the last 33 sectors for Backup GPT).
+  - `set 1 lvm on`: Sets the GPT partition type GUID to Linux LVM (`E6D6D379-F507-44C2-A23C-238F2A3DF928`, equivalent to `sgdisk -t 1:8e00`).
+- **E. Engineering Decision Analysis:**
+  - *When `sgdisk` vs `parted`?* `sgdisk` is superior for **cloning/backing up GPT layouts** (`sgdisk -R /dev/sdc /dev/sdb && sgdisk -G /dev/sdc` copies the exact partition table from a healthy RAID disk to a replacement disk and randomizes GUIDs) and for concise type codes (`8e00` LVM, `fd00` Linux RAID, `ef00` EFI System). `parted` is more widely pre-installed in minimal base images.
+- **F. Input/Output Semantics:**
+  - `parted -m /dev/sdb print` emits semicolon-delimited machine-parseable output.
+  - Both tools issue `BLKPG` / `BLKRRPART` ioctls to notify the kernel; if a partition on the disk is currently mounted, the kernel refuses to re-read the table (`partprobe /dev/sdb` or reboot required).
+- **G. Reproducible Execution & Observation:**
+  ```text
+  # sgdisk -Z /dev/sdb && sgdisk -n 1:0:0 -t 1:fd00 -c 1:raid_member /dev/sdb
+  Creating new GPT entries in memory.
+  GPT data structures destroyed! You may now partition the disk using fdisk or
+  other utilities.
+  The operation has completed successfully.
+  # sgdisk -p /dev/sdb
+  Number  Start (sector)    End (sector)  Size       Code  Name
+     1            2048        41943006  20.0 GiB    FD00  raid_member
+  ```
+  Notice `Start (sector) = 2048` ($2048 \times 512\text{ B} = 1\text{ MiB}$ alignment).
+- **H. Variations & Counterexamples:**
+  - *Counterexample:* Passing `parted /dev/sdb mkpart primary 0% 100%` without `-a optimal` on older versions or odd topologies can fail alignment checks; `1MiB 100%` is explicit and safe.
+  - *Counterexample:* Cloning a GPT disk with `dd` or `sgdisk -R` **without** `sgdisk -G` leaves duplicate Disk GUIDs and `PARTUUID`s, causing `udev` `/dev/disk/by-partuuid/` collisions!
+- **I. Verification & Troubleshooting:** Run `parted /dev/sdb align-check optimal 1` (`1 aligned`), `lsblk -o NAME,PTTYPE,PARTTYPE,PARTUUID /dev/sdb`, and `partprobe -s /dev/sdb`.
+- **J. Discovery & Transfer:** `man 8 parted`, `man 8 sgdisk`, `sgdisk --list-types`.
+
+#### 7.2.2 `lvcreate` (and `lvextend`)
+- **A. Problem & Motivation:** Fixed disk partitions force administrators to guess exact directory sizes (`/` vs `/var` vs `/srv`) on Day 0; expanding a full partition later requires downtime and adjacent free sectors. LVM2 virtualizes physical disks into a pool (Volume Group) from which Logical Volumes can be carved, striped, snapshotted, and grown online.
+- **B. Command Identity:** `/usr/sbin/lvcreate` (symlink to `/usr/sbin/lvm`, package `lvm2`).
+- **C. Syntax Grammar:**
+  ```text
+  lvcreate {-L Size | -l Extents[%VG|%FREE]} -n LV_Name VG_Name [PV...]
+  ```
+- **D. Token-by-Token Explanation:**
+  ```bash
+  lvcreate -L 20G -n lv_pgdata vg_data
+  ```
+  - `lvcreate`: Invokes the LVM2 Logical Volume creation command.
+  - `-L 20G`: Allocates an exact size of 20 GiB (rounded up to the nearest Physical Extent multiple, default 4 MiB). Lowercase `-l` specifies extent count or percentage (e.g., `-l 50%FREE`).
+  - `-n lv_pgdata`: Names the Logical Volume, creating `/dev/vg_data/lv_pgdata` and `/dev/mapper/vg_data-lv_pgdata`.
+  - `vg_data`: Target Volume Group from which Physical Extents are allocated.
+- **E. Engineering Decision Analysis:**
+  - *Why leave 10–20% unallocated free space in the VG?* Unallocated extents in `vg_data` act as a reserve for **online `lvextend -r`** when an application spikes, or for temporary **LVM snapshots** during upgrades. Allocating `-l 100%FREE` on Day 0 eliminates that safety margin (especially dangerous with non-shrinkable XFS).
+  - *Why `lvextend -r -L +10G` instead of `lvextend` + `xfs_growfs`?* `-r` (`--resizefs`) invokes `fsadm` atomically, eliminating the classic operator error of extending the block device while forgetting to grow the filesystem.
+- **F. Input/Output Semantics:**
+  - Acquires LVM metadata lock, updates VG metadata on PVs, creates device-mapper table via `libdevmapper`, archives backup to `/etc/lvm/backup/vg_data`.
+  - Exit codes: `0` success, `5` command/locking error or insufficient free extents.
+- **G. Reproducible Execution & Observation:**
+  ```text
+  # lvcreate -L 20G -n lv_pgdata vg_data
+    Logical volume "lv_pgdata" created.
+  # lvs -o lv_name,vg_name,lv_size,lv_attr,devices vg_data
+    LV        VG      LSize  Attr       Devices
+    lv_pgdata vg_data 20.00g -wi-a----- /dev/md0(0)
+  ```
+- **H. Variations & Counterexamples:**
+  - *Thin Pool + Thin LV:* `lvcreate -L 50G -T vg_data/thinpool` then `lvcreate -V 100G -T vg_data/thinpool -n lv_thin` (overprovisions 100G virtual on 50G physical).
+  - *Counterexample:* `lvextend -L 10G /dev/vg_data/lv_pgdata` **without the `+` sign** sets the *absolute* size to 10G instead of adding 10G—which fails on XFS or risks truncating `ext4`! Always verify `+10G` vs `10G`.
+- **I. Verification & Troubleshooting:** `lvs -a -o +devices,segtype,data_percent,metadata_percent`, `vgs`, `dmsetup table`.
+- **J. Discovery & Transfer:** `man 8 lvcreate`, `man 8 lvextend`, `man 8 lvmthin`.
+
+#### 7.2.3 `mdadm`
+- **A. Problem & Motivation:** Single physical drives fail without warning. Hardware RAID cards introduce vendor-specific metadata formats (making recovery impossible if the controller dies without an identical spare) and obscure SMART telemetry. Linux `mdadm` manages kernel-native software RAID whose arrays can be assembled on *any* Linux host with standard SATA/NVMe/HBA ports.
+- **B. Command Identity:** `/sbin/mdadm` (`mdadm` package), controlling the kernel `md_mod` driver.
+- **C. Syntax Grammar:**
+  ```text
+  mdadm {--create | --assemble | --manage | --detail | --examine} RAID_DEV [OPTIONS] [COMPONENT_DEVS...]
+  ```
+- **D. Token-by-Token Explanation:**
+  ```bash
+  mdadm --create /dev/md0 --level=1 --raid-devices=2 --metadata=1.2 --bitmap=internal /dev/sdb1 /dev/sdc1
+  ```
+  - `mdadm`: Invokes the MD array utility.
+  - `--create`: Mode creating a brand-new array and writing MD superblocks to member partitions.
+  - `/dev/md0`: Target MD device node.
+  - `--level=1`: Sets RAID level 1 (mirroring; other values: `0`, `5`, `6`, `10`).
+  - `--raid-devices=2`: Expects 2 active member devices.
+  - `--metadata=1.2`: Writes the MD superblock 4 KiB from the start of each partition (default for modern arrays; note: `/boot` on legacy GRUB sometimes required `0.90` or `1.0` at the end of the partition).
+  - `--bitmap=internal`: Enables a write-intent bitmap so if a drive disconnects briefly and is re-added, `md` resyncs only dirty regions instead of the entire multi-TB disk.
+  - `/dev/sdb1 /dev/sdc1`: Component GPT partitions (type `fd00`).
+- **E. Engineering Decision Analysis:**
+  - *Why partition disks (`sdb1`) with type `fd00` instead of passing raw `/dev/sdb`?* Partitioning establishes a protective GPT header, ensures 1 MiB alignment, and allows slightly mismatched replacement drive sizes (e.g., a 2000.3 GB replacement for a 2000.4 GB failed drive) to fit cleanly.
+- **F. Input/Output Semantics:**
+  - `--detail` outputs array state (`clean`, `active`, `degraded`, `recovering`) and member roles.
+  - Exit codes: `0` success, `1` degraded/warning (under `--detail --test`), `2` fatal error.
+- **G. Reproducible Execution & Observation:**
+  ```text
+  # cat /proc/mdstat
+  Personalities : [raid1]
+  md0 : active raid1 sdc1[1] sdb1[0]
+        20953088 blocks super 1.2 [2/2] [UU]
+        bitmap: 0/1 pages [0KB], 65536KB chunk
+  ```
+  `[2/2] [UU]` confirms both members are Up (`_` denotes a failed/missing slot).
+- **H. Variations & Counterexamples:**
+  - *Replacing a failed disk:*
+    ```bash
+    mdadm --manage /dev/md0 --fail /dev/sdc1 --remove /dev/sdc1
+    # Physically swap disk, copy GPT layout: sgdisk -R /dev/sdc /dev/sdb && sgdisk -G /dev/sdc
+    mdadm --manage /dev/md0 --add /dev/sdc1
+    ```
+  - *Counterexample:* Re-adding a disk that still has an old MD superblock without `mdadm --zero-superblock` can cause assembly conflicts or stale array UUIDs.
+- **I. Verification & Troubleshooting:** `cat /proc/mdstat`, `mdadm --detail /dev/md0`, `mdadm --examine /dev/sdb1` (reads raw superblock on a component).
+- **J. Discovery & Transfer:** `man 8 mdadm`, `man 5 mdadm.conf`, `man 4 md`.
+
+#### 7.2.4 `rsync`
+- **A. Problem & Motivation:** Copying large directory trees with `cp -a` or `scp -r` re-transfers unchanged files, cannot resume interrupted transfers efficiently, and cannot delete files on the destination that were removed from the source. `rsync` uses a rolling-checksum delta-transfer algorithm over SSH or `rsyncd` to synchronize only changed blocks.
+- **B. Command Identity:** `/usr/bin/rsync` (`rsync` package on both Debian/Ubuntu and RHEL).
+- **C. Syntax Grammar:**
+  ```text
+  rsync [OPTIONS] SRC... [USER@]HOST:DEST
+  ```
+- **D. Token-by-Token Explanation:**
+  ```bash
+  rsync -aHAX --numeric-ids --delete --info=progress2 /srv/app/ backup@10.20.0.50:/backups/app-01/
+  ```
+  - `rsync`: Invokes the remote/local sync engine.
+  - `-a`: Archive mode (equivalent to `-rlptgoD`: recursive, symlinks, permissions, timestamps, group, owner, device/special files).
+  - `-H`: Preserves hard links (omitted by `-a`; critical for `/var/lib` or Maildir).
+  - `-A`: Preserves POSIX ACLs.
+  - `-X`: Preserves extended attributes (`xattr` / SELinux contexts!).
+  - `--numeric-ids`: Copies numeric UID/GIDs instead of mapping by username (essential when backing up to a server with different `/etc/passwd` entries).
+  - `--delete`: Removes files from `DEST` that no longer exist in `SRC` (true mirror).
+  - `--info=progress2`: Displays overall transfer progress rather than per-file spam.
+  - `/srv/app/`: **Trailing slash** means "copy the *contents* of `/srv/app/` into `/backups/app-01/`".
+- **E. Engineering Decision Analysis:**
+  - *When `rsync` vs `restic`/`borg`?* `rsync` creates a live, browsable mirror (or hardlink snapshot tree via `--link-dest`), ideal for fast local staging or migration. However, `rsync` has **no built-in client-side encryption or content-defined deduplication** across arbitrary file renames—use `restic` or `borg` for untrusted offsite/cloud backups and ransomware immutability.
+- **F. Input/Output Semantics:**
+  - Exit `0`: complete success.
+  - Exit `23`: partial transfer due to error (e.g., permission denied on one file).
+  - Exit `24`: partial transfer due to vanished source files (common on live `/var/log` or mail spools).
+- **G. Reproducible Execution & Observation:**
+  ```text
+  $ rsync -aHAX --dry-run --itemize-changes /srv/app/ /mnt/backup/
+  >f+++++++++ config.yaml
+  .d..t...... ./
+  *deleting   old-tmp.log
+  ```
+  `--dry-run --itemize-changes` (`-ni`) previews every file addition (`+`), timestamp change (`t`), and deletion (`*deleting`) before touching a byte.
+- **H. Variations & Counterexamples:**
+  - *Counterexample (The Classic Trailing-Slash Trap):* `rsync -a --delete /srv/app /backups/app-01/` (missing `/` on source) creates `/backups/app-01/app/...` instead of mirroring `/srv/app/` directly into `/backups/app-01/`. Always test `--delete` with `-n` (`--dry-run`) first!
+- **I. Verification & Troubleshooting:** Re-run with `-ni` (should output nothing if in sync) or `-c` (checksum compare). If slow over 10GbE, check CPU bottleneck on SSH encryption (`-e "ssh -T -c aes128-gcm@openssh.com -o Compression=no"`).
+- **J. Discovery & Transfer:** `man 1 rsync`, `rsync --help`.
+
+---
+
 ## 8. Configuration Language
 
 ### 8.1 `/etc/fstab` Grammar
-- **Purpose & Parser:** Read at boot by `systemd-fstab-generator` (which dynamically generates `.mount` units under `/run/systemd/generator/`) and manually by `mount -a`.
-- **Lexical & Syntactic Structure:** Whitespace-delimited (spaces or tabs) 6-field records; `#` starts comments.
-- **6 Fields:** `<fs_spec> <fs_file> <fs_vfstype> <fs_mntops> <fs_freq> <fs_passno>`
-  1. `fs_spec`: `UUID=<uuid>` (preferred), `PARTUUID=<uuid>`, `LABEL=<name>`, or `/dev/mapper/<vg>-<lv>`. Never use `/dev/sdX` (enumeration order is non-deterministic across reboots).
-  2. `fs_file`: Absolute mount point path (or `none` for swap).
-  3. `fs_vfstype`: `ext4`, `xfs`, `btrfs`, `swap`, `nfs4`, `tmpfs`.
-  4. `fs_mntops`: Comma-separated options (`defaults,noatime,nodev,nosuid,_netdev,nofail,x-systemd.automount`).
-  5. `fs_freq`: Legacy `dump(8)` flag (`0`).
-  6. `fs_passno`: `fsck` order (`1` for `/`, `2` for other `ext4` filesystems, `0` for `XFS`/`btrfs`/`swap`/`nfs`).
-- **Validation:** `findmnt --verify` (checks syntax, duplicate targets, missing devices, and invalid options).
-- **Error Behavior:** A missing non-`nofail` block device in `/etc/fstab` causes `local-fs.target` to fail and drops the host into **`emergency.target`** (halting boot!). Always use `nofail` on non-critical data disks.
+- **Purpose & Parser:** Read at boot by `systemd-fstab-generator` (which dynamically compiles each entry into a `.mount` unit under `/run/systemd/generator/`) and manually by `mount -a`.
+- **Character-Level Anatomy:**
+  1. **Record & Field Delimiters:** One mount entry per line; the 6 fields are separated by one or more spaces or tabs (`0x20` / `0x09`). Blank lines and lines starting with `#` are ignored.
+  2. **Escaping Special Characters:** Literal spaces inside a mount path (`fs_file`) cannot be quoted with `"..."`; they **must** be octal-escaped as `\040` (e.g., `/mnt/my\040disk`), tabs as `\011`.
+  3. **Option List:** Field 4 (`fs_mntops`) is a comma-separated list with **no spaces** around commas (`defaults,noatime,nofail`).
+- **Semantic-Level Evaluation (The 6 Fields):**
+  ```text
+  <fs_spec>                               <fs_file>  <fs_vfstype>  <fs_mntops>                       <fs_freq>  <fs_passno>
+  UUID=9f8a1b2c-3d4e-5f6a-7b8c-9d0e1f2a3b4c  /srv/app   xfs           defaults,noatime,nodev,nofail     0          0
+  UUID=a1b2c3d4-0000-1111-2222-333344445555  /          ext4          errors=remount-ro                 0          1
+  UUID=e5f6a7b8-9999-8888-7777-666655554444  /var/log   ext4          defaults,nodev,nosuid,nofail      0          2
+  ```
+  1. `fs_spec`: Persistent device identifier—`UUID=<fs_uuid>` (preferred), `PARTUUID=<gpt_part_uuid>`, `LABEL=<name>`, or `/dev/mapper/<vg>-<lv>`. **Never use `/dev/sdX`** because kernel probe order is non-deterministic across reboots.
+  2. `fs_file`: Absolute mount point path (or `none` / `swap` for swap partitions/files).
+  3. `fs_vfstype`: Filesystem driver (`ext4`, `xfs`, `btrfs`, `swap`, `nfs4`, `tmpfs`).
+  4. `fs_mntops`: Mount flags:
+     - `defaults`: `rw,suid,dev,exec,auto,nouser,async`.
+     - `noatime`: Disables updating file access timestamps on reads (eliminates write I/O on read-heavy workloads).
+     - `nodev,nosuid,noexec`: Security hardening for data/temp mounts.
+     - `nofail`: **Critical for non-root data disks**—allows boot to continue if the disk is missing or detached rather than halting in `emergency.target`.
+     - `_netdev` / `x-systemd.automount`: Delays network mounts until network is online, or mounts lazily on first access.
+  5. `fs_freq`: Legacy `dump(8)` backup frequency (`0` on all modern systems).
+  6. `fs_passno`: Boot-time `fsck` order: `1` for `/` (`ext4`), `2` for secondary `ext4` filesystems (checked in parallel after `/`), and **`0` for `XFS`, `btrfs`, `swap`, and `nfs`** (`XFS` replays its journal on mount and does not use `fsck.xfs` at boot).
+- **Validation & Error Behavior:** Run `findmnt --verify` after every edit (checks syntax, duplicate targets, missing UUIDs, and invalid options) followed by `systemctl daemon-reload`. A missing non-`nofail` block device in `/etc/fstab` causes `local-fs.target` to fail and drops the host into **`emergency.target`** (halting boot!).
 
 ### 8.2 `systemd.mount` Unit (`/etc/systemd/system/data-logs.mount`)
 - **Naming Rule:** Unit filename **must** match the escaped mount path (`systemd-escape -p --suffix=mount /data/logs` → `data-logs.mount`).
@@ -237,8 +438,19 @@ flowchart LR
 - **Validation:** `systemd-analyze verify data-logs.mount`.
 
 ### 8.3 `/etc/mdadm/mdadm.conf` (Debian) vs. `/etc/mdadm.conf` (RHEL)
-- **Key Directives:** `ARRAY /dev/md/0 metadata=1.2 UUID=...`, `MAILADDR root`.
-- **Generation:** `mdadm --detail --scan >> /etc/mdadm/mdadm.conf` (followed by `update-initramfs -u` on Debian or `dracut -f` on RHEL so initramfs assembles the array at boot).
+- **Purpose & Parser:** Read at boot (inside `initramfs` and by `mdadm --assemble --scan`) and by `mdadm --monitor` for degraded-array alerting.
+- **Character-Level Anatomy:**
+  1. **Line-Oriented Directives:** Keywords (`ARRAY`, `DEVICE`, `MAILADDR`, `HOMEHOST`) followed by whitespace-separated `key=value` tokens or paths.
+  2. **Comments & Continuations:** `#` starts a comment; lines starting with whitespace continue the previous directive.
+  3. **Canonical `ARRAY` Line:**
+     ```text
+     MAILADDR ops-alerts@example.internal
+     ARRAY /dev/md/0 metadata=1.2 UUID=4c8b2a10:9f3e1d2c:7b6a5c4d:1e2f3a4b name=app-01:0
+     ```
+- **Semantic-Level Evaluation:**
+  - `UUID=` binds the array by its MD superblock UUID rather than fragile `/dev/sdX` paths.
+  - **Initramfs Coupling:** Editing `mdadm.conf` on disk is **not enough** if the array is needed at early boot—you must rebuild `initramfs` (`update-initramfs -u` on Debian/Ubuntu or `dracut -f` on RHEL) so the updated `mdadm.conf` is embedded inside the boot image.
+- **Generation & Validation:** `mdadm --detail --scan >> /etc/mdadm/mdadm.conf` (ensure no duplicate `ARRAY` lines for the same UUID).
 
 ---
 
