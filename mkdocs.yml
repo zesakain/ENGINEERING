@@ -1,6 +1,6 @@
 site_name: Systems Engineering Academy
 site_description: A principle-driven, comprehensive Systems Engineering curriculum and knowledge system.
-docs_dir: .
+docs_dir: docs
 
 theme:
   name: material
@@ -38,4 +38,91 @@ nav:
       - Learning Roadmap: curriculum/roadmap.md
       - Competency Matrix: curriculum/competency-matrix.md
       - Assessment Framework: curriculum/assessment-framework.md
+      - Subject Status & QA Tracker: curriculum/subject-status.md
+  - Subjects:
+      - "A. Computer Science & Systems":
+          - "A1. Computer Architecture & Hardware": subjects/computer-science/a1-computer-architecture.md
+          - "A2. Operating Systems": subjects/computer-science/a2-operating-systems.md
+          - "A3. C, Compilation & ELF": subjects/computer-science/a3-c-and-elf.md
+      - "B. Linux Fundamentals & Internals":
+          - "B1. Linux Architecture & Shell": subjects/linux-fundamentals/b1-linux-architecture-and-shell.md
+          - "B2. Kernel Interfaces & Processes": subjects/linux-fundamentals/b2-kernel-interfaces-and-processes.md
+          - "B3. Permissions, Capabilities & Identity": subjects/linux-fundamentals/b3-permissions-capabilities-identity.md
+          - "B4. Boot, systemd & Isolation": subjects/linux-fundamentals/b4-boot-systemd-isolation.md
+      - "C. Linux Systems Administration":
+          - "C1. Provisioning, Users & Networking": subjects/linux-administration/c1-provisioning-users-networking.md
+          - "C2. Storage, Backup & Performance": subjects/linux-administration/c2-storage-backup-performance.md
+      - "D. Network Engineering":
+          - "D1. Physical, Link & Ethernet": subjects/networking/d1-physical-link-ethernet.md
+          - "D2. IP Addressing & Subnetting": subjects/networking/d2-ip-addressing-subnetting.md
+          - "D3. Transport, Sockets & Analysis": subjects/networking/d3-transport-sockets-analysis.md
+          - "D4. Routing & Network Namespaces": subjects/networking/d4-routing-and-namespaces.md
+          - "D5. VLANs, VPNs & Dynamic Routing": subjects/networking/d5-vlans-vpns-dynamic-routing.md
+      - "E. Linux Firewall & Packet Processing":
+          - "E1. Netfilter & Conntrack": subjects/firewall/e1-netfilter-and-conntrack.md
+          - "E2. nftables & iptables": subjects/firewall/e2-nftables-and-iptables.md
+          - "E3. NAT, Segmentation & Architecture": subjects/firewall/e3-nat-segmentation-architecture.md
+      - "F. Network & Infrastructure Services":
+          - "F1. DNS & BIND9": subjects/dns/f1-dns-and-bind9.md
+          - "F2. DHCP & Time Synchronization": subjects/dhcp/f2-dhcp-and-time-sync.md
+          - "F3. Cryptography Foundations": subjects/cryptography-pki/f3-cryptography-foundations.md
+          - "F4. PKI, X.509 & TLS": subjects/cryptography-pki/f4-pki-x509-tls.md
+          - "F5. LDAP, OpenLDAP & Identity": subjects/ldap/f5-ldap-openldap-identity.md
+          - "F6. Mail Infrastructure": subjects/mail/f6-mail-infrastructure.md
+          - "F7. Web, Nginx & HAProxy": subjects/web/f7-web-nginx-haproxy.md
+      - "G. Automation & IaC":
+          - "G1. Bash & Text Processing": subjects/automation/g1-bash-and-text-processing.md
+          - "G2. Ansible & Config Management": subjects/automation/g2-ansible-and-config-mgmt.md
+          - "G3. IaC, Terraform & Secrets": subjects/automation/g3-iac-terraform-and-secrets.md
+      - "H. Virtualization & Containers":
+          - "H1. KVM, QEMU & libvirt": subjects/virtualization/h1-virtualization-kvm-libvirt.md
+          - "H2. OCI Containers, Podman & Docker": subjects/virtualization/h2-containers-oci-docker-podman.md
+          - "H3. Kubernetes Foundations": subjects/virtualization/h3-kubernetes-foundations.md
+      - "I. Storage & Databases":
+          - "I1. Enterprise Storage": subjects/storage-databases/i1-enterprise-storage.md
+          - "I2. Database Systems": subjects/storage-databases/i2-database-systems.md
+      - "J. Security Engineering":
+          - "J1. Security Architecture & Hardening": subjects/security/j1-security-architecture-hardening.md
+          - "J2. Auditing, IDS & Incident Response": subjects/security/j2-auditing-ids-incident-response.md
+      - "K. Observability & Reliability":
+          - "K1. Observability, Prometheus & Grafana": subjects/monitoring-reliability/k1-observability-prometheus-grafana.md
+          - "K2. Performance, SRE & Disaster Recovery": subjects/monitoring-reliability/k2-performance-sre-disaster-recovery.md
+      - "L. Distributed Systems & Cloud":
+          - "L1. Distributed Systems & Consensus": subjects/distributed-systems/l1-distributed-systems-consensus.md
+          - "L2. Cloud & Hybrid Infrastructure": subjects/distributed-systems/l2-cloud-and-hybrid-infrastructure.md
+      - "M. Version Control & Engineering Ops":
+          - "M1. Git, CI/CD & Engineering Ops": subjects/engineering-operations/m1-git-cicd-and-engineering-ops.md
+  - Laboratories:
+      - Environment Setup: laboratories/environment/lab-environment-setup.md
+      - "Lab 01: Linux Internals & systemd": laboratories/experiments/lab-01-linux-internals-and-systemd.md
+      - "Lab 02: LVM, RAID & Storage Recovery": laboratories/experiments/lab-02-lvm-raid-and-storage-recovery.md
+      - "Lab 03: Network Namespaces, Routing & VLANs": laboratories/experiments/lab-03-network-namespaces-routing-vlans.md
+      - "Lab 04: nftables NAT & Segmentation": laboratories/experiments/lab-04-nftables-nat-and-segmentation.md
+      - "Lab 05: BIND9 Authoritative & Recursive DNS": laboratories/experiments/lab-05-bind9-authoritative-recursive-dns.md
+      - "Lab 06: PKI, OpenSSL CA & TLS": laboratories/experiments/lab-06-pki-openssl-ca-and-tls.md
+      - "Lab 07: OpenLDAP, SSSD & Directory Auth": laboratories/experiments/lab-07-openldap-sssd-and-directory-auth.md
+      - "Lab 08: Postfix, Dovecot & Mail Stack": laboratories/experiments/lab-08-postfix-dovecot-mail-stack.md
+      - "Lab 09: Nginx & HAProxy Load Balancing": laboratories/experiments/lab-09-nginx-haproxy-load-balancing.md
+      - "Lab 10: Ansible Idempotent Automation": laboratories/experiments/lab-10-ansible-idempotent-automation.md
+      - "Lab 11: Prometheus & Grafana Observability": laboratories/experiments/lab-11-prometheus-grafana-observability.md
+      - Fault-Injection Catalog: laboratories/failure-scenarios/fault-injection-catalog.md
+  - Projects:
+      - "Project 01: Linux Foundation": projects/project-01-linux-foundation.md
+      - "Project 02: Enterprise Network": projects/project-02-enterprise-network.md
+      - "Project 03: DNS & Identity": projects/project-03-dns-and-identity.md
+      - "Project 04: Secure Mail": projects/project-04-secure-mail.md
+      - "Project 05: Web & Load Balancing": projects/project-05-web-and-load-balancing.md
+      - "Project 06: Infrastructure Automation": projects/project-06-infrastructure-automation.md
+      - "Project 07: Secure & Observable Infra": projects/project-07-secure-observable-infra.md
+      - "Project 08: HA & Distributed Infra": projects/project-08-ha-distributed-infra.md
+      - "Capstone: Independent Engineering (LKS 2026)": projects/capstone-independent-engineering.md
+  - Assessments:
+      - "Levels 1–2: Foundational & Operational": assessments/level-1-2-foundational-operational.md
+      - "Level 3: Professional Administration": assessments/level-3-professional-admin.md
+      - "Level 4: Advanced Engineering": assessments/level-4-advanced-engineering.md
+      - "Level 5: Independent Engineering": assessments/level-5-independent-engineering.md
+  - References:
+      - Official Documentation: references/official-documentation.md
+      - RFC Index: references/rfc-index.md
+      - Standards Index: references/standards-index.md
   - Contributing: CONTRIBUTING.md
