@@ -39,6 +39,50 @@ If you have never used Linux, never opened a terminal, or want to verify your fu
 
 ---
 
+## AI & HUMAN CONTRIBUTIONS
+
+## Human Direction
+
+**Director, Curriculum Vision & Engineering Decisions**
+
+Me.
+
+Responsible for:
+
+- Curriculum vision and educational philosophy.
+- Engineering direction and technical requirements.
+- Pedagogical standards.
+- Architecture and project decisions.
+- Review, criticism, and final acceptance.
+
+## AI Planning & Orchestration
+
+**GPT-6 (OpenAI)**
+Planning, curriculum architecture, pedagogical design, technical reasoning, task decomposition, and agent orchestration.
+
+## AI Engineering Agents
+
+**Anthropic**
+
+- Claude Sonnet 5.5
+- Claude Opus 5.5
+
+**Google**
+
+- Gemini 4 Hydrogen
+- Gemini 3.8 Flash
+
+Responsibilities may include:
+
+- Curriculum development.
+- Technical research and review.
+- Documentation authoring.
+- Translation and bilingual parity.
+- Code and configuration review.
+- Quality assurance.
+- Build and deployment assistance.
+
+
 ## Project Status & Workstream Roadmap
 
 This roadmap distinguishes **implemented platform infrastructure** from **completed educational content**, and **written documentation** from **practically validated systems**. A successful MkDocs build or published repository does not imply that labs have been physically executed or that curriculum translations are complete.
