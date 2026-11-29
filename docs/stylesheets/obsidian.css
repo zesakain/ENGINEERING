@@ -1,0 +1,627 @@
+/* ==========================================================================
+   Systems Engineering Academy — Dark Obsidian Design System
+   ========================================================================== */
+
+:root,
+[data-md-color-scheme="slate"] {
+  /* Core Obsidian Surfaces */
+  --sea-bg-main: #0b0d10;
+  --sea-bg-secondary: #11151b;
+  --sea-bg-elevated: #171c24;
+  --sea-bg-hover: #1d2430;
+  --sea-border: #252d38;
+  --sea-border-strong: #343f4e;
+
+  /* Typography */
+  --sea-text-primary: #e6eaf0;
+  --sea-text-secondary: #a1aab8;
+  --sea-text-muted: #707a8a;
+
+  /* Semantic Accents (Restrained, High-Craft) */
+  --sea-accent: #8178ff;
+  --sea-accent-hover: #9a92ff;
+  --sea-accent-soft: rgba(129, 120, 255, 0.12);
+  --sea-success: #34d399;
+  --sea-success-soft: rgba(52, 211, 153, 0.12);
+  --sea-warning: #fbbf24;
+  --sea-warning-soft: rgba(251, 191, 36, 0.12);
+  --sea-error: #f87171;
+  --sea-error-soft: rgba(248, 113, 113, 0.12);
+
+  /* MkDocs Material Theme Variable Overrides */
+  --md-default-bg-color: var(--sea-bg-main);
+  --md-default-bg-color--light: var(--sea-bg-secondary);
+  --md-default-bg-color--lighter: var(--sea-bg-elevated);
+  --md-default-bg-color--lightest: var(--sea-border);
+
+  --md-default-fg-color: var(--sea-text-primary);
+  --md-default-fg-color--light: var(--sea-text-secondary);
+  --md-default-fg-color--lighter: var(--sea-text-muted);
+  --md-default-fg-color--lightest: var(--sea-border);
+
+  --md-primary-fg-color: var(--sea-bg-secondary);
+  --md-primary-fg-color--light: var(--sea-bg-elevated);
+  --md-primary-fg-color--dark: var(--sea-bg-main);
+  --md-primary-bg-color: var(--sea-text-primary);
+  --md-primary-bg-color--light: var(--sea-text-secondary);
+
+  --md-accent-fg-color: var(--sea-accent);
+  --md-accent-fg-color--transparent: var(--sea-accent-soft);
+
+  --md-typeset-color: var(--sea-text-primary);
+  --md-typeset-a-color: var(--sea-accent);
+  --md-typeset-table-color: var(--sea-border);
+  --md-typeset-table-color--light: rgba(23, 28, 36, 0.55);
+
+  --md-code-bg-color: var(--sea-bg-secondary);
+  --md-code-fg-color: #dde3ec;
+  --md-code-hl-color: rgba(129, 120, 255, 0.15);
+  --md-code-hl-number-color: #f6ad55;
+  --md-code-hl-special-color: #f87171;
+  --md-code-hl-function-color: #93c5fd;
+  --md-code-hl-constant-color: #c4b5fd;
+  --md-code-hl-keyword-color: #a78bfa;
+  --md-code-hl-string-color: #6ee7b7;
+  --md-code-hl-name-color: #e6eaf0;
+  --md-code-hl-operator-color: #94a3b8;
+  --md-code-hl-punctuation-color: #94a3b8;
+  --md-code-hl-comment-color: #6b7688;
+  --md-code-hl-generic-color: #cbd5e1;
+  --md-code-hl-variable-color: #fde68a;
+
+  --md-footer-bg-color: var(--sea-bg-secondary);
+  --md-footer-bg-color--dark: var(--sea-bg-main);
+  --md-shadow-z1: 0 2px 8px rgba(0, 0, 0, 0.45);
+  --md-shadow-z2: 0 6px 20px rgba(0, 0, 0, 0.55);
+}
+
+/* --------------------------------------------------------------------------
+   Global Typography & Reading Measure
+   -------------------------------------------------------------------------- */
+body {
+  background-color: var(--sea-bg-main);
+  color: var(--sea-text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.md-typeset {
+  font-size: 0.84rem;
+  line-height: 1.72;
+  color: var(--sea-text-primary);
+}
+
+.md-content__inner {
+  max-width: 54rem;
+  margin-left: auto;
+  margin-right: auto;
+  padding-top: 1.4rem;
+  padding-bottom: 3rem;
+}
+
+.md-typeset h1 {
+  font-size: 1.95rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: #f4f6fa;
+  margin-bottom: 1.1rem;
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid var(--sea-border);
+}
+
+.md-typeset h2 {
+  font-size: 1.38rem;
+  font-weight: 650;
+  letter-spacing: -0.018em;
+  color: #edf0f7;
+  margin-top: 2.2rem;
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid rgba(37, 45, 56, 0.7);
+}
+
+.md-typeset h3 {
+  font-size: 1.12rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: #e2e7f0;
+  margin-top: 1.55rem;
+}
+
+.md-typeset h4 {
+  font-size: 0.96rem;
+  font-weight: 600;
+  color: var(--sea-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.md-typeset p,
+.md-typeset li {
+  color: var(--sea-text-primary);
+}
+
+.md-typeset strong {
+  color: #f3f5f9;
+  font-weight: 600;
+}
+
+/* Anchor Links */
+.md-typeset .headerlink {
+  color: var(--sea-text-muted);
+  margin-left: 0.35rem;
+  transition: color 0.15s ease, opacity 0.15s ease;
+}
+
+.md-typeset .headerlink:hover {
+  color: var(--sea-accent);
+}
+
+/* Links & Citations */
+.md-typeset a {
+  color: var(--sea-accent);
+  text-decoration: none;
+  border-bottom: 1px solid rgba(129, 120, 255, 0.28);
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.md-typeset a:hover {
+  color: var(--sea-accent-hover);
+  border-bottom-color: var(--sea-accent-hover);
+}
+
+.md-typeset a.headerlink,
+.md-typeset .md-nav__link {
+  border-bottom: none;
+}
+
+/* --------------------------------------------------------------------------
+   Header, Tabs & Search
+   -------------------------------------------------------------------------- */
+.md-header {
+  background-color: rgba(11, 13, 16, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--sea-border);
+  box-shadow: none;
+}
+
+.md-header__title {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.md-header__title--active .md-header__topic:first-child {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+.md-tabs {
+  background-color: rgba(17, 21, 27, 0.92);
+  border-bottom: 1px solid var(--sea-border);
+}
+
+.md-tabs__link {
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--sea-text-secondary);
+  opacity: 0.85;
+  transition: color 0.15s ease, opacity 0.15s ease;
+}
+
+.md-tabs__link:hover,
+.md-tabs__link--active {
+  color: #ffffff;
+  opacity: 1;
+}
+
+.md-tabs__item--active .md-tabs__link {
+  color: var(--sea-accent-hover);
+  box-shadow: inset 0 -2px 0 var(--sea-accent);
+}
+
+/* Search Bar */
+.md-search__form {
+  background-color: var(--sea-bg-elevated);
+  border: 1px solid var(--sea-border);
+  border-radius: 6px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.md-search__form:hover,
+[data-md-toggle="search"]:checked ~ .md-header .md-search__form {
+  background-color: var(--sea-bg-hover);
+  border-color: var(--sea-border-strong);
+}
+
+.md-search__output {
+  background-color: var(--sea-bg-secondary);
+  border: 1px solid var(--sea-border);
+  box-shadow: var(--md-shadow-z2);
+}
+
+/* --------------------------------------------------------------------------
+   Sidebar Navigation & TOC
+   -------------------------------------------------------------------------- */
+.md-sidebar__scrollwrap {
+  scrollbar-width: thin;
+  scrollbar-color: var(--sea-border) transparent;
+}
+
+.md-nav--primary .md-nav__title {
+  background-color: var(--sea-bg-secondary);
+  color: var(--sea-text-primary);
+  border-bottom: 1px solid var(--sea-border);
+}
+
+.md-nav__link {
+  color: var(--sea-text-secondary);
+  border-radius: 5px;
+  padding: 0.28rem 0.55rem;
+  margin: 0.08rem 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.md-nav__link:hover {
+  background-color: var(--sea-bg-elevated);
+  color: var(--sea-text-primary);
+}
+
+.md-nav__link--active,
+.md-nav__item .md-nav__link--active {
+  color: #ffffff;
+  background-color: var(--sea-accent-soft);
+  border-left: 2px solid var(--sea-accent);
+  font-weight: 600;
+}
+
+.md-nav--secondary .md-nav__title {
+  color: var(--sea-text-muted);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* Breadcrumbs */
+.md-path {
+  margin-bottom: 0.85rem;
+  padding: 0.35rem 0.65rem;
+  background-color: var(--sea-bg-secondary);
+  border: 1px solid var(--sea-border);
+  border-radius: 6px;
+  font-size: 0.72rem;
+  color: var(--sea-text-secondary);
+}
+
+.md-path__link {
+  color: var(--sea-text-secondary);
+}
+
+.md-path__link:hover {
+  color: var(--sea-accent);
+}
+
+/* --------------------------------------------------------------------------
+   Code Blocks, Terminal Headers & Copy Experience
+   -------------------------------------------------------------------------- */
+.md-typeset pre {
+  margin: 1.15rem 0;
+  background-color: var(--sea-bg-secondary);
+  border: 1px solid var(--sea-border);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.32);
+}
+
+.md-typeset .highlight {
+  position: relative;
+  background-color: var(--sea-bg-secondary);
+  border-radius: 8px;
+}
+
+/* Custom Header Bar injected by sea-workbench.js */
+.sea-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.42rem 0.85rem;
+  background-color: var(--sea-bg-elevated);
+  border-bottom: 1px solid var(--sea-border);
+  font-family: var(--md-code-font);
+  font-size: 0.68rem;
+  color: var(--sea-text-secondary);
+  user-select: none;
+}
+
+.sea-code-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.sea-code-lang {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.45rem;
+  border-radius: 4px;
+  background-color: rgba(129, 120, 255, 0.14);
+  color: var(--sea-accent-hover);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.sea-code-lang--terminal {
+  background-color: rgba(52, 211, 153, 0.12);
+  color: var(--sea-success);
+}
+
+.sea-code-lang--output {
+  background-color: rgba(161, 170, 184, 0.12);
+  color: var(--sea-text-secondary);
+}
+
+.sea-code-lang--config {
+  background-color: rgba(251, 191, 36, 0.12);
+  color: var(--sea-warning);
+}
+
+.sea-code-file {
+  color: var(--sea-text-primary);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-typeset pre > code {
+  display: block;
+  padding: 0.9rem 1.05rem;
+  overflow-x: auto;
+  font-size: 0.78rem;
+  line-height: 1.58;
+  background-color: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sea-border-strong) transparent;
+}
+
+/* Native MkDocs Material Clipboard Button inside our Code Block */
+.md-typeset .highlight .md-code__nav {
+  position: static;
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.md-typeset .highlight .md-clipboard,
+.md-typeset .highlight .md-code__button[data-md-type="copy"] {
+  position: static;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  width: auto;
+  height: auto;
+  padding: 0.18rem 0.52rem;
+  border-radius: 5px;
+  border: 1px solid var(--sea-border);
+  background-color: var(--sea-bg-secondary);
+  color: var(--sea-text-secondary);
+  font-family: var(--md-text-font);
+  font-size: 0.68rem;
+  font-weight: 500;
+  cursor: pointer;
+  opacity: 0.95;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.md-typeset .highlight .md-clipboard::after,
+.md-typeset .highlight .md-code__button[data-md-type="copy"]::after {
+  content: "Copy";
+}
+
+.md-typeset .highlight .md-clipboard:hover,
+.md-typeset .highlight .md-code__button[data-md-type="copy"]:hover {
+  border-color: var(--sea-accent);
+  color: var(--sea-text-primary);
+  background-color: var(--sea-bg-hover);
+}
+
+.md-typeset .highlight .md-clipboard.sea-copied,
+.md-typeset .highlight .md-code__button[data-md-type="copy"].sea-copied {
+  border-color: var(--sea-success);
+  color: var(--sea-success);
+  background-color: var(--sea-success-soft);
+}
+
+.md-typeset .highlight .md-clipboard.sea-copied::after,
+.md-typeset .highlight .md-code__button[data-md-type="copy"].sea-copied::after {
+  content: "Copied";
+}
+
+/* Inline Code & Inline Copy Micro-interaction */
+.md-typeset :not(pre) > code {
+  background-color: var(--sea-bg-elevated);
+  color: #d7deea;
+  border: 1px solid var(--sea-border);
+  border-radius: 4px;
+  padding: 0.1rem 0.36rem;
+  font-size: 0.82em;
+}
+
+.md-typeset code.sea-inline-copyable {
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.md-typeset code.sea-inline-copyable:hover {
+  border-color: var(--sea-accent);
+  background-color: var(--sea-bg-hover);
+}
+
+.md-typeset code.sea-inline-copyable.sea-inline-copied {
+  border-color: var(--sea-success);
+  color: var(--sea-success);
+}
+
+/* --------------------------------------------------------------------------
+   Tables (Responsive, Hairline Borders)
+   -------------------------------------------------------------------------- */
+.md-typeset table:not([class]) {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--sea-border);
+  border-radius: 8px;
+  background-color: var(--sea-bg-secondary);
+  box-shadow: none;
+}
+
+.md-typeset table:not([class]) th {
+  background-color: var(--sea-bg-elevated);
+  color: #f1f4f9;
+  font-weight: 600;
+  font-size: 0.76rem;
+  letter-spacing: 0.02em;
+  border-bottom: 1px solid var(--sea-border-strong);
+  padding: 0.65rem 0.9rem;
+}
+
+.md-typeset table:not([class]) td {
+  border-top: 1px solid var(--sea-border);
+  padding: 0.6rem 0.9rem;
+  font-size: 0.78rem;
+  color: var(--sea-text-primary);
+}
+
+.md-typeset table:not([class]) tr:hover td {
+  background-color: rgba(23, 28, 36, 0.7);
+}
+
+/* --------------------------------------------------------------------------
+   Admonitions & Callouts
+   -------------------------------------------------------------------------- */
+.md-typeset .admonition,
+.md-typeset details {
+  background-color: var(--sea-bg-secondary);
+  border: 1px solid var(--sea-border);
+  border-left-width: 3px;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.md-typeset .admonition-title,
+.md-typeset summary {
+  background-color: var(--sea-bg-elevated);
+  border-bottom: 1px solid var(--sea-border);
+  font-weight: 600;
+}
+
+.md-typeset .admonition.note,
+.md-typeset .admonition.info {
+  border-left-color: var(--sea-accent);
+}
+
+.md-typeset .admonition.tip,
+.md-typeset .admonition.success {
+  border-left-color: var(--sea-success);
+}
+
+.md-typeset .admonition.warning,
+.md-typeset .admonition.caution {
+  border-left-color: var(--sea-warning);
+}
+
+.md-typeset .admonition.danger,
+.md-typeset .admonition.failure {
+  border-left-color: var(--sea-error);
+}
+
+/* --------------------------------------------------------------------------
+   Mermaid Diagrams (Dark Obsidian Container + Scroll/Zoom)
+   -------------------------------------------------------------------------- */
+.sea-diagram-wrap {
+  position: relative;
+  margin: 1.25rem 0;
+  background-color: var(--sea-bg-secondary);
+  border: 1px solid var(--sea-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.sea-diagram-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.38rem 0.85rem;
+  background-color: var(--sea-bg-elevated);
+  border-bottom: 1px solid var(--sea-border);
+  font-family: var(--md-code-font);
+  font-size: 0.68rem;
+  color: var(--sea-text-secondary);
+}
+
+.sea-diagram-controls {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.sea-diagram-btn {
+  padding: 0.12rem 0.45rem;
+  border: 1px solid var(--sea-border);
+  border-radius: 4px;
+  background-color: var(--sea-bg-secondary);
+  color: var(--sea-text-secondary);
+  font-family: var(--md-code-font);
+  font-size: 0.68rem;
+  cursor: pointer;
+}
+
+.sea-diagram-btn:hover {
+  border-color: var(--sea-accent);
+  color: var(--sea-text-primary);
+}
+
+.sea-diagram-viewport {
+  padding: 1rem;
+  overflow-x: auto;
+  text-align: center;
+}
+
+.sea-diagram-viewport .mermaid {
+  display: inline-block;
+  transform-origin: top center;
+  transition: transform 0.15s ease;
+}
+
+/* Back-to-top & Footer */
+.md-top {
+  background-color: var(--sea-bg-elevated);
+  border: 1px solid var(--sea-border-strong);
+  color: var(--sea-text-primary);
+}
+
+.md-top:hover {
+  background-color: var(--sea-accent);
+  border-color: var(--sea-accent);
+  color: #ffffff;
+}
+
+.md-footer {
+  border-top: 1px solid var(--sea-border);
+}
+
+/* Respect Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

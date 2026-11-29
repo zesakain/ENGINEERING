@@ -4,17 +4,47 @@ docs_dir: docs
 
 theme:
   name: material
+  palette:
+    scheme: slate
+    primary: custom
+    accent: custom
+  font:
+    text: Inter
+    code: JetBrains Mono
+  icon:
+    logo: material/console-line
+    admonition:
+      note: material/information-outline
+      tip: material/check-circle-outline
+      warning: material/alert-outline
+      danger: material/alert-octagon-outline
   features:
+    - navigation.instant
+    - navigation.instant.prefetch
+    - navigation.tracking
     - navigation.tabs
+    - navigation.tabs.sticky
     - navigation.sections
-    - navigation.expand
+    - navigation.path
     - navigation.top
+    - navigation.footer
+    - toc.follow
     - search.suggest
     - search.highlight
+    - search.share
     - content.code.copy
+    - content.code.annotate
+
+extra_css:
+  - stylesheets/obsidian.css
+
+extra_javascript:
+  - javascripts/sea-workbench.js
 
 markdown_extensions:
   - admonition
+  - attr_list
+  - md_in_html
   - pymdownx.details
   - pymdownx.superfences:
       custom_fences:
@@ -23,11 +53,17 @@ markdown_extensions:
           format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.highlight:
       anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.tabbed:
+      alternate_style: true
   - pymdownx.arithmatex:
       generic: true
   - tables
   - toc:
       permalink: true
+      permalink_title: Copy link to section
 
 nav:
   - Home: README.md
