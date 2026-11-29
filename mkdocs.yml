@@ -1,0 +1,41 @@
+site_name: Systems Engineering Academy
+site_description: A principle-driven, comprehensive Systems Engineering curriculum and knowledge system.
+docs_dir: .
+
+theme:
+  name: material
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.arithmatex:
+      generic: true
+  - tables
+  - toc:
+      permalink: true
+
+nav:
+  - Home: README.md
+  - Curriculum Architecture:
+      - Vision & Scope: curriculum/vision.md
+      - Learning Methodology: curriculum/learning-methodology.md
+      - Dependency Graph: curriculum/dependency-graph.md
+      - Learning Roadmap: curriculum/roadmap.md
+      - Competency Matrix: curriculum/competency-matrix.md
+      - Assessment Framework: curriculum/assessment-framework.md
+  - Contributing: CONTRIBUTING.md
