@@ -21,27 +21,23 @@ Linux solves these problems through a layered stack:
 
 ---
 
-## 2. History and Terminology
+## 2. History and Evolution
 
-### Historical Evolution
-
-1. **1970s (Unix DAC & SUID):** Ken Thompson patented the `setuid` bit (1973/1979) so unprivileged users could run `passwd` to update `/etc/passwd` safely.
-2. **1995 (PAM — Pluggable Authentication Modules):** Sun Microsystems introduced PAM for Solaris; Linux adopted `Linux-PAM`, decoupling applications (`sshd`, `sudo`, `login`) from authentication mechanisms.
-3. **1997–1999 (POSIX.1e Draft & Linux Capabilities):** Although POSIX.1e was withdrawn before formal ratification, Linux implemented both **POSIX ACLs** (`ext2`/`ext3`/`ext4`/`xfs`) and **POSIX Capabilities** (kernel 2.2+, refined with file capabilities in 2.6.24).
+### The Evolution of Privilege and Identity
+1. **1970s (Unix DAC & SUID):** Ken Thompson patented the `setuid` bit (1973/1979) so unprivileged users could run `passwd` to update `/etc/passwd` safely without granting general administrative shell access.
+2. **1995 (PAM — Pluggable Authentication Modules):** Sun Microsystems introduced PAM for Solaris; Linux adopted `Linux-PAM`, decoupling applications (`sshd`, `sudo`, `login`) from authentication mechanisms and password policies.
+3. **1997–1999 (POSIX.1e Draft & Linux Capabilities):** Although POSIX.1e was withdrawn before formal ratification, Linux implemented both **POSIX ACLs** (`ext2`/`ext3`/`ext4`/`xfs`) and **POSIX Capabilities** (kernel 2.2+, refined with file capabilities in 2.6.24), enabling privilege separation without God-mode SUID binaries.
 4. **2009 (SSSD — System Security Services Daemon):** Red Hat introduced SSSD to replace fragile `nss_ldap`/`pam_ldap` setups with an offline-capable, Kerberos/LDAP/AD caching daemon.
 
-### Canonical Vocabulary
-
-| Term | Definition |
-| :--- | :--- |
-| **UID / EUID / SUID** | *Real UID* (who started the process), *Effective UID* (used by kernel for permission checks), *Saved Set-UID* (allows dropping/re-acquiring privilege). |
-| **GID / Supplementary Groups** | Primary group (`GID` in `/etc/passwd`) plus up to 65,536 supplementary groups (`/etc/group`) checked during DAC evaluation. |
-| **DAC** | *Discretionary Access Control* — access policy controlled by the resource owner (mode bits, POSIX ACLs). |
-| **`umask`** | Per-process bitmask (e.g., `0022`) *subtracted* (bitwise `AND ~umask`) from default creation modes (`0666` files, `0777` dirs). |
-| **POSIX ACL** | *Access Control List* stored in inode extended attributes (`system.posix_acl_access`), granting per-user and per-group `rwx` beyond the 3 classic classes. |
-| **Capability** | A distinct kernel privilege bit (e.g., `CAP_NET_BIND_SERVICE`) tracked across five per-thread sets: Permitted, Effective, Inheritable, Bounding, Ambient. |
-| **NSS** | *Name Service Switch* (`/etc/nsswitch.conf`) — `glibc` dispatcher routing `getpwnam()`, `getgrnam()`, and `getaddrinfo()` to `files`, `systemd`, `sss`, or `dns`. |
-| **PAM** | *Pluggable Authentication Modules* — modular shared-library framework handling auth, account, password, and session management. |
+### The Mechanics of Access Control and Identity
+Rather than viewing permissions as an abstract table, observe how the Linux kernel determines trust at every execution boundary:
+- **Process Credentials (`UID`, `EUID`, `SUID`)**: The kernel tracks three user IDs for every task: the Real UID (who initiated the process), the Effective UID (the identity checked by the kernel during syscall permission checks), and the Saved Set-UID (allowing privileged programs to temporarily drop and regain privileges).
+- **Group Hierarchy (`GID` & Supplementary Groups)**: A process holds a primary group ID plus up to 65,536 supplementary groups, all evaluated during Discretionary Access Control (`DAC`).
+- **Creation Masks (`umask`)**: A per-process bitmask subtracted via bitwise `AND ~umask` from default creation permissions (`0666` for files, `0777` for directories).
+- **POSIX Access Control Lists (`POSIX ACL`)**: Extended attributes (`system.posix_acl_access`) extending file permissions beyond the classical user-group-other triad to specific named users and groups.
+- **Kernel Capabilities**: Discrete privilege flags (such as `CAP_NET_BIND_SERVICE` or `CAP_SYS_ADMIN`) tracked across five thread sets (Permitted, Effective, Inheritable, Bounding, Ambient), allowing programs to perform privileged tasks without full `root` status.
+- **Name Service Switch (`NSS`)**: The system-wide dispatcher configured in `/etc/nsswitch.conf` determining whether identity lookups (`getpwnam`) query local `/etc/passwd`, LDAP/AD via `sssd`, or `systemd`.
+- **Pluggable Authentication Modules (`PAM`)**: The modular framework intercepting authentication and session lifecycle checks across `/etc/pam.d/`.
 
 ---
 

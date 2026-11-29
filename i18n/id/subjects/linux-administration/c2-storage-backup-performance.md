@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/linux-administration/c2-storage-backup-performance.md
-  source_hash: 3c3be6eb319e
+  source_hash: 459d349363c4
   status: translated
 ---
 
@@ -35,20 +35,17 @@ Penyimpanan data persisten adalah subsistem yang paling sensitif terhadap kegaga
 - **Sistem file (`ext2` → `ext4`, `XFS`, `btrfs`):** `ext3` (2001) menambahkan penjurnalan ke `ext2`; `ext4` (2008) menambahkan luasan dan pengalamatan blok 48-bit. **XFS** (porting dari SGI IRIX pada tahun 2001) menjadi default RHEL untuk I/O paralel besar-besaran dan skalabilitas grup alokasi. **btrfs** (2009) memperkenalkan Copy-on-Write (CoW), subvolume, dan checksum data/metadata ujung ke ujung.
 - **Manajemen Volume:** Linux **LVM2** (menggunakan kerangka kernel `device-mapper`) memisahkan sistem file logis dari batas disk fisik.
 
-### 2.2 Kosakata Kanonik
+### 2.2 Mekanisme Inti Penyimpanan dan Ketahanan
 
-| Istilah | Definisi |
-| :--- | :--- |
-| **LBA** | Pengalamatan Blok Logis — penomoran sektor linier dimulai dari 0. |
-| **4Kn / 512e** | Sektor fisik asli 4096-byte vs. emulasi 512-byte pada media fisik 4K. |
-| **Luas** | Rentang blok fisik yang berdekatan dipetakan oleh satu deskriptor (menggantikan daftar blok). |
-| **Inode** | Node indeks — struktur sistem file yang menyimpan metadata file (UID, mode, ukuran, penunjuk blok), bukan nama file. |
-| **Sapi** | Copy-on-Write - penulisan berpindah ke blok baru sebelum memperbarui penunjuk metadata secara atom. |
-| **PV / VG / LV** | Volume Fisik / Grup Volume / Volume Logis di LVM2. |
-| **PE / LE** | Tingkat Fisik / Tingkat Logis — unit alokasi di LVM2 (default 4 MiB). |
-| **Lubang Tulis** | Jendela kerusakan RAID 5/6 di mana data dan garis paritas menjadi tidak konsisten setelah listrik padam. |
-| **RPO / RTO** | Sasaran Titik Pemulihan (kehilangan data maksimal yang dapat ditoleransi) / Sasaran Waktu Pemulihan (waktu henti maksimal yang dapat ditoleransi). |
-| **PSI** | Informasi Kios Tekanan (`/proc/pressure/`) — metrik kernel waktu tugas menunggu di CPU, memori, atau I/O. |
+Daripada melafalkan glosarium akronim, periksalah bagaimana subsistem penyimpanan Linux modern menerjemahkan media magnetik atau flash fisik menjadi abstraksi blok dan sistem file yang tangguh:
+- **Geometri Sektor dan Pengalamatan (`LBA`, `4Kn`, `512e`)**: Pengontrol penyimpanan mengalamatkan media sebagai urutan linier dari Logical Block Addresses (`LBA`) yang dimulai dari sektor 0. Hard drive modern dan SSD NVMe menggunakan sektor fisik asli 4096-bita (`4Kn`), terkadang mengekspos emulasi 512-bita (`512e`) untuk mendukung sistem BIOS lawas. Ketidakselarasan batas partisi pada media fisik 4K menimbulkan penalti read-modify-write yang parah.
+- **Continuous Extents vs. Daftar Blok Terfragmentasi**: Sistem file modern (`ext4`, `XFS`) meninggalkan penunjuk blok tidak langsung individual dan beralih ke **extents**—rentang blok fisik yang berkesinambungan yang dipetakan oleh satu deskriptor (`start_block`, `length`), secara dramatis mengurangi overhead metadata selama I/O sekuensial.
+- **Inodes dan Integritas Metadata**: Inodes mencatat jenis file, izin, UID/GID pemilik, ukuran, dan penunjuk extent. Karena inode tidak berisi nama file, mengganti nama file hanya memperbarui entri direktori tanpa menyentuh blok data file.
+- **Persistensi Atomik: Penjurnalan vs. Copy-on-Write (`CoW`)**: Sistem file berbasis jurnal (`ext4`, `XFS`) menulis perubahan metadata ke log melingkar (`jbd2`) sebelum memperbarui struktur langsung, mencegah kerusakan saat crash. Sistem file tingkat lanjut (`btrfs`, `ZFS`) menggunakan Copy-on-Write (`CoW`), menulis data yang dimodifikasi ke blok yang baru dialokasikan dan memperbarui penunjuk tingkat atas secara atomik, menghilangkan penimpaan langsung di tempat (in-place overwrites).
+- **Abstraksi Device-Mapper (`LVM2`)**: Kerangka kerja `device-mapper` milik kernel menggabungkan Physical Volumes (`PV`) ke dalam Volume Groups (`VG`) yang fleksibel, memotongnya menjadi Logical Volumes (`LV`) berdasarkan unit alokasi seragam yang disebut Physical Extents (`PE`, biasanya 4 MiB).
+- **Jendela Kerusakan Paritas (RAID Write-Hole)**: Dalam RAID 5/6 perangkat lunak, gangguan daya yang tidak tercatat dalam jurnal antara penulisan baris data dan pembaruan baris paritas menghasilkan inkonsistensi paritas terselubung.
+- **Tujuan Pemulihan Bencana (`RPO` & `RTO`)**: Desain sistem bergantung pada Recovery Point Objective (**RPO**—kehilangan data maksimum yang dapat diterima yang diukur dalam waktu) dan Recovery Time Objective (**RTO**—durasi maksimum yang diizinkan untuk memulihkan layanan operasional penuh).
+- **Pressure Stall Information (`PSI`)**: Linux modern menyediakan metrik stall kernel terperinci di `/proc/pressure/` (`cpu`, `memory`, `io`), mengukur persentase waktu nyata yang tepat di mana tugas-tugas terhambat karena kekurangan I/O atau RAM.
 
 ---
 

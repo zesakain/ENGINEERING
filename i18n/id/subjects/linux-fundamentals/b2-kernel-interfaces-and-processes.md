@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/linux-fundamentals/b2-kernel-interfaces-and-processes.md
-  source_hash: 903e81bee464
+  source_hash: 79a268073f6d
   status: translated
 ---
 
@@ -22,28 +22,23 @@ Linux memecahkan masalah ini melalui:
 
 ---
 
-## 2. Sejarah dan Terminologi
+## 2. Sejarah dan Evolusi
 
-### Evolusi Sejarah
-
+### Asal-Usul Antarmuka Kernel
 1. **VFS (SunOS 2.0, 1985 → Linux 0.96, 1992):** Sun Microsystems memperkenalkan antarmuka VFS/vnode untuk mendukung NFS bersama UFS lokal. Linux mengadopsi lapisan VFS yang bersih sejak awal, memungkinkan dukungan untuk 50+ sistem file (`ext4`, `xfs`, `btrfs`, `tmpfs`, `procfs`, `sysfs`).
 2. **`clone()` dan NPTL (Linux 2.6, 2003):** Thread Linux awal (`LinuxThreads`) memiliki masalah kepatuhan POSIX. Kernel 2.6 + Native POSIX Thread Library (NPTL) memperkenalkan grup thread (`tgid`), `CLONE_THREAD`, dan futex (`futex(2)`), membuat pembuatan thread O(1) dan sesuai dengan POSIX.
 3. **`devfs` → `udev` → `devtmpfs` (2003–2010):** Direktori `/dev` statis dengan ribuan node perangkat yang dibuat sebelumnya digantikan oleh ruang pengguna `udev` yang mendengarkan pesan netlink kernel `uevent`, kemudian dipasangkan dengan yang dikelola kernel `devtmpfs` untuk ketersediaan perangkat waktu boot instan.
 
-### Kosakata Kanonik
-
-| Istilah | Definisi |
-| :--- | :--- |
-| **VFS** | *Sistem File Virtual* — lapisan abstraksi kernel yang menyediakan syscall seragam (`openat`, `read`, `write`, `statx`) di seluruh sistem file heterogen. |
-| **Inode** | *Index Node* — struktur metadata pada disk/dalam memori yang menyimpan jenis file, izin, UID/GID, ukuran, stempel waktu, jumlah tautan, dan penunjuk blok data (**tidak** menyimpan nama file). |
-| **Kedokteran Gigi** | *Entri Direktori* — objek cache VFS dalam memori yang memetakan nama file yang dapat dibaca manusia ke sebuah inode. |
-| **Deskriptor File (FD)** | Integer non-negatif per proses (`0`, `1`, `2`, ...) mengindeks ke dalam tabel `files_struct` proses, menunjuk ke deskripsi file terbuka di kernel. |
-| **Tautan Keras** | Entri direktori yang menunjuk langsung ke nomor inode yang ada pada sistem file yang sama. |
-| **Tautan Simbolik (Tautan Simbol)** | Inode khusus (`S_IFLNK`) yang muatan datanya berupa string nama jalur yang diselesaikan pada waktu pencarian; dapat melintasi sistem file dan menunjuk ke direktori. |
-| **Proses vs. Thread** | Suatu proses memiliki ruang alamat virtual terisolasi (`mm_struct`) dan tabel FD (`files_struct`); thread dalam suatu proses berbagi `mm_struct` dan `files_struct` (melalui `CLONE_VM \| CLONE_FILES \| CLONE_THREAD`) sambil memiliki register CPU, tumpukan, dan TID yang independen. |
-| **Zombie (`Z`)** | Proses yang dihentikan yang `task_struct` dan status keluarnya tetap berada di tabel proses kernel hingga induknya memanggil `wait()`/`waitpid()`/`waitid()`. |
-| **Yatim Piatu** | Proses anak yang sedang berjalan yang induknya keluar; segera direparent oleh kernel ke PID 1 (`systemd`) atau subreaper terdekat (`PR_SET_CHILD_SUBREAPER`). |
-| **LKM** | *Modul Kernel yang Dapat Dimuat* (`.ko` atau `.ko.zst`/`.ko.xz`) — Objek ELF ditautkan secara dinamis ke ruang alamat kernel yang sedang berjalan. |
+### Mekanisme File, Tautan, dan Proses
+Daripada menghafal definisi yang terisolasi, pahami bagaimana struktur kernel ini bekerja sama dalam lingkungan produksi:
+- **Virtual File System (`VFS`)**: Lapisan abstraksi kernel yang merutekan syscall generik (`openat`, `read`, `write`, `statx`) ke driver khusus sistem file tanpa aplikasi perlu mengetahui format disk fisik.
+- **Inodes (`struct inode`)**: Struktur metadata fundamental sistem file yang menyimpan jenis file, izin, UID/GID pemilik, ukuran bita, stempel waktu, jumlah tautan, dan penunjuk blok penyimpanan. Yang terpenting, inode **tidak menyimpan nama file**.
+- **Entri Direktori (`dentry`)**: Objek cache VFS dalam memori yang menghubungkan nama jalur yang dapat dibaca manusia ke nomor inode yang mendasarinya, mempercepat penelusuran direktori.
+- **Deskriptor File (FD)**: Bilangan bulat non-negatif kecil (`0`, `1`, `2`, ...) yang mengindeks ke dalam larik `files_struct` suatu proses, menunjuk ke deskripsi file terbuka di kernel.
+- **Tautan Keras vs. Tautan Simbolik**: Tautan keras (hard link) membuat entri direktori tambahan yang menunjuk langsung ke nomor inode yang sudah ada pada sistem file yang sama. Tautan simbolik (symlink) adalah inode terpisah (`S_IFLNK`) yang berisi string nama jalur yang diselesaikan secara dinamis di seluruh sistem file.
+- **Kesatuan Proses dan Thread**: Keduanya direpresentasikan oleh `struct task_struct`. Thread di dalam proses yang sama berbagi ruang memori virtual (`mm_struct`) dan file terbuka (`files_struct`) melalui `CLONE_VM` dan `CLONE_FILES`, sembari mempertahankan register CPU, stack pengguna, dan ID thread (TID) yang independen.
+- **Siklus Hidup Terminasi Proses**: Ketika suatu proses berhenti, memorinya dilepaskan, tetapi entrinya di tabel tugas kernel tetap ada sebagai **Zombie (`Z`)** sampai proses induk mengambil status keluarnya melalui `waitpid()`. Jika induk keluar lebih dulu, proses anak menjadi **Orphan** dan secara otomatis diadopsi oleh PID 1 (`systemd`).
+- **Loadable Kernel Modules (`LKM`)**: Objek biner ELF (`.ko`) yang ditautkan langsung ke ruang alamat ring 0 dari kernel yang sedang berjalan, memperluas dukungan driver perangkat keras dan sistem file tanpa perlu me-reboot mesin.
 
 ---
 

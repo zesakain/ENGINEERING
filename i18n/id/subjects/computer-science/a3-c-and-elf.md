@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/computer-science/a3-c-and-elf.md
-  source_hash: e0fe57ac0b7e
+  source_hash: d2f43fc65943
   status: translated
 ---
 
@@ -18,40 +18,43 @@ i18n:
 
 ## 1. Pendahuluan dan Definisi Masalah
 
-### Apa yang C, Struktur Data Sistem, dan Pemecahan ELF
-Bahasa terkelola tingkat tinggi mengabstraksi tata letak memori, aritmatika penunjuk, konvensi pemanggilan, dan pemuatan biner. Namun, kernel, hypervisor, database, proxy jaringan, dan linker dinamis tidak dapat mengandalkan pengumpul sampah atau runtime buram—mereka harus mengontrol secara langsung setiap byte memori, setiap baris cache CPU, dan setiap panggilan sistem.
+### Ilusi Runtime Terkelola
+Bahasa pemrograman tingkat tinggi modern—Java, Python, Go, Node.js—menciptakan ilusi yang nyaman. Mereka melindungi pengembang di balik manajemen memori otomatis, garbage collector, pengubahan ukuran array dinamis, dan mesin virtual. Namun, siapakah yang menulis garbage collector tersebut? Siapakah yang membangun kernel sistem operasi, hypervisor, mesin penyimpanan basis data, atau router paket jaringan?
 
-Modul ini menjembatani kode sumber dan eksekusi langsung di tiga lapisan:
-1. **Struktur Data Sistem**: Memilih struktur (tabel hash, pohon B+, buffer ring) yang menghormati realitas perangkat keras—garis cache, ukuran halaman, dan konkurensi bebas kunci—daripada Big-O yang murni asimtotik.
-2. **Pemrograman & Memori C**: Mengelola bingkai tumpukan, alokasi tumpukan, penyelarasan struktur, dan penunjuk dengan aman tanpa pemeriksaan batas waktu proses.
-3. **Kompilasi, Penautan, dan ELF**: Memahami bagaimana C yang dapat dibaca manusia berubah menjadi biner **Executable and Linkable Format (ELF)**, bagaimana pustaka bersama menyelesaikan simbol melalui **GOT/PLT**, dan bagaimana `execve()` dan `ld-linux.so` kernel memuatnya ke dalam memori.
+Pada landasan fundamental rekayasa sistem, tidak ada mesin virtual, tidak ada jaring pengaman runtime, dan tidak ada reklamasi memori otomatis. Yang ada hanyalah silikon mentah, baris cache CPU 64-bita, register prosesor, dan deretan bita berurutan di dalam memori. Jika program sistem salah menghitung offset sebanyak satu bita saja, ia tidak akan memunculkan exception yang ramah; ia akan merusak struktur data di sebelahnya, membocorkan kunci kriptografi, atau memicu segmentation fault perangkat keras.
 
-### Alternatif dan Pengorbanan Desain
-- **C vs. Rust / C++**: C menyediakan pemetaan minimal dan transparan terhadap instruksi mesin dan **Sistem V ABI**, menjadikannya lingua franca kernel OS dan batasan FFI, dengan mengorbankan keamanan memori manual. Rust menerapkan keamanan memori dan thread pada waktu kompilasi melalui kepemilikan/peminjaman saat mengkompilasi ke model ELF/ABI yang sama.
-- **ELF vs. PE / Mach-O**: Linux, BSD, dan Solaris menggunakan **ELF**; Windows menggunakan **PE/COFF**; macOS menggunakan **Mach-O**. Semuanya memecahkan masalah yang sama: menjelaskan wilayah kode/data, relokasi, dan ketergantungan perpustakaan dinamis ke pemuat OS.
+Untuk merekayasa sistem yang andal, seorang insinyur harus menguasai tiga lapisan yang saling terhubung:
+1. **Struktur Data Sistem yang Sadar Perangkat Keras**: Memilih struktur data (tabel hash selaras cache, pohon B+, buffer ring bebas kunci) yang mencerminkan realitas fisik—hierarki latensi memori, baris cache CPU, batas halaman, dan instruksi atomik—alih-alih sekadar notasi Big-O teoretis.
+2. **Pemrograman C & Kendali Memori**: Mengelola frame stack, alokasi heap, padding struct, dan pointer secara langsung dengan presisi matematis di bawah aturan ketat **System V ABI**.
+3. **Kompilasi, Dynamic Linking, dan ELF**: Memahami bagaimana kode sumber yang dapat dibaca manusia diubah oleh compiler dan linker menjadi biner **Executable and Linkable Format (ELF)**, bagaimana pustaka bersama menyelesaikan simbol secara dinamis melalui **Global Offset Table (GOT)** dan **Procedure Linkage Table (PLT)**, serta bagaimana `execve()` dan `ld-linux.so` milik kernel memetakan bita-bita ini ke dalam eksekusi.
+
+### Pertukaran Arsitektur: C, Rust, dan Standar Biner
+- **C vs. Rust**: C menyediakan pemetaan langsung, minimal, dan transparan ke instruksi mesin dan konvensi pemanggilan CPU, tetap menjadi lingua franca bagi kernel OS dan foreign function interfaces (FFI). Namun, C membebankan seluruh tanggung jawab keamanan memori kepada insinyur. Rust menegakkan keamanan memori dan thread pada waktu kompilasi melalui semantik kepemilikan dan peminjaman sambil menargetkan primitif ELF/ABI tingkat rendah yang persis sama.
+- **ELF vs. PE / Mach-O**: Linux, FreeBSD, dan Solaris menstandarkan pada **ELF**; Windows menggunakan **PE/COFF**; macOS menggunakan **Mach-O**. Meskipun tata letak tabel internal mereka berbeda, ketiga format tersebut memecahkan masalah fisik yang identik: mendeskripsikan wilayah kode dan data, mendefinisikan simbol, mencatat dependensi pustaka dinamis, dan memandu pemuat kernel OS.
 
 ---
 
-## 2. Sejarah dan Terminologi
+## 2. Sejarah dan Evolusi
 
-### Evolusi
-- **1972**: Dennis Ritchie mengembangkan **C** di Bell Labs bersama Unix, menggantikan rakitan PDP-11 untuk kernel Unix.
-- **1980an**: Unix System V menggunakan **COFF** (Common Object File Format), yang tidak memiliki dukungan asli untuk pustaka bersama yang tidak bergantung pada posisi dan ekstensibilitas yang bersih.
-- **1990an**: UNIX System V Rilis 4 (SVR4) memperkenalkan **ELF** (Executable and Linkable Format), memisahkan **bagian** waktu tautan dari **segmen** waktu muat dan mengaktifkan objek bersama **PIC** (Kode Independen Posisi).
-- **1999 / 2011**: **C99** (`stdint.h`, `restrict`) dan **C11** (`_Atomic`, `alignas`, thread) primitif sistem portabel standar.
+### Dari Assembler PDP-7 ke SVR4 ELF
+Ketika Ken Thompson dan Dennis Ritchie mulai menciptakan Unix pada tahun 1969 di atas komputer Digital Equipment Corporation PDP-7, mereka menulis seluruh sistem operasi dalam bahasa rakitan (assembly). Ketika Bell Labs memperoleh PDP-11 pada tahun 1970, tim tersebut menghadapi kenyataan pahit: setiap baris kode assembly harus ditulis ulang dengan tangan untuk set instruksi prosesor baru yang berbeda tersebut.
 
-### Kosakata Kanonik
-| Istilah / Singkatan | Ekspansi | Definisi |
-| :--- | :--- | :--- |
-| **ABI** | Antarmuka Biner Aplikasi | Kontrak biner tingkat rendah: penggunaan register, penyelarasan tumpukan, tata letak struktur, dan nomor syscall. |
-| **ELF** | Format yang Dapat Dieksekusi dan Dapat Ditautkan | Format biner standar untuk executable Linux, file objek (`.o`), perpustakaan bersama (`.so`), dan core dumps. |
-| **Foto** | Kode Independen Jabatan | Kode mesin menggunakan pengalamatan relatif `RIP` sehingga dapat dieksekusi di alamat virtual mana pun (diperlukan untuk `.so` dan PIE). |
-| **PIE** | Eksekusi Independen Posisi | Sebuah executable yang dikompilasi sebagai `ET_DYN` sehingga kernel dapat mengacak alamat dasarnya melalui **ASLR**. |
-| **DAPAT** | Tabel Offset Global | Tabel pointer yang dapat ditulis berisi alamat absolut variabel dan fungsi eksternal. |
-| **PLT** | Tabel Keterkaitan Prosedur | Stub eksekusi read-only yang melompat secara tidak langsung melalui GOT untuk memanggil fungsi perpustakaan bersama eksternal. |
-| **RELRO** | Relokasi Hanya Baca | Pengerasan linker menandai `.got` hanya-baca setelah relokasi (`Partial` vs. `Full RELRO` dengan `BIND_NOW`). |
-| **RPATH / JALAN JALAN** | Jalur Pencarian Perpustakaan Runtime | Jalur direktori tertanam di dalam bagian `.dynamic` biner ELF (`DT_RPATH` / `DT_RUNPATH`) untuk `ld.so`. |
-| **vDSO** | Objek Bersama Dinamis Virtual | Halaman bersama yang dipetakan kernel di setiap proses mempercepat syscall read-only (`clock_gettime`) di Ring 3. |
+Untuk memutus siklus penulisan ulang manual ini, Dennis Ritchie mengembangkan **C** pada tahun 1972, mengembangkannya dari bahasa B milik Thompson yang tanpa tipe (sendirinya diturunkan dari BCPL). Ritchie merancang C dengan dua tujuan utama: ia harus cukup tingkat tinggi untuk mengekspresikan algoritma secara portabel di berbagai arsitektur mesin, namun cukup tingkat rendah untuk menghasilkan instruksi assembly yang efisien dan memanipulasi alamat memori perangkat keras secara langsung.
+
+Seiring matangnya sistem operasi, wadah biner yang dapat dieksekusi mengalami evolusi paralel:
+- **`a.out` (Assembler Output, 1970-an)**: Format asli Unix. Terdiri dari header sederhana yang diikuti oleh segmen teks dan data yang berdekatan. Format ini tidak memiliki dukungan bersih untuk pustaka dinamis bersama, metadata debugging, atau berbagai arsitektur prosesor.
+- **COFF (Common Object File Format, 1980-an)**: Diperkenalkan pada Unix System V. Meskipun COFF memperkenalkan banyak bagian (section), ia kesulitan menangani kode independen posisi dan menderita kendala format yang kaku.
+- **ELF (Executable and Linkable Format, 1990)**: Distandarkan oleh Unix System V Release 4 (SVR4). ELF memisahkan **sections** waktu kompilasi (digunakan oleh compiler dan static linker) dari **segments** waktu muat (digunakan oleh pemuat kernel sistem operasi). Pandangan ganda ini memungkinkan pustaka dinamis independen posisi yang bersih dan menjadi standar universal untuk Linux modern dan sistem operasi mirip-Unix.
+
+### Anatomi Eksekusi Biner
+Untuk memahami file biner yang dapat dieksekusi, seorang insinyur menyelidiki bagaimana perangkat keras, kernel, dan compiler berkolaborasi:
+- **Application Binary Interface (`ABI`)**: Kontrak biner tingkat rendah yang mengatur bagaimana fungsi melewatkan argumen dalam register (misalnya, `RDI`, `RSI`, `RDX` di System V AMD64), bagaimana stack diselaraskan, dan bagaimana syscall dipanggil.
+- **Executable and Linkable Format (`ELF`)**: Wadah terstruktur yang menyimpan kode mesin (`.text`), konstanta hanya-baca (`.rodata`), variabel terinisialisasi (`.data`), dan alokasi nol (`.bss`).
+- **Position-Independent Code (`PIC`) dan Executables (`PIE`)**: Menggunakan pengalamatan relatif instruction pointer (`RIP`-relative) sehingga kode mesin dapat dieksekusi di alamat memori arbitrer mana pun, memungkinkan kernel mengacak lokasi biner melalui Address Space Layout Randomization (`ASLR`).
+- **Tabel Penautan Dinamis (`GOT` dan `PLT`)**: Stub di Procedure Linkage Table (`PLT`) bekerja bersama dengan slot pointer di Global Offset Table (`GOT`) untuk memungkinkan pengikatan malas (lazy binding) waktu proses fungsi pustaka bersama eksternal.
+- **Pengerasan Biner (`RELRO`)**: Relocation Read-Only (`RELRO`) menginstruksikan linker dinamis untuk menandai `GOT` sebagai hanya-baca setelah menyelesaikan simbol, menetralkan eksploitasi korupsi memori.
+- **Jalur Pencarian Waktu Proses (`RPATH` dan `RUNPATH`)**: Bidang metadata yang tertanam di bagian `.dynamic` biner ELF yang mendikte di mana `ld.so` mencari pustaka bersama.
+- **Virtual Dynamic Shared Object (`vDSO`)**: Halaman memori yang disediakan kernel yang dipetakan ke dalam userspace, memungkinkan panggilan sistem ringan seperti `clock_gettime` dieksekusi secepat panggilan fungsi userspace standar tanpa berpindah konteks ke Ring 0.
 
 ---
 

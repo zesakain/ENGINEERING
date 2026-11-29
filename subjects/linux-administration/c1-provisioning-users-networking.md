@@ -36,20 +36,15 @@ This module covers the complete Day-0 through Day-2 administrative lifecycle of 
 - **2010s (Cloud & systemd Era):** **cloud-init** (originally created by Canonical for Ubuntu on AWS EC2) standardized instance initialization across cloud providers using metadata services and `#cloud-config` YAML. `systemd` replaced SysVinit and introduced `hostnamed`, `timedated`, `networkd`, and `resolved`. Red Hat adopted **NetworkManager** as the default; Ubuntu introduced **Netplan** (2016) as a YAML abstraction over `systemd-networkd` and NetworkManager.
 - **2020s (Immutable & Declarative):** Ubuntu replaced Debian-Installer/Preseed with **Subiquity Autoinstall** (YAML); RHEL 9 deprecated `ifcfg-rh` scripts in favor of NetworkManager **keyfiles** (`.nmconnection`); `chrony` replaced the legacy `ntpd` daemon across both Debian/Ubuntu and RHEL-family distributions.
 
-### 2.2 Canonical Vocabulary
+### 2.2 Core Provisioning Mechanics and Network State
 
-| Term | Expansion / Definition |
-| :--- | :--- |
-| **PXE** | Preboot Execution Environment — firmware-level network boot standard using DHCP + TFTP. |
-| **iPXE** | Open-source PXE implementation supporting HTTP, iSCSI, FCoE, and scripted boot menus. |
-| **IMDS** | Instance Metadata Service — link-local HTTP endpoint (`169.254.169.254`) serving cloud-init data. |
-| **NSS** | Name Service Switch (`/etc/nsswitch.conf`) — glibc dispatcher for hosts, passwd, group lookups. |
-| **Stratum** | Distance in hops from a reference atomic/GPS clock (Stratum 0 = hardware, Stratum 1 = primary server). |
-| **Slewing vs. Stepping** | Slewing gradually adjusts clock frequency; stepping jumps the clock instantaneously. |
-| **NTS** | Network Time Security (RFC 8915) — TLS/AEAD authentication for NTP. |
-| **PAM** | Pluggable Authentication Modules — modular authentication stack in `/etc/pam.d/`. |
-| **Keyfile** | INI-style connection profile used natively by NetworkManager (`/etc/NetworkManager/system-connections/`). |
-| **Deb822** | Modern RFC 822-style multiline repository format used by `apt` (`/etc/apt/sources.list.d/*.sources`). |
+Rather than memorizing isolated acronyms, examine how a freshly booted host establishes identity, network connectivity, and time synchronization across modern operating systems:
+- **Firmware Network Bootstrapping (`PXE` & `iPXE`)**: The network interface card's option ROM initializes a DHCP transaction, acquiring an IP address alongside `next-server` (TFTP option 66) and `filename` (option 67). Open-source `iPXE` extends this by fetching bootloader kernels directly over HTTP, iSCSI, or encrypted links.
+- **Instance Initialization (`IMDS` & `cloud-init`)**: In cloud and virtualized environments, `cloud-init` probes the link-local Instance Metadata Service (`169.254.169.254`) or local NoCloud ISO media to ingest hostname, user accounts, and public SSH keys before userspace services start.
+- **Identity Resolution Routing (`NSS`)**: The Name Service Switch (`/etc/nsswitch.conf`) instructs `glibc` where to route lookups for users, groups, and hostnames (`files`, `dns`, `systemd`, `sss`).
+- **Clock Disciplining and Network Time Security (`NTP` & `NTS`)**: Distributed databases and TLS handshakes fail if clock skew exceeds milliseconds. Time daemons like `chrony` track clock distance in **Stratum** hops from Stratum 0 hardware clocks. When correcting drift, the kernel prefers **Slewing** (gradually warping tick frequency via `adjtimex`) to avoid backward time jumps, using **Stepping** only when initial offset is extreme. Modern networks deploy Network Time Security (`NTS`, RFC 8915) to authenticate NTP packets via TLS and AEAD ciphers.
+- **Declarative Network State (`Keyfiles` & `Netplan`)**: NetworkManager stores interface configurations in structured INI keyfiles under `/etc/NetworkManager/system-connections/`, while Ubuntu's Netplan compiles declarative YAML trees into `/run/systemd/network/*.network` drop-ins.
+- **Modern Package Repositories (`Deb822`)**: Modern Debian and Ubuntu distributions replace legacy single-line `.list` entries with structured Deb822 format (`.sources`) files, binding repository URLs, suites, and PGP keyrings into unambiguous multi-line stanzas.
 
 ---
 

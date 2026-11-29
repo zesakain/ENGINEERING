@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/linux-administration/c1-provisioning-users-networking.md
-  source_hash: 289f7aff2167
+  source_hash: 51d7eb685908
   status: translated
 ---
 
@@ -43,20 +43,15 @@ Modul ini mencakup siklus hidup administratif Hari-0 hingga Hari-2 yang lengkap 
 - **2010-an (Era Cloud & systemd):** **cloud-init** (awalnya dibuat oleh Canonical untuk Ubuntu di AWS EC2) inisialisasi instans standar di seluruh penyedia cloud menggunakan layanan metadata dan `#cloud-config` YAML. `systemd` menggantikan SysVinit dan memperkenalkan `hostnamed`, `timedated`, `networkd`, dan `resolved`. Red Hat mengadopsi **NetworkManager** sebagai default; Ubuntu memperkenalkan **Netplan** (2016) sebagai abstraksi YAML melalui `systemd-networkd` dan NetworkManager.
 - **2020an (Kekal & Deklaratif):** Ubuntu menggantikan Debian-Installer/Preseed dengan **Subiquity Autoinstall** (YAML); RHEL 9 tidak lagi menggunakan skrip `ifcfg-rh` dan mendukung NetworkManager **keyfiles** (`.nmconnection`); `chrony` menggantikan daemon `ntpd` lama di distribusi keluarga Debian/Ubuntu dan RHEL.
 
-### 2.2 Kosakata Kanonik
+### 2.2 Mekanisme Inti Penyediaan dan Status Jaringan
 
-| Istilah | Ekspansi / Definisi |
-| :--- | :--- |
-| **PXE** | Lingkungan Eksekusi Preboot — standar boot jaringan tingkat firmware menggunakan DHCP + TFTP. |
-| **iPXE** | Implementasi PXE sumber terbuka yang mendukung HTTP, iSCSI, FCoE, dan menu boot bernaskah. |
-| **IMDS** | Layanan Metadata Instance — titik akhir HTTP tautan-lokal (`169.254.169.254`) yang menyajikan data cloud-init. |
-| **NSS** | Name Service Switch (`/etc/nsswitch.conf`) — operator glibc untuk host, passwd, pencarian grup. |
-| **Lapisan** | Jarak dalam hop dari jam atom/GPS referensi (Stratum 0 = perangkat keras, Stratum 1 = server utama). |
-| **Memutar vs. Melangkah** | Slewing secara bertahap menyesuaikan frekuensi jam; melangkah melompati waktu secara instan. |
-| **NTS** | Keamanan Waktu Jaringan (RFC 8915) — Otentikasi TLS/AEAD untuk NTP. |
-| **PAM** | Modul Otentikasi yang Dapat Dicolokkan — tumpukan otentikasi modular di `/etc/pam.d/`. |
-| **File Kunci** | Profil koneksi bergaya INI digunakan secara asli oleh NetworkManager (`/etc/NetworkManager/system-connections/`). |
-| **Deb822** | Format repositori multiline gaya RFC 822 modern yang digunakan oleh `apt` (`/etc/apt/sources.list.d/*.sources`). |
+Daripada menghafal singkatan yang terisolasi, periksalah bagaimana sebuah host yang baru saja di-boot membangun identitas, konektivitas jaringan, dan sinkronisasi waktu di seluruh sistem operasi modern:
+- **Bootstrapping Jaringan Tingkat Firmware (`PXE` & `iPXE`)**: ROM opsi pada kartu antarmuka jaringan (NIC) menginisialisasi transaksi DHCP, memperoleh alamat IP bersama opsi `next-server` (opsi TFTP 66) dan `filename` (opsi 67). Proyek sumber terbuka `iPXE` memperluas ini dengan mengambil kernel bootloader langsung melalui HTTP, iSCSI, atau tautan terenkripsi.
+- **Inisialisasi Instans (`IMDS` & `cloud-init`)**: Dalam lingkungan cloud dan virtualisasi, `cloud-init` menyelidiki Layanan Metadata Instans tautan-lokal (`169.254.169.254`) atau media NoCloud ISO lokal untuk menyerap nama host, akun pengguna, dan kunci publik SSH sebelum layanan ruang pengguna dimulai.
+- **Perutean Resolusi Identitas (`NSS`)**: Name Service Switch (`/etc/nsswitch.conf`) menginstruksikan `glibc` ke mana harus merutekan pencarian pengguna, grup, dan nama host (`files`, `dns`, `systemd`, `sss`).
+- **Pendisiplinan Waktu dan Keamanan Waktu Jaringan (`NTP` & `NTS`)**: Basis data terdistribusi dan jabat tangan TLS akan gagal jika penyimpangan jam melebihi beberapa milidetik. Daemon waktu seperti `chrony` melacak jarak jam dalam lompatan **Stratum** dari jam perangkat keras Stratum 0. Saat memperbaiki penyimpangan, kernel lebih memilih **Slewing** (secara bertahap menyesuaikan frekuensi detak jam melalui `adjtimex`) untuk menghindari lompatan waktu ke belakang, dan hanya menggunakan **Stepping** jika offset awal sangat ekstrem. Jaringan modern menerapkan Network Time Security (`NTS`, RFC 8915) untuk mengautentikasi paket NTP melalui TLS dan cipher AEAD.
+- **Status Jaringan Deklaratif (`Keyfiles` & `Netplan`)**: NetworkManager menyimpan konfigurasi antarmuka dalam file kunci INI terstruktur di bawah `/etc/NetworkManager/system-connections/`, sementara Netplan di Ubuntu mengompilasi pohon YAML deklaratif menjadi file drop-in `/run/systemd/network/*.network`.
+- **Repositori Paket Modern (`Deb822`)**: Distribusi Debian dan Ubuntu modern menggantikan entri file tunggal `.list` lawas dengan file format Deb822 terstruktur (`.sources`), mengikat URL repositori, suite, dan gantungan kunci PGP ke dalam bait multi-baris yang jelas.
 
 ---
 

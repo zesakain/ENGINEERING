@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/linux-fundamentals/b3-permissions-capabilities-identity.md
-  source_hash: 575a80e62295
+  source_hash: 0d0a07111928
   status: translated
 ---
 
@@ -28,27 +28,23 @@ Linux memecahkan masalah ini melalui tumpukan berlapis:
 
 ---
 
-## 2. Sejarah dan Terminologi
+## 2. Sejarah dan Evolusi
 
-### Evolusi Sejarah
+### Evolusi Hak Istimewa dan Identitas
+1. **1970-an (Unix DAC & SUID):** Ken Thompson mematenkan bit `setuid` (1973/1979) sehingga pengguna yang tidak memiliki hak istimewa dapat menjalankan `passwd` untuk memperbarui `/etc/passwd` dengan aman tanpa perlu memberikan akses shell administratif umum.
+2. **1995 (PAM — Pluggable Authentication Modules):** Sun Microsystems memperkenalkan PAM untuk Solaris; Linux mengadopsi `Linux-PAM`, memisahkan aplikasi (`sshd`, `sudo`, `login`) dari mekanisme autentikasi dan kebijakan kata sandi.
+3. **1997–1999 (Draft POSIX.1e & Kapabilitas Linux):** Meskipun POSIX.1e ditarik sebelum ratifikasi formal, Linux mengimplementasikan **POSIX ACL** (`ext2`/`ext3`/`ext4`/`xfs`) dan **POSIX Capabilities** (kernel 2.2+, disempurnakan dengan kapabilitas file di 2.6.24), memungkinkan pemisahan hak istimewa tanpa memerlukan biner SUID yang mahakuasa.
+4. **2009 (SSSD — System Security Services Daemon):** Red Hat memperkenalkan SSSD untuk menggantikan penyiapan `nss_ldap`/`pam_ldap` yang rapuh dengan daemon caching Kerberos/LDAP/AD yang mampu offline.
 
-1. **1970-an (Unix DAC & SUID):** Ken Thompson mematenkan bit `setuid` (1973/1979) sehingga pengguna yang tidak memiliki hak istimewa dapat menjalankan `passwd` untuk memperbarui `/etc/passwd` dengan aman.
-2. **1995 (PAM — Modul Otentikasi Pluggable):** Sun Microsystems memperkenalkan PAM untuk Solaris; Linux mengadopsi `Linux-PAM`, memisahkan aplikasi (`sshd`, `sudo`, `login`) dari mekanisme otentikasi.
-3. **1997–1999 (Draft POSIX.1e & Kemampuan Linux):** Meskipun POSIX.1e ditarik sebelum ratifikasi formal, Linux mengimplementasikan **POSIX ACL** (`ext2`/`ext3`/`ext4`/`xfs`) dan **Kemampuan POSIX** (kernel 2.2+, disempurnakan dengan kemampuan file di 2.6.24).
-4. **2009 (SSSD — Daemon Layanan Keamanan Sistem):** Red Hat memperkenalkan SSSD untuk menggantikan penyiapan `nss_ldap`/`pam_ldap` yang rapuh dengan daemon caching Kerberos/LDAP/AD yang mampu offline.
-
-### Kosakata Kanonik
-
-| Istilah | Definisi |
-| :--- | :--- |
-| **UID / EUID / SUID** | *UID Asli* (yang memulai proses), *UID Efektif* (digunakan oleh kernel untuk pemeriksaan izin), *UID Set Tersimpan* (memungkinkan penghapusan/perolehan kembali hak istimewa). |
-| **GID / Grup Tambahan** | Kelompok primer (`GID` di `/etc/passwd`) ditambah hingga 65.536 kelompok tambahan (`/etc/group`) diperiksa selama evaluasi DAC. |
-| **DAC** | *Kontrol Akses Diskresioner* — kebijakan akses dikontrol oleh pemilik sumber daya (bit mode, POSIX ACL). |
-| **`umask`** | Bitmask per proses (mis., `0022`) *dikurangi* (bitwise `AND ~umask`) dari mode pembuatan default (file `0666`, direktori `0777`). |
-| **POSIX ACL** | *Daftar Kontrol Akses* disimpan dalam atribut inode extended (`system.posix_acl_access`), memberikan `rwx` per pengguna dan per grup di luar 3 kelas klasik. |
-| **Kemampuan** | Bit hak istimewa kernel yang berbeda (misalnya, `CAP_NET_BIND_SERVICE`) dilacak pada lima set per-thread: Diizinkan, Efektif, Dapat Diwarisi, Bounding, Ambient. |
-| **NSS** | *Sakelar Layanan Nama* (`/etc/nsswitch.conf`) — Operator `glibc` merutekan `getpwnam()`, `getgrnam()`, dan `getaddrinfo()` ke `files`, `systemd`, `sss`, atau `dns`. |
-| **PAM** | *Modul Otentikasi yang Dapat Dicolokkan* — kerangka kerja perpustakaan bersama modular yang menangani autentikasi, akun, kata sandi, dan manajemen sesi. |
+### Mekanisme Kendali Akses dan Identitas
+Daripada memandang izin sebagai tabel abstrak, amati bagaimana kernel Linux menentukan kepercayaan pada setiap batas eksekusi:
+- **Kredensial Proses (`UID`, `EUID`, `SUID`)**: Kernel melacak tiga ID pengguna untuk setiap tugas: UID Asli/Real (siapa yang memulai proses), UID Efektif (identitas yang diperiksa kernel selama pemeriksaan izin syscall), dan UID Set Tersimpan/Saved Set-UID (memungkinkan program istimewa melepaskan dan memperoleh kembali hak istimewa untuk sementara waktu).
+- **Hierarki Grup (`GID` & Grup Tambahan)**: Suatu proses memiliki ID grup primer ditambah hingga 65.536 grup tambahan, semuanya dievaluasi selama Discretionary Access Control (`DAC`).
+- **Masker Pembuatan (`umask`)**: Bitmask per-proses yang dikurangkan melalui operasi bitwise `AND ~umask` dari izin pembuatan default (`0666` untuk file, `0777` untuk direktori).
+- **Daftar Kendali Akses POSIX (`POSIX ACL`)**: Atribut tambahan (`system.posix_acl_access`) yang memperluas izin file melampaui triad klasik pengguna-grup-lainnya ke pengguna dan grup tertentu yang dinamai.
+- **Kapabilitas Kernel**: Bendera hak istimewa terpisah (seperti `CAP_NET_BIND_SERVICE` atau `CAP_SYS_ADMIN`) yang dilacak di lima himpunan thread (Permitted, Effective, Inheritable, Bounding, Ambient), memungkinkan program melakukan tugas-tugas istimewa tanpa memerlukan status penuh `root`.
+- **Name Service Switch (`NSS`)**: Operator seluruh sistem yang dikonfigurasi di `/etc/nsswitch.conf` yang menentukan apakah pencarian identitas (`getpwnam`) mencari ke `/etc/passwd` lokal, LDAP/AD melalui `sssd`, atau `systemd`.
+- **Pluggable Authentication Modules (`PAM`)**: Kerangka kerja modular yang mencegat pemeriksaan autentikasi dan siklus hidup sesi di seluruh `/etc/pam.d/`.
 
 ---
 

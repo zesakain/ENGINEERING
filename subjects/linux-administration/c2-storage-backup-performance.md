@@ -28,20 +28,17 @@ Persistent data storage is the most failure-sensitive subsystem in any productio
 - **Filesystems (`ext2` → `ext4`, `XFS`, `btrfs`):** `ext3` (2001) added journaling to `ext2`; `ext4` (2008) added extents and 48-bit block addressing. **XFS** (ported from SGI IRIX in 2001) became RHEL's default for massive parallel I/O and allocation-group scalability. **btrfs** (2009) introduced Copy-on-Write (CoW), subvolumes, and end-to-end data/metadata checksums.
 - **Volume Management:** Linux **LVM2** (using the kernel `device-mapper` framework) decoupled logical filesystems from physical disk boundaries.
 
-### 2.2 Canonical Vocabulary
+### 2.2 Core Storage Mechanics and Resilience
 
-| Term | Definition |
-| :--- | :--- |
-| **LBA** | Logical Block Addressing — linear sector numbering starting at 0. |
-| **4Kn / 512e** | Native 4096-byte physical sectors vs. 512-byte emulation on 4K physical media. |
-| **Extent** | Contiguous range of physical blocks mapped by a single descriptor (replaces block lists). |
-| **Inode** | Index node — filesystem structure storing file metadata (UID, mode, size, block pointers), not the filename. |
-| **CoW** | Copy-on-Write — writes go to new blocks before atomically updating metadata pointers. |
-| **PV / VG / LV** | Physical Volume / Volume Group / Logical Volume in LVM2. |
-| **PE / LE** | Physical Extent / Logical Extent — allocation unit in LVM2 (default 4 MiB). |
-| **Write-Hole** | RAID 5/6 crash window where data and parity stripes become inconsistent after power loss. |
-| **RPO / RTO** | Recovery Point Objective (max tolerable data loss) / Recovery Time Objective (max tolerable downtime). |
-| **PSI** | Pressure Stall Information (`/proc/pressure/`) — kernel metric of time tasks wait on CPU, memory, or I/O. |
+Rather than reciting an acronym glossary, examine how modern Linux storage subsystems translate physical magnetic or flash media into resilient block and filesystem abstractions:
+- **Sector Geometry and Addressing (`LBA`, `4Kn`, `512e`)**: Storage controllers address storage as a linear sequence of Logical Block Addresses (`LBA`) starting at sector 0. Modern hard drives and NVMe SSDs utilize native 4096-byte physical sectors (`4Kn`), occasionally exposing 512-byte emulation (`512e`) to support legacy BIOS systems. Misaligning partition boundaries on 4K physical media incurs severe read-modify-write penalties.
+- **Continuous Extents vs. Fragmented Block Lists**: Modern filesystems (`ext4`, `XFS`) abandon individual indirect block pointers in favor of **extents**—contiguous ranges of physical blocks mapped by single descriptors (`start_block`, `length`), dramatically reducing metadata overhead during sequential I/O.
+- **Inodes and Metadata Integrity**: Inodes record file type, permissions, owner UID/GID, size, and extent pointers. Because the inode does not contain the filename, renaming a file simply updates a directory entry without touching file data blocks.
+- **Atomic Persistence: Journaling vs. Copy-on-Write (`CoW`)**: Journaling filesystems (`ext4`, `XFS`) write metadata changes to a circular log (`jbd2`) before updating live structures, preventing corruption on crash. Advanced filesystems (`btrfs`, `ZFS`) employ Copy-on-Write (`CoW`), writing modified data to freshly allocated blocks and updating top-level pointers atomically, eliminating in-place overwrites.
+- **Device-Mapper Abstraction (`LVM2`)**: The kernel's `device-mapper` framework pools Physical Volumes (`PV`) into flexible Volume Groups (`VG`), slicing them into Logical Volumes (`LV`) based on uniform allocation units termed Physical Extents (`PE`, typically 4 MiB).
+- **The Parity Crash Window (RAID Write-Hole)**: In software RAID 5/6, an un-journaled power interruption between writing data stripes and updating parity stripes produces silent parity inconsistency.
+- **Disaster Recovery Objectives (`RPO` & `RTO`)**: Systems design hinges on Recovery Point Objective (**RPO**—the maximum acceptable data loss measured in time) and Recovery Time Objective (**RTO**—the maximum allowable duration to restore full operational service).
+- **Pressure Stall Information (`PSI`)**: Modern Linux exposes granular kernel stall metrics in `/proc/pressure/` (`cpu`, `memory`, `io`), measuring the exact percentage of wall-clock time tasks spend starved for I/O or RAM.
 
 ---
 

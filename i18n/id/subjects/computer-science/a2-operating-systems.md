@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/computer-science/a2-operating-systems.md
-  source_hash: 91531b2689f5
+  source_hash: 0a0ee4d16fca
   status: translated
 ---
 
@@ -18,42 +18,45 @@ i18n:
 
 ## 1. Pendahuluan dan Definisi Masalah
 
-### Apa yang Dipecahkan oleh Sistem Operasi
-Perangkat keras bare-metal memperlihatkan register fisik mentah, alamat RAM fisik, pengontrol PCIe/DMA yang tidak diarbitrase, dan inti CPU yang terbatas. Jika beberapa aplikasi dijalankan langsung pada perangkat keras tanpa perantara, penunjuk buggy apa pun dapat menimpa memori program lain, loop tak terbatas apa pun dapat memonopoli CPU selamanya, dan setiap aplikasi memerlukan driver khusus untuk setiap varian NVMe, NIC, dan sistem file.
+### Anarki pada Bare Metal
+Bayangkan enam puluh program komputer terpisah dieksekusi langsung pada perangkat keras tanpa perantara. Sebuah editor teks menulis variabel ke alamat RAM fisik `0x0010_0000`. Satu mikrodetik kemudian, proses latar belakang basis data menulis buffer disk langsung ke alamat RAM fisik `0x0010_0000`. Kondisi memori editor teks seketika rusak dan kalkulasinya runtuh. Sementara itu, aplikasi ketiga yang bermasalah masuk ke loop tak terbatas: `while (1) {}`. Karena tidak ada entitas yang memiliki otoritas untuk mencabut akses CPU, inti prosesor tersebut membeku bagi semua program lain di mesin. Lebih buruk lagi, setiap pengembang perangkat lunak yang ingin menyimpan satu bita di hard drive harus menulis driver perangkat tingkat rendah mereka sendiri untuk setiap pengontrol NVMe, adaptor SATA, dan chip flash yang ada.
 
-Sebuah **Sistem Operasi (OS)**—khususnya **kernel**—memecahkan tiga masalah mendasar:
-1. **Virtualisasi / Abstraksi**: Menampilkan setiap proses dengan ruang alamat virtual yang terisolasi dan berdekatan, CPU (thread) tervirtualisasi, dan abstraksi file/soket yang seragam (`open`, `read`, `write`).
-2. **Multiplexing**: Berbagi waktu inti CPU di ribuan thread yang dapat dijalankan dan berbagi ruang RAM fisik dan bandwidth I/O secara adil atau sesuai dengan kebijakan.
-3. **Isolasi dan Perlindungan**: Menerapkan batasan hak istimewa perangkat keras sehingga program pengguna yang tidak memiliki hak istimewa tidak dapat merusak memori kernel, melewati izin, atau memonopoli perangkat keras.
+Perangkat keras bare-metal adalah medan pertempuran anarkis dari register fisik, bus listrik mentah, dan pengontrol tanpa arbitrase.
 
-### Alternatif dan Arsitektur Kernel
-- **Kernel Monolitik** (Linux, FreeBSD): Semua subsistem inti—penjadwal, memori virtual, VFS, tumpukan jaringan, driver perangkat—dieksekusi dalam satu ruang alamat istimewa (Ring 0) untuk kinerja maksimal melalui panggilan fungsi langsung, dengan ekstensibilitas runtime melalui **Loadable Kernel Modules (LKMs)**.
-- **Microkernel** (seL4, QNX, Mach): Meminimalkan Ring 0 ke IPC, penjadwalan dasar, dan pemetaan ruang alamat; sistem file dan driver dijalankan sebagai server ruang pengguna yang terisolasi, memperdagangkan overhead IPC untuk pengendalian kesalahan.
-- **Kernel Hibrid** (Windows NT, macOS XNU): Menggabungkan modularitas mikrokernel dengan subsistem yang mengutamakan kinerja (grafis, VFS, jaringan) yang dipetakan ke dalam ruang kernel.
+Sebuah **Sistem Operasi (OS)**—khususnya bagian intinya yang memiliki hak istimewa, **kernel**—diciptakan untuk menegakkan ketertiban atas kekacauan fisik ini. Kernel memecahkan tiga krisis rekayasa mendasar:
+1. **Virtualisasi / Abstraksi**: Memberikan ilusi kepada setiap proses yang berjalan seolah-olah memiliki seluruh CPU untuk dirinya sendiri dan memiliki ruang memori virtual privat yang berkesinambungan tanpa cela, sambil menyajikan abstraksi file dan soket yang bersih dan seragam (`open`, `read`, `write`).
+2. **Multiplexing**: Mengarbitrase akses ke perangkat keras fisik yang terbatas. Membagi waktu inti CPU di antara ribuan thread yang siap berjalan dan membagi ruang RAM fisik serta saluran I/O sesuai dengan keadilan matematis dan kebijakan penjadwalan yang ketat.
+3. **Isolasi dan Perlindungan**: Menegakkan batasan hak istimewa yang didukung perangkat keras sehingga aplikasi pengguna tanpa hak istimewa tidak dapat menimpa memori kernel, membajak interupsi perangkat, melewati kendali akses sistem file, atau memonopoli sumber daya fisik.
+
+### Pendekatan Arsitektur untuk Desain Kernel
+Ilmuwan komputer dan insinyur sistem telah mengeksplorasi tiga topologi utama untuk menyusun supervisor ini:
+- **Kernel Monolitik** (Linux, FreeBSD): Semua subsistem dasar—penjadwal proses, pengelola memori virtual, Virtual File System (`VFS`), tumpukan jaringan, dan driver perangkat keras—berjalan di dalam satu ruang alamat terpadu dengan hak istimewa tinggi (`Ring 0`). Komunikasi antar-subsistem terjadi secepat panggilan fungsi CPU langsung, dengan modularitas runtime dicapai melalui Loadable Kernel Modules.
+- **Microkernel** (seL4, QNX, Mach): Memangkas `Ring 0` hingga ke batas minimum matematis: komunikasi antar-proses (IPC), penjadwalan thread, dan manajemen tabel halaman tingkat rendah. Driver perangkat, protokol jaringan, dan sistem file berjalan sebagai proses ruang pengguna terisolasi (`Ring 3`). Kerusakan pada driver sistem file tidak meruntuhkan seluruh kernel, meskipun IPC berbasis pengiriman pesan menambah overhead performa.
+- **Kernel Hibrid** (Windows NT, macOS XNU): Menggabungkan modularitas konseptual mikrokernel dengan eksekusi performa tinggi dari desain monolitik, memetakan komponen yang peka terhadap performa (seperti driver tampilan grafis dan cache sistem file) langsung ke ruang kernel.
 
 ---
 
-## 2. Sejarah dan Terminologi
+## 2. Sejarah dan Evolusi
 
-### Evolusi
-- **1960an**: Sistem batch digantikan oleh pembagian waktu yang interaktif (**Multics**, 1965), memperkenalkan sistem file hierarki dan memori virtual.
-- **1969–1973**: Ken Thompson dan Dennis Ritchie menciptakan **Unix** di Bell Labs, memperkenalkan filosofi "semuanya adalah file", `fork()`/`exec()`, dan pipa.
-- **1991**: Linus Torvalds merilis Linux 0.01, mengadopsi antarmuka POSIX dan berkembang menjadi SMP perusahaan, kernel monolitik yang mendukung NUMA.
-- **2007**: Linux 2.6.23 menggantikan penjadwal O(1) dengan **Completely Fair Scheduler (CFS)**.
-- **2023**: Linux 6.6 menggantikan CFS dengan **EEVDF** (Earliest Eligible Virtual Deadline First) untuk meningkatkan keadilan latensi tanpa penyetelan heuristik.
+### Dari Kartu Batch ke Time-Sharing dan Unix
+Pada masa-masa awal komputasi, mesin memproses pekerjaan secara berurutan dalam batch: operator memasukkan kartu plong (punch card), prosesor menjalankan satu program sampai selesai, dan waktu menganggur (idle) sangat tinggi. Pada tahun 1960-an, pembagian waktu (time-sharing) interaktif mulai muncul. Proyek ambisius **Multics** (Multiplexed Information and Computing Service, 1965) berupaya menciptakan utilitas komputasi yang berkesinambungan, memperkenalkan pohon file hierarkis, penautan dinamis, dan memori virtual.
 
-### Kosakata Kanonik
-| Istilah / Singkatan | Ekspansi | Definisi |
-| :--- | :--- | :--- |
-| **Dering 0 / Dering 3** | Tingkat Hak Istimewa CPU | dering hak istimewa perangkat keras x86: Dering 0 (Supervisor/Kernel, akses ISA penuh) vs. Dering 3 (Pengguna, dibatasi). |
-| **PCB** | Blok Kontrol Proses | Struktur data kernel (`struct task_struct` di Linux) melacak PID tugas, status, register, dan peta memori. |
-| **Sapi** | Salin-on-Tulis | Optimasi berbagi halaman fisik hanya-baca setelah `fork()` hingga salah satu proses menulis, memicu penyalinan. |
-| **CFS / EEVDF** | Penjadwal yang Sepenuhnya Adil / Batas Waktu Virtual Paling Awal yang Memenuhi Syarat | Penjadwal CPU Linux melacak `vruntime` untuk memperkirakan pembagian prosesor yang ideal. |
-| **Futeks** | Mutex Ruang Pengguna Cepat | Linux primitif menghindari syscall kernel di jalur kunci yang tidak disanggah, tidur di dalam kernel hanya pada pertikaian. |
-| **RCU** | Baca-Salin-Perbarui | Sinkronisasi bebas kunci untuk struktur kernel yang banyak membaca; pembaca melanjutkan tanpa kunci sementara penulis menunda reklamasi sampai masa tenggang berakhir. |
-| **VFS** | Sistem File Virtual | Lapisan abstraksi kernel menyediakan antarmuka `inode`/`dentry`/`file` terpadu di seluruh ext4, XFS, tmpfs, dan procfs. |
-| **Lempengan / SLUB** | Pengalokasi Objek Kernel | Pengalokasi memori menyimpan cache objek kernel yang telah diinisialisasi sebelumnya (`task_struct`, `inode`) di atas pengalokasi halaman teman. |
-| **OOM** | Kehabisan Memori | Status kernel ketika RAM fisik + swap habis, memanggil pembunuh OOM untuk menghentikan proses dengan skor tinggi. |
+Meskipun Multics terbukti terlalu rumit, dua insinyur Bell Labs yang mengerjakannya—Ken Thompson dan Dennis Ritchie—menyaring konsep-konsep paling ampuhnya menjadi sistem operasi yang ringan dan elegan pada tahun 1969 di atas komputer PDP-7 bekas: **Unix**. Unix memperkenalkan konsep-konsep fundamental yang mendefinisikan rekayasa sistem hingga hari ini:
+1. **"Segalanya adalah aliran bita / Segalanya adalah file"**: Antarmuka seragam di mana disk, terminal, periferal perangkat keras, dan proses diakses melalui deskriptor file.
+2. **Fork dan Exec**: Memisahkan pembuatan konteks eksekusi (`fork()`) dari pemuatan citra biner baru yang dapat dieksekusi (`exec()`).
+3. **Pipa dan Komposisi**: Menyusun alat-alat kecil yang terfokus melalui aliran teks.
+
+Pada tahun 1991, seorang mahasiswa Finlandia bernama Linus Torvalds mencari sistem operasi mirip-Unix yang mematuhi standar POSIX untuk PC Intel 80386 miliknya. Ia mengembangkan Linux 0.01, mengadopsi arsitektur monolitik yang dapat sepenuhnya memanfaatkan paging mode terlindungi 32-bit dan ring perangkat keras 386. Selama tiga dekade, Linux berkembang dari hobi PC berinti tunggal menjadi tulang punggung planet bagi superkomputer, infrastruktur cloud, ponsel pintar Android, dan router kelas operator telekomunikasi.
+
+### Mekanisme Keteraturan Kernel
+Daripada menghafal kosakata yang terisolasi, mekanisme sistem operasi modern menjadi sangat jelas ketika dilihat sebagai jawaban atas masalah fisik tertentu:
+- **Ring Hak Istimewa Perangkat Keras (`Ring 0` vs `Ring 3`)**: Prosesor x86 modern menegakkan hak istimewa di silikon. Kernel berjalan di `Ring 0` (Mode Supervisor), di mana ia memiliki akses tak terbatas ke register kendali CPU dan memori fisik. Aplikasi pengguna berjalan di `Ring 3` (Mode Pengguna), di mana instruksi istimewa memicu kesalahan perangkat keras (fault) jika dicoba.
+- **Process Control Block (`struct task_struct`)**: Kernel harus mengingat segala hal tentang setiap tugas yang berjalan: pengenalnya (PID), status eksekusi, register CPU, peta memori virtual, dan file yang terbuka. Di Linux, buku besar hidup ini adalah `struct task_struct`.
+- **Copy-on-Write (`fork()`)**: Ketika basis data 16 GB menduplikasi dirinya sendiri dengan `fork()`, menyalin semua RAM fisik seketika akan menghentikan sistem. Sebaliknya, kernel membagikan halaman fisik sebagai hanya-baca. Hanya ketika induk atau anak menulis ke suatu halaman, CPU memicu Page Fault, meminta kernel untuk mengalokasikan dan menyalin halaman 4 KB tunggal tersebut secara malas (lazily).
+- **Penjadwal (`CFS` dan `EEVDF`)**: Untuk mendistribusikan waktu CPU tanpa bias, Linux melacak waktu proses virtual (`vruntime`) di Completely Fair Scheduler (`CFS`). Linux 6.6 memajukan ini ke Earliest Eligible Virtual Deadline First (`EEVDF`), memperlakukan penjadwalan sebagai masalah batas waktu matematis yang menjamin latensi rendah untuk tugas-tugas interaktif tanpa heuristik yang rumit.
+- **Virtual File System (`VFS`)**: Aplikasi tidak berbicara langsung ke ext4, XFS, atau NFS; mereka berbicara ke `VFS`, lapisan abstraksi yang menerjemahkan panggilan generik ke operasi inode dan dentry khusus sistem file.
+- **Sinkronisasi Kernel (`futex`, `RCU`)**: Pada server dengan banyak inti CPU, kunci dapat melumpuhkan CPU. Linux menggunakan Fast Userspace Mutex (`futex`) untuk menghindari masuk ke kernel saat kunci tidak diperebutkan, dan Read-Copy-Update (`RCU`) untuk memungkinkan jutaan pembaca melintasi struktur kernel secara bersamaan tanpa overhead penguncian.
+- **Reklamasi Memori dan Kelangsungan Hidup (`SLUB`, `OOM`)**: Kernel menyimpan cache struktur data kecil menggunakan pengalokasi `SLUB`. Ketika RAM fisik benar-benar habis dan reklamasi gagal, pembunuh Out-of-Memory (`OOM`) melakukan intervensi terhitung, mematikan proses tertentu untuk melindungi sistem operasi dari penguncian perangkat keras yang fatal.
 
 ---
 

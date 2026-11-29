@@ -15,28 +15,23 @@ Linux solves these problems through:
 
 ---
 
-## 2. History and Terminology
+## 2. History and Evolution
 
-### Historical Evolution
-
+### The Genesis of Kernel Interfaces
 1. **VFS (SunOS 2.0, 1985 → Linux 0.96, 1992):** Sun Microsystems introduced the VFS/vnode interface to support NFS alongside local UFS. Linux adopted a clean VFS layer early on, enabling support for 50+ filesystems (`ext4`, `xfs`, `btrfs`, `tmpfs`, `procfs`, `sysfs`).
 2. **`clone()` and NPTL (Linux 2.6, 2003):** Early Linux threads (`LinuxThreads`) had POSIX compliance issues. Kernel 2.6 + the Native POSIX Thread Library (NPTL) introduced thread groups (`tgid`), `CLONE_THREAD`, and futexes (`futex(2)`), making thread creation O(1) and POSIX-compliant.
 3. **`devfs` → `udev` → `devtmpfs` (2003–2010):** Static `/dev` directories with thousands of pre-created device nodes were replaced by userspace `udev` listening to kernel `uevent` netlink messages, later paired with kernel-managed `devtmpfs` for instant boot-time device availability.
 
-### Canonical Vocabulary
-
-| Term | Definition |
-| :--- | :--- |
-| **VFS** | *Virtual File System* — kernel abstraction layer providing uniform syscalls (`openat`, `read`, `write`, `statx`) across heterogeneous filesystems. |
-| **Inode** | *Index Node* — on-disk/in-memory metadata structure storing file type, permissions, UID/GID, size, timestamps, link count, and data block pointers (does **not** store the filename). |
-| **Dentry** | *Directory Entry* — in-memory VFS cache object mapping a human-readable filename to an inode. |
-| **File Descriptor (FD)** | A per-process non-negative integer (`0`, `1`, `2`, ...) indexing into the process's `files_struct` table, pointing to an open file description in the kernel. |
-| **Hard Link** | A directory entry pointing directly to an existing inode number on the same filesystem. |
-| **Symbolic Link (Symlink)** | A special inode (`S_IFLNK`) whose data payload is a pathname string resolved at lookup time; can cross filesystems and point to directories. |
-| **Process vs. Thread** | A process has an isolated virtual address space (`mm_struct`) and FD table (`files_struct`); threads within a process share `mm_struct` and `files_struct` (via `CLONE_VM \| CLONE_FILES \| CLONE_THREAD`) while having independent CPU registers, stack, and TID. |
-| **Zombie (`Z`)** | A terminated process whose `task_struct` and exit status remain in the kernel process table until its parent calls `wait()`/`waitpid()`/`waitid()`. |
-| **Orphan** | A running child process whose parent exited; immediately reparented by the kernel to PID 1 (`systemd`) or the nearest subreaper (`PR_SET_CHILD_SUBREAPER`). |
-| **LKM** | *Loadable Kernel Module* (`.ko` or `.ko.zst`/`.ko.xz`) — ELF object dynamically linked into the running kernel's address space. |
+### The Mechanics of Files, Links, and Processes
+Rather than memorizing disconnected definitions, understand how these kernel structures cooperate in production:
+- **The Virtual File System (`VFS`)**: The kernel abstraction layer routing generic syscalls (`openat`, `read`, `write`, `statx`) to filesystem-specific drivers without applications knowing the disk format.
+- **Inodes (`struct inode`)**: The filesystem's fundamental metadata record storing file type, permissions, owner UID/GID, byte size, timestamps, link count, and storage block pointers. Crucially, the inode **does not store the filename**.
+- **Directory Entries (`dentry`)**: An in-memory VFS cache object linking a human-readable path name to an underlying inode number, accelerating directory traversals.
+- **File Descriptors (FD)**: Small non-negative integers (`0`, `1`, `2`, ...) indexing into a process's `files_struct` array, pointing to the kernel's open file descriptions.
+- **Hard Links vs. Symbolic Links**: A hard link creates an additional directory entry pointing directly to an existing inode number on the same filesystem. A symbolic link (symlink) is a distinct inode (`S_IFLNK`) containing a pathname string that is dynamically resolved across filesystems.
+- **Process and Thread Unity**: Both are represented by `struct task_struct`. Threads within a process share the same virtual memory space (`mm_struct`) and open files (`files_struct`) via `CLONE_VM` and `CLONE_FILES`, while maintaining independent CPU registers, user stacks, and thread IDs (TID).
+- **Process Termination Lifecycle**: When a process terminates, its memory is released, but its entry in the kernel task table lingers as a **Zombie (`Z`)** until its parent collects its exit status via `waitpid()`. If the parent exits first, the child becomes an **Orphan** and is automatically reparented to PID 1 (`systemd`).
+- **Loadable Kernel Modules (`LKM`)**: ELF binary objects (`.ko`) linked directly into the running kernel's ring 0 address space, extending hardware driver and filesystem support without rebooting.
 
 ---
 

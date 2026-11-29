@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/linux-fundamentals/b4-boot-systemd-isolation.md
-  source_hash: 899bb522055a
+  source_hash: 8190f29ae58c
   status: translated
 ---
 
@@ -13,36 +13,36 @@ i18n:
 
 ## 1. Pendahuluan dan Definisi Masalah
 
-Server Linux mulai dimatikan dengan RAM kosong dan harus secara deterministik melakukan transisi dari inisialisasi firmware ke sistem operasi multi-layanan, terisolasi, dan dapat diamati—sering kali dienkripsi dengan LUKS, di-root pada LVM/RAID/NVMe, dan menampung lusinan beban kerja yang tidak saling dipercaya. Secara historis, SysVinit mem-boot layanan secara berurutan melalui skrip shell yang rapuh, tidak memiliki aktivasi soket berbasis ketergantungan atau pengawasan kerusakan, menulis log teks tidak terstruktur, dan tidak memiliki mekanisme asli untuk membatasi konsumsi CPU/memori per layanan atau mengisolasi pohon proses tanpa mesin virtual penuh.
+### Misteri Tombol Daya
+Anda menekan tombol daya pada server perusahaan. Kipas berputar menderu kencang, dan listrik membanjiri jalur-jalur motherboard. Namun prosesor belum tahu cara menjalankan Linux. RAM fisik hanya berisi derau listrik acak. Drive NVMe duduk gelap dan belum terbaca. Bagaimana sebuah CPU yang buta menemukan jalannya dari satu alamat reset perangkat keras yang terpatri kaku menuju sistem operasi multi-tenant, aman, dan berkinerja tinggi—sering kali dienkripsi dengan LUKS, berakar pada LVM/RAID, dan menampung puluhan beban kerja terisolasi?
 
-Linux modern menyelesaikan masalah ini secara end-to-end melalui:
-1. **Rantai Boot Bertahap:** UEFI → GRUB2 → Kernel Linux + `initramfs` → PID 1 (`systemd`).
-2. **Layanan Deklaratif & Manajemen Log:** `systemd` memparalelkan boot melalui dependensi unit, aktivasi soket/timer, dan logging biner terstruktur `systemd-journald`.
-3. **Isolasi Kernel & Primitif Penyetelan:** **Namespace** (visibilitas virtualisasi), **cgroups v2** (pembatas CPU/memori/I/O), **`sysctl`** (penyetelan kernel runtime), **eBPF** (pemrograman dalam kernel yang aman), dan **Kontrol Akses Wajib** (**SELinux** / **AppArmor**).
+Secara historis, rantai boot sangat rapuh dan sekuensial: BIOS lawas memindai Master Boot Record 512-bita yang kaku, SysVinit mengeksekusi skrip shell satu per satu, daemon lolos dari pengawasan dengan melakukan double-fork ke latar belakang, dan proses liar meruntuhkan seluruh mesin karena kernel tidak memiliki cara terpadu untuk membatasi konsumsi sumber daya.
+
+Linux modern mengorkestrasi transformasi ini melalui tiga pilar yang saling terhubung:
+1. **Rantai Boot yang Dapat Diverifikasi Secara Kriptografis:** Serah terima bertahap dari firmware UEFI melalui bootloader GRUB2 dan ruang pengguna `initramfs` sementara menuju PID 1 (`systemd`).
+2. **Pengawasan Layanan & Log Deklaratif:** Grafik dependensi unit paralel, aktivasi soket/timer, dan logging biner terstruktur `systemd-journald`.
+3. **Isolasi Kernel & Primitif Perlindungan:** **Namespaces** (memvirtualisasikan visibilitas), **cgroups v2** (membatasi CPU, memori, dan I/O), **`sysctl`** (penyetelan kernel runtime), **eBPF** (pemrograman dalam-kernel yang aman), dan **Mandatory Access Control** (**SELinux** / **AppArmor**).
 
 ---
 
-## 2. Sejarah dan Terminologi
+## 2. Sejarah dan Evolusi
 
-### Evolusi Sejarah
+### Evolusi Boot dan Isolasi
+1. **SysVinit (1983–2010) → Upstart → `systemd` (2010):** Lennart Poettering dan Kay Sievers memperkenalkan `systemd` untuk menggantikan init skrip shell sekuensial dengan grafik unit deklaratif, pelacakan proses berbasis cgroup (sehingga daemon yang bercabang tidak dapat lepas dari pengawasan), dan aktivasi soket.
+2. **cgroups v1 (2007) → cgroups v2 (Linux 4.5, 2016):** cgroups v1 memiliki hierarki per-pengontrol yang terpisah dan tidak terkoordinasi (`cpu`, `memory`, `blkio`). cgroups v2 menyatukannya menjadi satu hierarki tunggal (`/sys/fs/cgroup`), memungkinkan penghitungan stall tekanan memori/I/O yang terkoordinasi (PSI).
+3. **Linux Namespaces (2002–2016):** Dimulai dengan `mnt` (`CLONE_NEWNS` di 2.4.19) hingga `pid`, `net`, `ipc`, `uts`, `user`, `cgroup`, dan `time`, namespace menjadi fondasi kernel bagi kontainer Linux (Docker, Podman, Kubernetes).
+4. **BPF (1992) → eBPF (Linux 3.18, 2014):** Extended Berkeley Packet Filter berevolusi dari VM pemfilteran paket menjadi mesin bytecode dalam-kernel tujuan umum yang diverifikasi oleh verifikator untuk kemampuan observasi, jaringan (XDP/Cilium), dan keamanan (seccomp/LSM).
 
-1. **SysVinit (1983–2010) → Pemula → `systemd` (2010):** Lennart Poettering dan Kay Sievers memperkenalkan `systemd` untuk menggantikan init skrip shell berurutan dengan grafik unit deklaratif, pelacakan proses berbasis cgroup (sehingga daemon bercabang tidak dapat lepas dari pengawasan), dan aktivasi soket.
-2. **cgroups v1 (2007) → cgroups v2 (Linux 4.5, 2016):** cgroups v1 memiliki hierarki per pengontrol yang terpisah dan tidak terkoordinasi (`cpu`, `memory`, `blkio`). cgroups v2 menyatukannya menjadi satu hierarki (`/sys/fs/cgroup`), memungkinkan penghitungan penghentian tekanan memori/I/O yang terkoordinasi (PSI).
-3. **Ruang Nama Linux (2002–2016):** Dimulai dengan `mnt` (`CLONE_NEWNS` di 2.4.19) hingga `pid`, `net`, `ipc`, `uts`, `user`, `cgroup`, dan `time`, namespace menjadi fondasi kernel container Linux (Docker, Podman, Kubernetes).
-4. **BPF (1992) → eBPF (Linux 3.18, 2014):** Extended Berkeley Packet Filter berevolusi dari VM pemfilteran paket menjadi mesin bytecode dalam kernel yang berfungsi umum dan diperiksa oleh verifikator untuk kemampuan observasi, jaringan (XDP/Cilium), dan keamanan (seccomp/LSM).
-
-### Kosakata Kanonik
-
-| Istilah | Definisi |
-| :--- | :--- |
-| **UEFI/ESP** | *Antarmuka Firmware Extensible Terpadu* / *Partisi Sistem EFI* (partisi `vfat` dipasang di `/boot/efi`, menampung bootloader `.efi`). |
-| **`initramfs`** | *Sistem File RAM Awal* — arsip `cpio` terkompresi yang dimuat oleh GRUB2 ke dalam RAM (`tmpfs`), berisi driver penyimpanan/LUKS/LVM yang diperlukan untuk memasang sistem file `/` yang sebenarnya. |
-| **PID 1** | Proses ruang pengguna pertama dimulai oleh kernel (`/sbin/init` -> `/lib/systemd/systemd`); mengadopsi proses yatim piatu dan mengelola siklus hidup sistem. |
-| **Satuan / Sasaran** | Sumber daya deklaratif `systemd` (`.service`, `.socket`, `.timer`, `.mount`, titik sinkronisasi `.target`). |
-| **cgroups v2** | *Grup Kontrol v2* — hierarki kernel terpadu yang menerapkan batasan sumber daya (`cpu.max`, `memory.max`, `pids.max`, `io.max`) pada grup proses. |
-| **Ruang Nama** | Isolasi kernel primitif membungkus sumber daya global (PID, tumpukan jaringan, mount, nama host, UID) sehingga proses melihat instance pribadi. |
-| **MAC** | *Kontrol Akses Wajib* — kebijakan keamanan yang diterapkan kernel (SELinux, AppArmor) yang bahkan membatasi proses `root` (`UID 0`). |
-| **eBPF** | *Filter Paket Berkeley yang Diperluas* — bytecode kernel yang dikompilasi JIT dan di-sandbox diverifikasi untuk penghentian dan keamanan memori sebelum eksekusi. |
+### Arsitektur Bootstrap Sistem
+Amati bagaimana setiap komponen dalam hierarki boot dan pengurungan memecahkan keterbatasan fisik dari perangkat keras:
+- **Firmware UEFI dan ESP (`vfat`)**: Firmware motherboard yang diinisialisasi pada vektor reset CPU menemukan Partisi Sistem EFI (`ESP`), mengeksekusi biner bootloader bertanda tangan (`.efi`) di bawah validasi Secure Boot.
+- **Sistem File RAM Awal (`initramfs`)**: Arsip `cpio` terkompresi yang diekstrak ke dalam disk RAM sementara (`tmpfs`). Karena sistem file root `/` yang sebenarnya mungkin berada di balik kontainer LUKS terenkripsi, volume logis LVM, atau larik RAID perangkat lunak yang memerlukan driver kernel khusus, `initramfs` menyediakan alat ruang pengguna awal untuk merakit tumpukan penyimpanan sebelum mengeksekusi `switch_root`.
+- **PID 1 (`systemd`)**: Proses ruang pengguna pertama yang dilahirkan oleh kernel. Ia mengadopsi proses yatim piatu, mengelola sinyal shutdown, dan membangun pohon dependensi layanan, soket, dan target.
+- **Unit dan Target Deklaratif**: Unit konfigurasi modular (`.service`, `.socket`, `.timer`, `.mount`) yang disinkronkan melalui unit tonggak `.target` alih-alih runlevel yang rapuh.
+- **Hierarki Kendali Sumber Daya (`cgroups v2`)**: Pohon terpadu yang dipasang di `/sys/fs/cgroup` yang menerapkan batasan ketat pada waktu prosesor (`cpu.max`), jejak memori (`memory.max`), jumlah thread (`pids.max`), dan bandwidth penyimpanan (`io.max`).
+- **Namespace Kernel**: Tujuh dimensi isolasi diskret yang membungkus sumber daya kernel global ke dalam konteks privat per-proses.
+- **Mandatory Access Control (`MAC`)**: Kebijakan keamanan yang ditegakkan kernel (konteks keamanan inode SELinux dan profil nama jalur AppArmor) yang membatasi bahkan proses `root` (`UID 0`).
+- **Extended Berkeley Packet Filter (`eBPF`)**: Program dalam-kernel terisolasi yang diverifikasi untuk keamanan memori dan jaminan terminasi sebelum kompilasi JIT.
 
 ---
 
