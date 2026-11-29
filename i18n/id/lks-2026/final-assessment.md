@@ -5,7 +5,7 @@ i18n:
   status: translated
 ---
 
-#Rubrik Penilaian Akhir & Kompetisi LKS 2026
+# Rubrik Penilaian Akhir & Kompetisi LKS 2026
 
 > **Target Track:** LKS 2026 — Administrasi Sistem Jaringan TI (Setara dengan Keterampilan 39)  
 > **OS Utama:** Debian 12 (Kutu Buku)  

@@ -78,7 +78,7 @@ markdown_extensions:
 
 nav:
   - Home: README.md
-  - "Start Here (Beginner Path)":
+  - Start Here:
       - "Orientation: Zero to Engineer": foundation/index.md
       - "Diagnostic Entry Assessment": foundation/diagnostic-entry-assessment.md
       - "Stage 0: Digital & Computer Literacy": foundation/stage-00-digital-computer-literacy.md
@@ -90,7 +90,7 @@ nav:
       - "Progressive Labs (Levels 1–10)": foundation/progressive-labs-levels-1-to-10.md
       - "Progressive Technical Glossary": foundation/progressive-glossary.md
       - "Bilingual Technical Glossary (EN/ID)": foundation/bilingual-glossary.md
-  - Curriculum Architecture:
+  - Curriculum:
       - Vision & Scope: curriculum/vision.md
       - Learning Methodology: curriculum/learning-methodology.md
       - Dependency Graph: curriculum/dependency-graph.md
@@ -187,7 +187,7 @@ nav:
       - RFC Index: references/rfc-index.md
       - Standards Index: references/standards-index.md
   - Contributing: CONTRIBUTING.md
-  - LKS 2026 Learning Path:
+  - LKS 2026:
       - Overview: lks-2026/index.md
       - Proxmox Lab: lks-2026/proxmox-lab.md
       - Milestones 00–17:

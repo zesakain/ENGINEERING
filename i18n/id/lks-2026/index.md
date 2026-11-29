@@ -5,7 +5,7 @@ i18n:
   status: translated
 ---
 
-#LKS 2026: Jalur Pembelajaran Teknik Linier
+# LKS 2026: Jalur Pembelajaran Teknik Linier
 
 **Dari Infrastruktur Sederhana hingga Jaringan Perusahaan yang Operasional Penuh**
 

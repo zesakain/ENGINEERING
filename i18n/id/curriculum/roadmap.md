@@ -5,7 +5,7 @@ i18n:
   status: translated
 ---
 
-#Peta Jalan Pembelajaran Kurikulum
+# Peta Jalan Pembelajaran Kurikulum
 
 Peta jalan ini menerjemahkan **Grafik Ketergantungan Pengetahuan** menjadi rangkaian rekayasa progresif yang didorong oleh pencapaian dari **Pemula Absolut (Pra-Foundation & Tahap 0)** hingga **Insinyur Sistem Independen (Tahap 5–9 & Tantangan Akhir LKS 2026)**. Pembelajar maju dengan mendemonstrasikan kompetensi—bukan dengan menonton jam atau membaca halaman.
 

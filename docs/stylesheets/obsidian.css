@@ -197,16 +197,30 @@ body {
 }
 
 .md-tabs {
-  background-color: rgba(17, 21, 27, 0.92);
+  background-color: rgba(17, 21, 27, 0.95);
   border-bottom: 1px solid var(--sea-border);
 }
 
+.md-tabs__list {
+  display: flex;
+  align-items: center;
+  gap: 0.1rem;
+}
+
+.md-tabs__item {
+  padding-left: 0.15rem;
+  padding-right: 0.15rem;
+}
+
 .md-tabs__link {
-  font-size: 0.74rem;
+  font-size: 0.72rem;
+  padding: 0 0.5rem;
   font-weight: 500;
+  letter-spacing: -0.01em;
   color: var(--sea-text-secondary);
   opacity: 0.85;
   transition: color 0.15s ease, opacity 0.15s ease;
+  white-space: nowrap;
 }
 
 .md-tabs__link:hover,

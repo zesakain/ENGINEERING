@@ -28,17 +28,174 @@ FM = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 FENCE = re.compile(r"^(```+|~~~+)[^\n]*\n(.*?)^\1\s*$", re.S | re.M)
 INLINE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 
-SECTIONS_ID = {
+NAV_TRANSLATIONS = {
+    # Top-level tabs
     "Home": "Beranda",
-    "Start Here (Beginner Path)": "Mulai Di Sini (Jalur Pemula)",
-    "Curriculum Architecture": "Arsitektur Kurikulum",
+    "Start Here": "Mulai Di Sini",
+    "Start Here (Beginner Path)": "Mulai Di Sini",
+    "Curriculum": "Kurikulum",
+    "Curriculum Architecture": "Kurikulum",
     "Subjects": "Mata Pelajaran",
     "Laboratories": "Laboratorium",
     "Projects": "Proyek",
     "Assessments": "Asesmen",
     "References": "Referensi",
     "Contributing": "Kontribusi",
-    "LKS 2026 Learning Path": "Jalur Belajar LKS 2026",
+    "LKS 2026": "LKS 2026",
+    "LKS 2026 Learning Path": "LKS 2026",
+
+    # Start Here / Foundation
+    "Orientation: Zero to Engineer": "Orientasi: Zero to Engineer",
+    "Diagnostic Entry Assessment": "Penilaian Diagnostik Awal",
+    "Stage 0: Digital & Computer Literacy": "Tahap 0: Literasi Digital & Komputer",
+    "Stage 1: Computing Foundations": "Tahap 1: Fondasi Komputasi",
+    "Stage 2: OS & Linux Entry": "Tahap 2: Sistem Operasi & Linux",
+    "Stage 3: Computational Thinking & Programming": "Tahap 3: Pemikiran Komputasi & Kode",
+    "Stage 4: Networking Foundations": "Tahap 4: Landasan Jaringan",
+    "Stages 5–9: Engineering Bridge & Mastery": "Tahap 5–9: Jembatan Rekayasa & Penguasaan",
+    "Progressive Labs (Levels 1–10)": "Lab Progresif (Level 1–10)",
+    "Progressive Technical Glossary": "Glosarium Teknis Progresif",
+    "Bilingual Technical Glossary (EN/ID)": "Glosarium Teknis Bilingual (EN/ID)",
+
+    # Curriculum Architecture
+    "Vision & Scope": "Visi & Cakupan",
+    "Learning Methodology": "Metodologi Pembelajaran",
+    "Dependency Graph": "Grafik Ketergantungan",
+    "Learning Roadmap": "Peta Jalan Pembelajaran",
+    "Competency Matrix": "Matriks Kompetensi",
+    "Assessment Framework": "Kerangka Penilaian",
+    "Subject Status & QA Tracker": "Status Pelajaran & Pelacak QA",
+    "Translation Workflow": "Alur Kerja Penerjemahan",
+    "Translation Audit": "Audit Terjemahan",
+
+    # Subjects Subdomains & Lessons
+    "A. Computer Science & Systems": "A. Ilmu Komputer & Sistem",
+    "A1. Computer Architecture & Hardware": "A1. Arsitektur Komputer & Perangkat Keras",
+    "A2. Operating Systems": "A2. Sistem Operasi",
+    "A3. C, Compilation & ELF": "A3. C, Kompilasi & Format ELF",
+
+    "B. Linux Fundamentals & Internals": "B. Fundamental & Internal Linux",
+    "B1. Linux Architecture & Shell": "B1. Arsitektur Linux & Shell",
+    "B2. Kernel Interfaces & Processes": "B2. Antarmuka Kernel & Proses",
+    "B3. Permissions, Capabilities & Identity": "B3. Izin, Kapabilitas & Identitas",
+    "B4. Boot, systemd & Isolation": "B4. Boot, systemd & Isolasi",
+
+    "C. Linux Systems Administration": "C. Administrasi Sistem Linux",
+    "C1. Provisioning, Users & Networking": "C1. Provisi, Pengguna & Jaringan",
+    "C2. Storage, Backup & Performance": "C2. Storage, Backup & Performa",
+
+    "D. Network Engineering": "D. Rekayasa Jaringan",
+    "D1. Physical, Link & Ethernet": "D1. Lapisan Fisik, Link & Ethernet",
+    "D2. IP Addressing & Subnetting": "D2. Pengalamatan IP & Subnetting",
+    "D3. Transport, Sockets & Analysis": "D3. Transport, Socket & Analisis",
+    "D4. Routing & Network Namespaces": "D4. Routing & Network Namespace",
+    "D5. VLANs, VPNs & Dynamic Routing": "D5. VLAN, VPN & Routing Dinamis",
+
+    "E. Linux Firewall & Packet Processing": "E. Firewall Linux & Pemrosesan Paket",
+    "E1. Netfilter & Conntrack": "E1. Netfilter & Conntrack",
+    "E2. nftables & iptables": "E2. nftables & iptables",
+    "E3. NAT, Segmentation & Architecture": "E3. NAT, Segmentasi & Arsitektur",
+
+    "F. Network & Infrastructure Services": "F. Layanan Jaringan & Infrastruktur",
+    "F1. DNS & BIND9": "F1. DNS & BIND9",
+    "F2. DHCP & Time Synchronization": "F2. DHCP & Sinkronisasi Waktu",
+    "F3. Cryptography Foundations": "F3. Fondasi Kriptografi",
+    "F4. PKI, X.509 & TLS": "F4. PKI, X.509 & TLS",
+    "F5. LDAP, OpenLDAP & Identity": "F5. LDAP, OpenLDAP & Identitas",
+    "F6. Mail Infrastructure": "F6. Infrastruktur Email",
+    "F7. Web, Nginx & HAProxy": "F7. Web, Nginx & HAProxy",
+
+    "G. Automation & IaC": "G. Otomasi & IaC",
+    "G1. Bash & Text Processing": "G1. Bash & Pemrosesan Teks",
+    "G2. Ansible & Config Management": "G2. Ansible & Manajemen Konfigurasi",
+    "G3. IaC, Terraform & Secrets": "G3. IaC, Terraform & Secrets",
+
+    "H. Virtualization & Containers": "H. Virtualisasi & Kontainer",
+    "H1. KVM, QEMU & libvirt": "H1. KVM, QEMU & libvirt",
+    "H2. OCI Containers, Podman & Docker": "H2. Kontainer OCI, Podman & Docker",
+    "H3. Kubernetes Foundations": "H3. Fondasi Kubernetes",
+
+    "I. Storage & Databases": "I. Storage & Basis Data",
+    "I1. Enterprise Storage": "I1. Storage Enterprise",
+    "I2. Database Systems": "I2. Sistem Basis Data",
+
+    "J. Security Engineering": "J. Rekayasa Keamanan",
+    "J1. Security Architecture & Hardening": "J1. Arsitektur Keamanan & Pengerasan",
+    "J2. Auditing, IDS & Incident Response": "J2. Audit, IDS & Respons Insiden",
+
+    "K. Observability & Reliability": "K. Observabilitas & Keandalan",
+    "K1. Observability, Prometheus & Grafana": "K1. Observabilitas, Prometheus & Grafana",
+    "K2. Performance, SRE & Disaster Recovery": "K2. Performa, SRE & Pemulihan Bencana",
+
+    "L. Distributed Systems & Cloud": "L. Sistem Terdistribusi & Cloud",
+    "L1. Distributed Systems & Consensus": "L1. Sistem Terdistribusi & Konsensus",
+    "L2. Cloud & Hybrid Infrastructure": "L2. Cloud & Infrastruktur Hibrida",
+
+    "M. Version Control & Engineering Ops": "M. Version Control & Operasi Rekayasa",
+    "M1. Git, CI/CD & Engineering Ops": "M1. Git, CI/CD & Operasi Rekayasa",
+
+    # Laboratories
+    "Environment Setup": "Setup Lingkungan Lab",
+    "Lab 01: Linux Internals & systemd": "Lab 01: Internal Linux & systemd",
+    "Lab 02: LVM, RAID & Storage Recovery": "Lab 02: LVM, RAID & Pemulihan Storage",
+    "Lab 03: Network Namespaces, Routing & VLANs": "Lab 03: Network Namespace, Routing & VLAN",
+    "Lab 04: nftables NAT & Segmentation": "Lab 04: nftables NAT & Segmentasi",
+    "Lab 05: BIND9 Authoritative & Recursive DNS": "Lab 05: BIND9 Otoritatif & Rekursif DNS",
+    "Lab 06: PKI, OpenSSL CA & TLS": "Lab 06: PKI, OpenSSL CA & TLS",
+    "Lab 07: OpenLDAP, SSSD & Directory Auth": "Lab 07: OpenLDAP, SSSD & Autentikasi Direktori",
+    "Lab 08: Postfix, Dovecot & Mail Stack": "Lab 08: Postfix, Dovecot & Mail Stack",
+    "Lab 09: Nginx & HAProxy Load Balancing": "Lab 09: Nginx & HAProxy Load Balancing",
+    "Lab 10: Ansible Idempotent Automation": "Lab 10: Otomasi Idempoten Ansible",
+    "Lab 11: Prometheus & Grafana Observability": "Lab 11: Observabilitas Prometheus & Grafana",
+    "Fault-Injection Catalog": "Katalog Fault-Injection",
+
+    # Projects
+    "Project 01: Linux Foundation": "Proyek 01: Fondasi Linux",
+    "Project 02: Enterprise Network": "Proyek 02: Jaringan Enterprise",
+    "Project 03: DNS & Identity": "Proyek 03: DNS & Identitas",
+    "Project 04: Secure Mail": "Proyek 04: Sistem Mail Aman",
+    "Project 05: Web & Load Balancing": "Proyek 05: Web & Load Balancing",
+    "Project 06: Infrastructure Automation": "Proyek 06: Otomasi Infrastruktur",
+    "Project 07: Secure & Observable Infra": "Proyek 07: Infrastruktur Aman & Teramati",
+    "Project 08: HA & Distributed Infra": "Proyek 08: Infrastruktur HA & Terdistribusi",
+    "Capstone: Independent Engineering (LKS 2026)": "Capstone: Independent Engineering (LKS 2026)",
+
+    # Assessments
+    "Levels 1–2: Foundational & Operational": "Level 1–2: Fondasi & Operasional",
+    "Level 3: Professional Administration": "Level 3: Administrasi Profesional",
+    "Level 4: Advanced Engineering": "Level 4: Rekayasa Tingkat Lanjut",
+    "Level 5: Independent Engineering": "Level 5: Rekayasa Mandiri",
+
+    # References
+    "Official Documentation": "Dokumentasi Resmi",
+    "RFC Index": "Indeks RFC",
+    "Standards Index": "Indeks Standar",
+
+    # LKS 2026
+    "Overview": "Ikhtisar",
+    "Proxmox Lab": "Arsitektur Lab Proxmox VE",
+    "Milestones 00–17": "Milestones 00–17",
+    "M00: Proxmox & Virtual Infrastructure": "M00: Proxmox & Infrastruktur Virtual",
+    "M01: Linux Systems Foundation": "M01: Fondasi Sistem Linux",
+    "M02: Network Fundamentals": "M02: Fundamental Jaringan",
+    "M03: Topology & Routing": "M03: Topologi & Routing",
+    "M04: DNS & BIND9": "M04: DNS & BIND9",
+    "M05: LDAP & Identity": "M05: LDAP & Identitas",
+    "M06: PKI & OpenSSL": "M06: PKI & OpenSSL",
+    "M07: Nginx Backend": "M07: Nginx Backend",
+    "M08: HAProxy Load Balancing": "M08: HAProxy Load Balancing",
+    "M09: Firewall & nftables": "M09: Firewall & nftables",
+    "M10: OpenVPN": "M10: OpenVPN",
+    "M11: Mail & Postfix": "M11: Mail & Postfix",
+    "M12: IMAP, Dovecot & LDAP": "M12: IMAP, Dovecot & LDAP",
+    "M13: Roundcube Webmail": "M13: Roundcube Webmail",
+    "M14: Ansible Automation": "M14: Otomasi Ansible",
+    "M15: Client Integration": "M15: Integrasi Client",
+    "M16: Full Integration": "M16: Integrasi Sistem Penuh",
+    "M17: Failure Engineering": "M17: Failure Engineering",
+    "Requirement Traceability": "Ketertelusuran Persyaratan",
+    "Final Assessment": "Penilaian Akhir & Ujian",
+    "Troubleshooting Index": "Indeks Pemecahan Masalah",
 }
 
 
@@ -150,10 +307,10 @@ def nav_convert(nav, titles):
             return item
         if isinstance(item, dict):
             (k, v), = item.items()
+            trans_k = NAV_TRANSLATIONS.get(k, k)
             if isinstance(v, str):
-                t = titles.get(v) or SECTIONS_ID.get(k, k)
-                return {t: v}
-            return {SECTIONS_ID.get(k, k): [conv(x) for x in v]}
+                return {trans_k: v}
+            return {trans_k: [conv(x) for x in v]}
         return item
     return [conv(x) for x in nav]
 
