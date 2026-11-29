@@ -162,3 +162,29 @@ nav:
       - RFC Index: references/rfc-index.md
       - Standards Index: references/standards-index.md
   - Contributing: CONTRIBUTING.md
+  - LKS 2026 Learning Path:
+      - Overview: lks-2026/index.md
+      - Proxmox Lab: lks-2026/proxmox-lab.md
+      - Milestones 00–17:
+          - "M00: Proxmox & Virtual Infrastructure": lks-2026/milestones/m00-proxmox-virtual-infra.md
+          - "M01: Linux Systems Foundation": lks-2026/milestones/m01-linux-foundation.md
+          - "M02: Network Fundamentals": lks-2026/milestones/m02-network-fundamentals.md
+          - "M03: Topology & Routing": lks-2026/milestones/m03-topology-and-routing.md
+          - "M04: DNS & BIND9": lks-2026/milestones/m04-dns-bind9.md
+          - "M05: LDAP & Identity": lks-2026/milestones/m05-ldap-identity.md
+          - "M06: PKI & OpenSSL": lks-2026/milestones/m06-pki-openssl.md
+          - "M07: Nginx Backend": lks-2026/milestones/m07-nginx-backend.md
+          - "M08: HAProxy Load Balancing": lks-2026/milestones/m08-haproxy-load-balancer.md
+          - "M09: Firewall & nftables": lks-2026/milestones/m09-firewall-nftables.md
+          - "M10: OpenVPN": lks-2026/milestones/m10-openvpn.md
+          - "M11: Mail & Postfix": lks-2026/milestones/m11-postfix-mail.md
+          - "M12: IMAP, Dovecot & LDAP": lks-2026/milestones/m12-dovecot-imap-ldap.md
+          - "M13: Roundcube Webmail": lks-2026/milestones/m13-roundcube-webmail.md
+          - "M14: Ansible Automation": lks-2026/milestones/m14-ansible-automation.md
+          - "M15: Client Integration": lks-2026/milestones/m15-client-integration.md
+          - "M16: Full Integration": lks-2026/milestones/m16-full-integration.md
+          - "M17: Failure Engineering": lks-2026/milestones/m17-failure-engineering.md
+      - Requirement Traceability: lks-2026/requirement-traceability.md
+      - Final Assessment: lks-2026/final-assessment.md
+      - Troubleshooting Index: lks-2026/troubleshooting-index.md
+      - References: lks-2026/references.md
