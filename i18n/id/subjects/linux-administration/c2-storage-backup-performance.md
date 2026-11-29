@@ -100,11 +100,11 @@ GPT Layout (UEFI & Modern Linux):
 
 | Tingkat | Disk Min | Toleransi Kesalahan | Kapasitas yang Dapat Digunakan | Baca / Tulis Profil |
 | :--- | :--- | :--- | :--- | :--- |
-| **SERANGAN 0** | 2 | 0 disk (kegagalan apa pun = kerugian total) | $N \kali S$ | Throughput tertinggi, tanpa redundansi |
-| **SERANGAN 1** | 2 | $N - 1$ disk | $1 \kali S$ | Bacaan cepat, kecepatan tulis $1\kali$ |
-| **SERANGAN 5** | 3 | 1 cakram | $(N - 1) \kali S$ | Membaca cepat, menulis kecil lambat (paritas RMW) |
-| **SERANGAN 6** | 4 | 2 disk | $(N - 2) \kali S$ | Bacaan tinggi, penalti tulis paritas ganda |
-| **SERANGAN 10** | 4 | 1 per pasang cermin | $(N / 2) \kali S$ | I/O acak cepat, pembangunan kembali cepat |
+| **SERANGAN 0** | 2 | 0 disk (kegagalan apa pun = kerugian total) | $N \times S$ | Throughput tertinggi, tanpa redundansi |
+| **SERANGAN 1** | 2 | $N - 1$ disk | $1 \times S$ | Bacaan cepat, kecepatan tulis $1\times$ |
+| **SERANGAN 5** | 3 | 1 cakram | $(N - 1) \times S$ | Membaca cepat, menulis kecil lambat (paritas RMW) |
+| **SERANGAN 6** | 4 | 2 disk | $(N - 2) \times S$ | Bacaan tinggi, penalti tulis paritas ganda |
+| **SERANGAN 10** | 4 | 1 per pasang cermin | $(N / 2) \times S$ | I/O acak cepat, pembangunan kembali cepat |
 
 #### Pengorbanan Rekayasa: RAID 10 vs. RAID 5/6
 - **Amplifikasi Tulis (Penalti Baca-Modifikasi-Tulis):** Pada RAID 5, penulisan 4 KiB acak kecil memerlukan **4 operasi I/O** (baca data lama, baca paritas lama, hitung paritas baru, tulis data baru + paritas baru). RAID 6 memerlukan **6 operasi I/O**. RAID 10 hanya memerlukan **2 penulisan** (satu untuk setiap kaki mirror), sehingga membuat RAID 10 jauh lebih cepat untuk database dan beban kerja penulisan acak.

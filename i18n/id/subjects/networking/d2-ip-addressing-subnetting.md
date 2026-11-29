@@ -25,7 +25,7 @@ Layer 2 Ethernet menyediakan pengiriman hanya dalam satu domain siaran. Jika set
 ### Masalah Inti Dipecahkan oleh IP (IPv4 & IPv6)
 1. **Pengalamatan & Agregasi Hierarki:** Memisahkan alamat menjadi **Awalan Jaringan** dan **Pengidentifikasi Host/Antarmuka** memungkinkan agregasi rute **CIDR**, menjaga tabel perutean Internet global tetap mudah diatur (~950.000 awalan IPv4, bukan 4 miliar rute host).
 2. **Pengiriman Paket End-to-End di Tautan Heterogen:** IP merangkum muatan ke dalam paket-paket dengan header yang seragam (TTL/Hop Limit untuk mencegah loop perutean tak terbatas, Protokol/Header Berikutnya untuk mendemultipleks transport L4).
-3. **Kehabisan Alamat IPv4:** IPv4 32-bit ($\kira-kira 4,29 \kali 10^9$ alamat) telah habis karena pertumbuhan global, mendorong **CIDR**, **VLSM**, **pengalamatan pribadi RFC 1918 + NAT**, dan pada akhirnya **IPv6 128-bit** ($\kira-kira 3,4 \kali 10^{38}$ alamat).
+3. **Kehabisan Alamat IPv4:** IPv4 32-bit ($\approx 4,29 \times 10^9$ alamat) telah habis karena pertumbuhan global, mendorong **CIDR**, **VLSM**, **pengalamatan pribadi RFC 1918 + NAT**, dan pada akhirnya **IPv6 128-bit** ($\approx 3,4 \times 10^{38}$ alamat).
 4. **Konfigurasi Host Zero-Touch:** Penetapan IP manual tidak berskala. **DHCP (IPv4/IPv6)** dan **SLAAC (IPv6)** mengotomatiskan penyediaan alamat, awalan, gateway, dan DNS.
 5. **Kontrol & Diagnostik:** **ICMP** dan **ICMPv6** melaporkan tujuan yang tidak dapat dijangkau, masa berlaku TTL, dan batas Jalur MTU kembali ke pengirim.
 
@@ -131,9 +131,9 @@ Masker `/26` memiliki 26 bit `1` di depan dan $32 - 26 = 6$ di belakang bit `0`:
   *(Kasus tepi: `/31` point-to-point RFC 3021 memiliki 2 host yang dapat digunakan dan tidak ada siaran; `/32` adalah rute host tunggal.)*
 
 **Contoh Pekerjaan VLSM Minimal:** Mengukir `192.168.10.0/24` (selalu mengalokasikan **subnet terbesar terlebih dahulu** untuk menghindari fragmentasi penyelarasan!):
-1. **Departemen A (100 host):** Membutuhkan $\ge 102$ IP $\to$ $2^7 = 128$ ($h=7 \menyiratkan /25$): `192.168.10.0/25` (`.1`–`.126` yang dapat digunakan, disiarkan `.127`).
-2. **Departemen B (50 host):** Membutuhkan $\ge 52$ IP $\to$ $2^6 = 64$ ($h=6 \menyiratkan /26$): `192.168.10.128/26` (`.129`–`.190` yang dapat digunakan, disiarkan `.191`).
-3. **Departemen C (20 host):** Membutuhkan $\ge 22$ IP $\to$ $2^5 = 32$ ($h=5 \menyiratkan /27$): `192.168.10.192/27` (`.193`–`.222` yang dapat digunakan, siaran `.223`).
+1. **Departemen A (100 host):** Membutuhkan $\ge 102$ IP $\to$ $2^7 = 128$ ($h=7 \implies /25$): `192.168.10.0/25` (`.1`–`.126` yang dapat digunakan, disiarkan `.127`).
+2. **Departemen B (50 host):** Membutuhkan $\ge 52$ IP $\to$ $2^6 = 64$ ($h=6 \implies /26$): `192.168.10.128/26` (`.129`–`.190` yang dapat digunakan, disiarkan `.191`).
+3. **Departemen C (20 host):** Membutuhkan $\ge 22$ IP $\to$ $2^5 = 32$ ($h=5 \implies /27$): `192.168.10.192/27` (`.193`–`.222` yang dapat digunakan, siaran `.223`).
 4. **Tautan P2P (2 host):** `/30` ($2^2=4$, 2 dapat digunakan) atau `/31` (RFC 3021): `192.168.10.224/30` (`.225`–`.226` yang dapat digunakan, menyiarkan `.227`).
 
 ### Pembuatan ID Antarmuka IPv6 (IID).

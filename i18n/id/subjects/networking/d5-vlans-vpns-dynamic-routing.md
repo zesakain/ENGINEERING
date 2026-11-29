@@ -73,7 +73,7 @@ Jaringan perusahaan, pusat data, dan cloud tidak dapat diskalakan menggunakan do
 - **PCP (3 bit):** Prioritas Kelas Layanan 802.1p (`0–7`).
 - **DEI (1 bit):** Hapus Indikator yang Memenuhi Syarat.
 - **VID (12 bit):** $2^{12} = 4096$ nilai: `0` (khusus prioritas), `4095` (dicadangkan), **`1–4094`** VLAN yang dapat digunakan.
-- **Dampak MTU:** Menambahkan 4 byte (frame Ethernet 1518 $\hingga$ 1522 byte). NIC/switch modern menangani hal ini secara transparan, meskipun terowongan bersarang (VXLAN + 802.1Q) memerlukan Jumbo MTU pada lapisan bawahnya.
+- **Dampak MTU:** Menambahkan 4 byte (frame Ethernet 1518 $\to$ 1522 byte). NIC/switch modern menangani hal ini secara transparan, meskipun terowongan bersarang (VXLAN + 802.1Q) memerlukan Jumbo MTU pada lapisan bawahnya.
 
 ### Mode Ikatan Linux (Driver `bonding`)
 | Modus | Nama | Perlukah Beralih Dukungan? | Perilaku |
@@ -435,7 +435,7 @@ router bgp 65001
   - Aktifkan daemon di `/etc/frr/daemons` (`ospfd=yes`, `bgpd=yes`), lalu `sudo systemctl restart frr`.
   - Sistem WireGuard: `sudo chmod 600 /etc/wireguard/wg0.conf && sudo systemctl enable --now wg-quick@wg0`.
 - **RHEL / Rocky / AlmaLinux:**
-  - `sudo dnf install -y iproute frr` (dan `epel-release` $\hingga$ `wireguard-tools openvpn`).
+  - `sudo dnf install -y iproute frr` (dan `epel-release` $\to$ `wireguard-tools openvpn`).
   - Catatan **SELinux** di RHEL: Sertifikat OpenVPN harus berada di `/etc/openvpn/` (`openvpn_etc_t`) atau dijalankan `sudo restorecon -Rv /etc/openvpn`.
 
 ---

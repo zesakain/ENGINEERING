@@ -38,7 +38,7 @@ Di dalam chip komputer, semuanya terbuat dari miliaran saklar elektronik mikrosk
 ### 4. Istilah Teknis
 - **Bit ($b$)**: Unit data digital terkecil dan tak terpisahkan, yang memiliki nilai $0$ atau $1$.
 - **Byte ($B$)**: Grup 8 bit yang berdekatan, mampu mewakili $256$ status berbeda ($0$ hingga $255$).
-- **Sistem Biner (Basis-2)**: Sistem angka posisi yang hanya menggunakan digit $0$ dan $1$, di mana setiap posisi mewakili pangkat yang meningkat sebesar $2$ ($2^0, 2^1, 2^2, 2^3, \titik$).
+- **Sistem Biner (Basis-2)**: Sistem angka posisi yang hanya menggunakan digit $0$ dan $1$, di mana setiap posisi mewakili pangkat yang meningkat sebesar $2$ ($2^0, 2^1, 2^2, 2^3, \dots$).
 
 ### 5. Hubungannya dengan Konsep yang Ada
 - Dalam desimal (Basis-10), Anda menghitung $0$ hingga $9$. Ketika Anda kehabisan angka, Anda membawanya ke kolom puluhan ($10$).
@@ -57,11 +57,11 @@ Untuk menemukan nilai desimal byte mana pun, cukup tambahkan bobot kolom yang be
 ### 7. Contoh Konkret
 Mari kita ubah byte biner `10010110` ke desimal:
 
-$$\mulai{selaras}
-\teks{Nilai} &= (1 \kali 128) + (0 \kali 64) + (0 \kali 32) + (1 \kali 16) + (0 \kali 8) + (1 \kali 4) + (1 \kali 2) + (0 \kali 1) \\
-&= 128+0+0+16+0+4+2+0\
+$$\begin{aligned}
+\text{Nilai} &= (1 \times 128) + (0 \times 64) + (0 \times 32) + (1 \times 16) + (0 \times 8) + (1 \times 4) + (1 \times 2) + (0 \times 1) \\
+&= 128 + 0 + 0 + 16 + 0 + 4 + 2 + 0 \\
 &= 150
-\end{sejajar}$$
+\end{aligned}$$
 
 ### 8. Demonstrasi Langsung
 Di sistem Linux atau shell Python apa pun, Anda dapat memeriksa bilangan biner secara langsung:

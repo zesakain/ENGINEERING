@@ -69,7 +69,7 @@ Modul ini menjembatani kode sumber dan eksekusi langsung di tiga lapisan:
 **Analisis Matematika & Perangkat Keras**:
 1. **Tabel Hash Beralamat Terbuka**: Dengan faktor beban $\alpha = \frac{n}{m} < 1$, pemeriksaan yang diharapkan untuk penelusuran penyelidikan linier yang gagal adalah $\approx \frac{1}{2}\left(1 + \frac{1}{(1-\alpha)^2}\right)$. Mempertahankan $\alpha \le 0.7$ membatasi probe ke ~6 slot yang berdekatan—pas di dalam **satu atau dua baris cache 64-byte**, menghindari penghentian DRAM yang mengejar pointer.
 2. **B+ Tree Page-Aligned Height**: Misalkan halaman berukuran 4 KB ($4096$-byte) memiliki header 64-byte dan menyimpan kunci 8-byte + penunjuk anak 8-byte (16 byte/entri). Faktor percabangannya adalah:
-   $$B = \kiri\lfloor \frac{4096 - 64}{16} \kanan\rfloor = 252$$
+   $$B = \left\lfloor \frac{4096 - 64}{16} \right\rfloor = 252$$
    Untuk kunci $N = 10^9$ (1 miliar), tinggi pohon hanya $\lceil \log_{252}(10^9) \rceil = 4$ level! Karena 3 level teratas dapat dengan mudah dimasukkan ke dalam RAM, pencarian apa pun dalam indeks 1 miliar baris memerlukan **paling banyak 1 NVMe I/O**.
 3. **Power-of-2 Ring Buffer Bitmasking**: Ketika kapasitas $N = 2^k$ (mis., $N = 8$), menggabungkan indeks melalui modulo (`idx % N`) dikompilasi ke pembagian integer yang mahal (`DIV`, ~20–30 siklus CPU). Menggunakan bitmask (`idx & (N - 1)`) memerlukan **1 siklus** (`AND`). Menggunakan indeks `head` dan `tail` yang tidak ditandatangani dan meningkat secara monoton (hanya disamarkan pada akses array) dengan rapi membedakan kosong (`head == tail`) dari penuh (`(head - tail) == N`) tanpa membuang slot.
 

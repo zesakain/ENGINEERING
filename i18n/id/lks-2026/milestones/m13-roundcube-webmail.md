@@ -251,8 +251,8 @@ Pencapaian ini menggabungkan dua bahasa konfigurasi yang berbeda: **PHP** (`/etc
 ### 2. Level Semantik: Roundcube 1.6 Perubahan, Prioritas & Muat Ulang
 > [!PENTING]
 > Debian 12 Kutu Buku dikirimkan **Roundcube 1.6.x**. Di Roundcube 1.6, arahan lama diubah namanya menjadi:
-> - `$config['default_host']` $\panah kanan$ **`$config['imap_host']`**
-> - `$config['smtp_server']` $\panah kanan$ **`$config['smtp_host']`**
+> - `$config['default_host']` $\rightarrow$ **`$config['imap_host']`**
+> - `$config['smtp_server']` $\rightarrow$ **`$config['smtp_host']`**
 > Menggunakan nama 1.4 yang lama memicu peringatan penghentian atau kegagalan koneksi!
 
 - **Nginx `location` Diutamakan:** Tepat (`=`) > Awalan terpanjang dengan `^~` > Regex pertama yang cocok (`~` / `~*` dalam urutan file) > Awalan standar terpanjang (`location /`). Itu sebabnya `location ~ \.php$` dievaluasi sebelum `location /`.

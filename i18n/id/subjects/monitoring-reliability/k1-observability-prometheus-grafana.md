@@ -106,7 +106,7 @@ PromQL mengevaluasi ekspresi pada stempel waktu evaluasi tertentu $t$ dan mengem
 #### 1. `rate(v[d])` vs.`irate(v[d])`
 Misalkan penghitung $C$ memiliki sampel $(t_1, v_1), (t_2, v_2), \dots, (t_k, v_k)$ di dalam jendela $[t - d, t]$.
 - **Penanganan Counter Reset:** Jika $v_{i} < v_{i-1}$, Prometheus mendeteksi proses dimulai ulang (counter reset) dan menambahkan $v_{i-1}$ ke semua sampel berikutnya sehingga total delta $\Delta v$ tetap positif dan monoton.
-- **`rate(v[d])`:** Menghitung laju rata-rata per detik di **seluruh** jendela $d$, lalu **mengekstrapolasi** ke batas jendela jika sampel pertama/terakhir tidak mendarat tepat di $t - d$ dan $t$ (dibatasi pada $1,1 \kali$ interval sampel rata-rata untuk menghindari ekstrapolasi liar pada data yang jarang):
+- **`rate(v[d])`:** Menghitung laju rata-rata per detik di **seluruh** jendela $d$, lalu **mengekstrapolasi** ke batas jendela jika sampel pertama/terakhir tidak mendarat tepat di $t - d$ dan $t$ (dibatasi pada $1,1 \times$ interval sampel rata-rata untuk menghindari ekstrapolasi liar pada data yang jarang):
   $$\text{rate}(v[d]) = \frac{\Delta v_{\text{adjusted}}}{t_k - t_1} \times \text{ekstrapolasi\_factor}$$
   Karena terintegrasi di seluruh sampel dalam $d$, `rate()` menghaluskan lonjakan sementara dan **wajib untuk mengingatkan aturan**.
 - **`irate(v[d])`:** Menggunakan **hanya dua sampel terakhir** $(t_{k-1}, v_{k-1})$ dan $(t_k, v_k)$ di dalam jendela $d$:
@@ -117,7 +117,7 @@ Misalkan penghitung $C$ memiliki sampel $(t_1, v_1), (t_2, v_2), \dots, (t_k, v_
 Untuk memperkirakan kuantil ke-$\phi$ (mis., $\phi = 0,99$ untuk p99) dari kumpulan histogram kumulatif $B_i$ dengan batas atas $le_i$:
 1. Prometheus menemukan keranjang $i$ yang jumlah kumulatifnya melebihi $\phi \times N_{\text{total}}$.
 2. Ia melakukan **interpolasi linier** dalam keranjang $[le_{i-1}, le_i]$:
-   $$q_\phi \kira-kira le_{i-1} + (le_i - le_{i-1}) \times \frac{\phi \cdot N_{\text{total}} - B_{i-1}}{B_i - B_{i-1}}$$
+   $$q_\phi \approx le_{i-1} + (le_i - le_{i-1}) \times \frac{\phi \cdot N_{\text{total}} - B_{i-1}}{B_i - B_{i-1}}$$
    *Implikasi:* Akurasi bergantung sepenuhnya pada penempatan keranjang di sekitar ambang batas SLO Anda. Jika latensi p99 Anda adalah `180ms` dan bucket Anda melompat dari `0.1` ke `0.5`, interpolasi linier dapat salah melaporkan p99 hingga > 100 md.
 
 ### Kesalahan Anggaran & Nilai Pembakaran Matematika
@@ -128,8 +128,8 @@ Mengingat ketersediaan $\text{SLO}$ (mis., $99,9\% = 0,999$) selama jangka waktu
 - **Saatnya Kelelahan:**
   $$T_{\text{knalpot}} = \frac{W_{\text{SLO}}}{BR}$$
   Untuk SLO $99,9\%$ 30 hari:
-  - Jika $e_{\text{obs}} = 0,1\%$: $BR = \frac{0,001}{0,001} = 1,0 \menyiratkan T_{\text{exhaust}} = 30\text{ hari}$ (berkelanjutan).
-  - Jika $e_{\text{obs}} = 1,44\%$: $BR = \frac{0.0144}{0.001} = 14.4 \menyiratkan T_{\text{exhaust}} = \frac{720\text{ h}}{14.4} = 50\text{ jam}$ (menghabiskan $2\%$ dari anggaran 30 hari hanya dalam **1 jam**).
+  - Jika $e_{\text{obs}} = 0,1\%$: $BR = \frac{0,001}{0,001} = 1,0 \implies T_{\text{exhaust}} = 30\text{ hari}$ (berkelanjutan).
+  - Jika $e_{\text{obs}} = 1,44\%$: $BR = \frac{0.0144}{0.001} = 14.4 \implies T_{\text{exhaust}} = \frac{720\text{ h}}{14.4} = 50\text{ jam}$ (menghabiskan $2\%$ dari anggaran 30 hari hanya dalam **1 jam**).
 
 ---
 
@@ -187,8 +187,8 @@ Prometheus TSDB (v2/v3) dirancang untuk throughput penulisan yang tinggi dari ra
      - Jika $D \in [-2047, 2048]$: memancarkan `1110` + 12-bit bertanda $D$ (**16 bit**).
      - Jika tidak: keluarkan nilai `1111` + 64-bit.
      *Contoh yang Berfungsi:* Misalkan `scrape_interval = 15s` dan cap waktu adalah $t_0 = 10000$, $t_1 = 25000$ ($\Delta_1 = 15000$), $t_2 = 40000$ ($\Delta_2 = 15000$), $t_3 = 55002$ ($\Delta_3 = 15002$).
-     Untuk $t_2$: $D = 15000 - 15000 = 0 \menyiratkan$ disimpan sebagai **`0`** (1 bit).
-     Untuk $t_3$: $D = 15002 - 15000 = +2 \in [-63, 64] \menyiratkan$ disimpan sebagai **`10` + `0000010`** (9 bit).
+     Untuk $t_2$: $D = 15000 - 15000 = 0 \implies$ disimpan sebagai **`0`** (1 bit).
+     Untuk $t_3$: $D = 15002 - 15000 = +2 \in [-63, 64] \implies$ disimpan sebagai **`10` + `0000010`** (9 bit).
    - **Kompresi Nilai (IEEE-754 `float64` XOR):**
      Nilai metrik yang berurutan (terutama pengukur atau penghitung tetap) sering kali berbagi sebagian besar bit awal dan akhir. TSDB menghitung $X = v_n \oplus v_{n-1}$:
      - Jika $X = 0$ (nilai tidak berubah): memancarkan satu bit `0` (**total 1 bit**).

@@ -68,33 +68,33 @@ Sebelum memilih protokol penyimpanan atau sistem file, teknisi harus memahami **
 
 Misalkan $N$ adalah jumlah disk dalam array dan $C$ adalah kapasitas disk terkecil yang dapat digunakan:
 
-- **RAID 0 (Striping)**: Dapat digunakan $= N \kali C$. Toleransi kesalahan $= 0$. Data dibagi ke dalam disk $N$ menjadi beberapa bagian (misalnya, 64 KiB). Setiap kehilangan satu disk akan menghancurkan keseluruhan array.
-- **RAID 1 (Mirroring)**: Dapat digunakan $= C$ (untuk mirror 2 arah). Toleransi kesalahan $= N - 1$. Setiap penulisan masuk ke semua mirror $N$ secara bersamaan (penalti penulisan $= 1\kali$); pembacaan dapat diseimbangkan di semua spindel $N$.
-- **RAID 5 (Paritas Terdistribusi Tunggal)**: Dapat digunakan $= (N - 1) \kali C$ ($N \ge 3$). Toleransi kesalahan $= 1$ disk. Paritas $P$ dihitung melalui XOR bitwise di semua potongan data dalam satu garis:
-  $$P = D_1 \oplus D_2 \oplus \titik \oplus D_{N-1}$$
+- **RAID 0 (Striping)**: Dapat digunakan $= N \times C$. Toleransi kesalahan $= 0$. Data dibagi ke dalam disk $N$ menjadi beberapa bagian (misalnya, 64 KiB). Setiap kehilangan satu disk akan menghancurkan keseluruhan array.
+- **RAID 1 (Mirroring)**: Dapat digunakan $= C$ (untuk mirror 2 arah). Toleransi kesalahan $= N - 1$. Setiap penulisan masuk ke semua mirror $N$ secara bersamaan (penalti penulisan $= 1\times$); pembacaan dapat diseimbangkan di semua spindel $N$.
+- **RAID 5 (Paritas Terdistribusi Tunggal)**: Dapat digunakan $= (N - 1) \times C$ ($N \ge 3$). Toleransi kesalahan $= 1$ disk. Paritas $P$ dihitung melalui XOR bitwise di semua potongan data dalam satu garis:
+  $$P = D_1 \oplus D_2 \oplus \dots \oplus D_{N-1}$$
   Jika disk $D_2$ gagal, disk tersebut direkonstruksi dengan melakukan XOR pada disk yang masih ada dengan paritas: $D_2 = P \oplus D_1 \oplus D_3 \oplus \dots \oplus D_{N-1}$.
-  **Mengapa penulisan acak kecil membutuhkan 4 I/O (Penalti Tulis = 4)**: Untuk memperbarui $D_1 \ke D_1'$ tanpa membaca semua disk $N-1$, pengontrol menggunakan identitas $P' = P \oplus D_1 \oplus D_1'$. Hal ini memerlukan **4 I/Os terpisah**: (1) membaca $D_1$ lama, (2) membaca $P$ lama, (3) menulis $D_1'$ baru, (4) menulis $P'$ baru.
-- **RAID 6 (Paritas Terdistribusi Ganda)**: Dapat digunakan $= (N - 2) \kali C$ ($N \ge 4$). Toleransi kesalahan $= 2$ disk. Menggunakan dua sindrom independen: $P$ (XOR) dan $Q$ (Perkalian Reed-Solomon di Bidang Galois $GF(2^8)$: $Q = g^0 D_1 \oplus g^1 D_2 \oplus \dots \oplus g^{N-3} D_{N-1}$, dengan $g$ adalah generator $GF(2^8)$). Karena $P$ dan $Q$ harus dibaca dan ditulis ulang, penulisan acak kecil akan menimbulkan **6 I/Os** (baca $D_1, P, Q$; tulis $D_1', P', Q'$).
-- **RAID 10 (1+0, Cermin Bergaris)**: Dapat digunakan $= (N / 2) \kali C$ ($N \ge 4$, genap). Bertahan dari 1 kegagalan disk *per pasangan mirror*. Pembuatan ulang adalah salinan berurutan cepat dari cermin yang masih ada dengan perhitungan paritas nol.
+  **Mengapa penulisan acak kecil membutuhkan 4 I/O (Penalti Tulis = 4)**: Untuk memperbarui $D_1 \to D_1'$ tanpa membaca semua disk $N-1$, pengontrol menggunakan identitas $P' = P \oplus D_1 \oplus D_1'$. Hal ini memerlukan **4 I/Os terpisah**: (1) membaca $D_1$ lama, (2) membaca $P$ lama, (3) menulis $D_1'$ baru, (4) menulis $P'$ baru.
+- **RAID 6 (Paritas Terdistribusi Ganda)**: Dapat digunakan $= (N - 2) \times C$ ($N \ge 4$). Toleransi kesalahan $= 2$ disk. Menggunakan dua sindrom independen: $P$ (XOR) dan $Q$ (Perkalian Reed-Solomon di Bidang Galois $GF(2^8)$: $Q = g^0 D_1 \oplus g^1 D_2 \oplus \dots \oplus g^{N-3} D_{N-1}$, dengan $g$ adalah generator $GF(2^8)$). Karena $P$ dan $Q$ harus dibaca dan ditulis ulang, penulisan acak kecil akan menimbulkan **6 I/Os** (baca $D_1, P, Q$; tulis $D_1', P', Q'$).
+- **RAID 10 (1+0, Cermin Bergaris)**: Dapat digunakan $= (N / 2) \times C$ ($N \ge 4$, genap). Bertahan dari 1 kegagalan disk *per pasangan mirror*. Pembuatan ulang adalah salinan berurutan cepat dari cermin yang masih ada dengan perhitungan paritas nol.
 
 #### Lubang Tulis RAID 5/6
-Misalkan array RAID-5 menjalankan pembaruan strip ($D_1 \ke D_1'$ dan $P \ke P'$). Jika listrik mati *setelah* $D_1'$ dikomit ke platter/flash tetapi *sebelum* $P'$ ditulis, garis akan dibiarkan dalam keadaan tidak konsisten ($P \neq D_1' \oplus D_2 \oplus \dots$). Karena tidak ada checksum pada stripe, array melakukan booting secara normal dan secara diam-diam menyajikan paritas yang rusak. Jika disk kedua kemudian gagal, rekonstruksi menghitung sampah.
+Misalkan array RAID-5 menjalankan pembaruan strip ($D_1 \to D_1'$ dan $P \to P'$). Jika listrik mati *setelah* $D_1'$ dikomit ke platter/flash tetapi *sebelum* $P'$ ditulis, garis akan dibiarkan dalam keadaan tidak konsisten ($P \neq D_1' \oplus D_2 \oplus \dots$). Karena tidak ada checksum pada stripe, array melakukan booting secara normal dan secara diam-diam menyajikan paritas yang rusak. Jika disk kedua kemudian gagal, rekonstruksi menghitung sampah.
 - **Mitigasi**: Cache Tulis yang Didukung Baterai/Flash (BBWC/FBWC) pada RAID perangkat keras, bitmap/jurnal tujuan tulis `mdadm` (`--write-journal`), atau **ZFS RAID-Z** (yang tidak pernah menimpa garis aktif pada tempatnya—ia menulis garis baru dan secara atom memperbarui penunjuk pohon Merkle induk).
 
 #### Kemungkinan Kesalahan Baca yang Tidak Dapat Dipulihkan (URE) Selama Pembuatan Ulang
 Setiap disk memiliki tingkat Kesalahan Baca Tidak Dapat Dipulihkan (URE) yang ditentukan $p_{\text{URE}}$ per bit baca:
-- HDD SATA Konsumen: $p_{\text{URE}} \kira-kira 10^{-14}$ (1 bit yang tidak dapat dipulihkan per $10^{14}$ bit $\kira-kira 12,5\text{ TB}$ dibaca).
-- Drive SAS/NVMe perusahaan: $p_{\text{URE}} \kira-kira 10^{-15}$ hingga $10^{-16}$.
+- HDD SATA Konsumen: $p_{\text{URE}} \approx 10^{-14}$ (1 bit yang tidak dapat dipulihkan per $10^{14}$ bit $\approx 12,5\text{ TB}$ dibaca).
+- Drive SAS/NVMe perusahaan: $p_{\text{URE}} \approx 10^{-15}$ hingga $10^{-16}$.
 
 Ketika disk dalam array RAID-5 gagal, pengontrol harus membaca **setiap bit** dari semua $(N-1)$ disk yang masih ada untuk merekonstruksinya. Dengan memodelkan setiap bit yang dibaca sebagai uji coba Bernoulli independen, kemungkinan menemukan **setidaknya satu** URE di total $B$ bit yang dibaca adalah:
-$$P(\text{URE} \ge 1) = 1 - (1 - p_{\text{URE}})^B \kira-kira 1 - e^{-B \cdot p_{\text{URE}}}$$
+$$P(\text{URE} \ge 1) = 1 - (1 - p_{\text{URE}})^B \approx 1 - e^{-B \cdot p_{\text{URE}}}$$
 
 *Contoh Bekerja (4-disk 16 TB SATA RAID-5)*:
 - Data yang tersisa untuk dibaca: $(4 - 1) \times 16\text{ TB} = 48\text{ TB}$.
 - Konversi ke bit (TB desimal): $B = 48 \times 10^{12}\text{ bytes} \times 8\text{ bits/byte} = 3,84 \times 10^{14}\text{ bits}$.
 - Dengan $p_{\text{URE}} = 10^{-14}$:
-  $$P(\text{URE} \ge 1) \kira-kira 1 - e^{-(3,84 \kali 10^{14})(10^{-14})} = 1 - e^{-3,84} \kira-kira 0,9785 \teks{ (97,9\%!)}$$
-Bahkan untuk 4-disk 4 TB SATA RAID-5 yang lebih kecil ($B = 9,6 \kali 10^{13}$ bit), $P(\text{URE} \ge 1) = 1 - e^{-0,96} \kira-kira 61,7\%$. Dalam RAID-5, satu URE selama pembangunan kembali berarti strip tidak dapat direkonstruksi, sehingga menyebabkan kehilangan data atau kegagalan array. **Inilah sebabnya RAID-5 dihentikan untuk drive multi-terabyte dan digantikan dengan RAID-6 (yang mentoleransi URE pada satu disk menggunakan $Q$) atau RAID-10.**
+  $$P(\text{URE} \ge 1) \approx 1 - e^{-(3,84 \times 10^{14})(10^{-14})} = 1 - e^{-3,84} \approx 0,9785 \text{ (97,9\%!)}$$
+Bahkan untuk 4-disk 4 TB SATA RAID-5 yang lebih kecil ($B = 9,6 \times 10^{13}$ bit), $P(\text{URE} \ge 1) = 1 - e^{-0,96} \approx 61,7\%$. Dalam RAID-5, satu URE selama pembangunan kembali berarti strip tidak dapat direkonstruksi, sehingga menyebabkan kehilangan data atau kegagalan array. **Inilah sebabnya RAID-5 dihentikan untuk drive multi-terabyte dan digantikan dengan RAID-6 (yang mentoleransi URE pada satu disk menggunakan $Q$) atau RAID-10.**
 
 ### 3.3 Metrik Kinerja Penyimpanan & Hukum Little
 
@@ -105,12 +105,12 @@ Empat metrik mengatur kinerja penyimpanan:
 - **Throughput ($T$)**: Byte yang ditransfer per detik: $\text{Throughput} = \text{IOPS} \times \text{Block Size}$.
 
 **Hukum Little** menghubungkan konkurensi, latensi, dan tingkat penyelesaian dalam sistem antrian kondisi tunak:
-$$\text{QD} = \text{IOPS} \times L_{\text{detik}} \menyiratkan \text{IOPS} = \frac{\text{QD}}{L_{\text{detik}}}$$
+$$\text{QD} = \text{IOPS} \times L_{\text{detik}} \implies \text{IOPS} = \frac{\text{QD}}{L_{\text{detik}}}$$
 
 *Intuisi Progresif*:
 1. **Single-thread ($QD = 1$)**: Misalkan drive NVMe memiliki waktu layanan $L = 100\,\mu\text{s} = 0.0001\text{ s}$. Pada $QD = 1$, aplikasi menunggu setiap I/O selesai sebelum mengirimkan yang berikutnya, membatasi kinerja pada $\text{IOPS} = 1 / 0.0001 = 10,000\text{ IOPS}$ (hanya ~40 MiB/s pada blok 4 KiB), meskipun drive dalam keadaan idle di antara saluran NAND internal.
-2. **Menskalakan Kedalaman Antrean ($QD = 32$)**: Dengan mempertahankan 32 permintaan dalam penerbangan (`io_uring` / `libaio`), drive diparalelkan di seluruh die NAND. Jika latensi tetap mendekati $120\,\mu\text{s}$, $\text{IOPS} = 32 / 0,00012 \kira-kira 266,667\text{ IOPS}$.
-3. **Saturation Knee (Kurva Tongkat Hoki)**: Setelah $QD$ melampaui saluran paralel perangkat keras, permintaan tambahan akan berada dalam antrean alih-alih dieksekusi lebih cepat. IOPS stabil di batas atas fisik perangkat ($\text{IOPS}_{\max}$), sementara latensi meningkat secara linear seiring dengan kedalaman antrean ($L = \text{QD} / \text{IOPS}_{\max}$). Meningkatkan $QD$ dari 64 menjadi 512 pada drive jenuh menghasilkan *nol* IOPS tambahan dan $8\kali$ latensi ekor lebih buruk (`p99`).
+2. **Menskalakan Kedalaman Antrean ($QD = 32$)**: Dengan mempertahankan 32 permintaan dalam penerbangan (`io_uring` / `libaio`), drive diparalelkan di seluruh die NAND. Jika latensi tetap mendekati $120\,\mu\text{s}$, $\text{IOPS} = 32 / 0,00012 \approx 266,667\text{ IOPS}$.
+3. **Saturation Knee (Kurva Tongkat Hoki)**: Setelah $QD$ melampaui saluran paralel perangkat keras, permintaan tambahan akan berada dalam antrean alih-alih dieksekusi lebih cepat. IOPS stabil di batas atas fisik perangkat ($\text{IOPS}_{\max}$), sementara latensi meningkat secara linear seiring dengan kedalaman antrean ($L = \text{QD} / \text{IOPS}_{\max}$). Meningkatkan $QD$ dari 64 menjadi 512 pada drive jenuh menghasilkan *nol* IOPS tambahan dan $8\times$ latensi ekor lebih buruk (`p99`).
 
 ---
 
@@ -382,7 +382,7 @@ Bagian 7.1–7.5 menyediakan **referensi cepat 13 dimensi** untuk semua alat pen
   - `--direct=1`: Membuka file dengan `O_DIRECT`, melewati cache halaman kernel sehingga proses baca/tulis masuk ke perangkat penyimpanan.
   - `--rw=randrw --rwmixread=70`: Mensimulasikan beban kerja database OLTP (70% pembacaan acak, 30% penulisan acak).
   - `--bs=8k`: Cocok dengan ukuran halaman 8 KiB PostgreSQL.
-  - `--iodepth=32`: Menyimpan 32 I/O bersamaan dalam penerbangan *per pekerjaan* (total $QD = 4 \kali 32 = 128$).
+  - `--iodepth=32`: Menyimpan 32 I/O bersamaan dalam penerbangan *per pekerjaan* (total $QD = 4 \times 32 = 128$).
   - `--numjobs=4`: Memunculkan 4 proses/utas pekerja paralel.
   - `--time_based --runtime=60`: Berjalan selama 60 detik penuh bahkan jika 4 GiB dilalui lebih awal, memastikan pengukuran dalam keadaan stabil.
   - `--group_reporting`: Menggabungkan keempat pekerjaan menjadi satu ringkasan, bukan 4 blok terpisah.

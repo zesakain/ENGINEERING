@@ -74,7 +74,7 @@ Karena jaringan dapat membatalkan **permintaan** atau **respons**, klien menghad
 
 ### 3.2 Waktu, Jam, dan Pemesanan
 Jam fisik (`CLOCK_REALTIME` melalui NTP/PTP) melayang dan dapat melompat mundur pada penyesuaian langkah NTP. **Jam monotonik** (`CLOCK_MONOTONIC`) mengukur interval yang telah berlalu secara lokal tanpa melompat mundur, sehingga wajib untuk batas waktu dan durasi sewa.
-- **Jam Logis Lamport:** Jika $a \panah kanan b$, maka $L(a) < L(b)$. Kebalikannya tidak benar (tidak dapat mendeteksi konkurensi).
+- **Jam Logis Lamport:** Jika $a \rightarrow b$, maka $L(a) < L(b)$. Kebalikannya tidak benar (tidak dapat mendeteksi konkurensi).
 - **Jam Vektor:** Setiap node memelihara vektor $V[1..N]$; $V_a < V_b$ iff $\forall i, V_a[i] \le V_b[i]$ dan $\exists j, V_a[j] < V_b[j]$. Jam vektor mendeteksi hubungan sebab akibat *dan* konflik yang terjadi bersamaan (digunakan dalam deteksi konflik gaya Dynamo).
 - **Hybrid Logical Clocks (HLC):** Menggabungkan waktu fisik dengan penghitung logis (digunakan di CockroachDB) untuk membatasi kemiringan jam sambil menjaga kausalitas.
 
@@ -105,7 +105,7 @@ Dari yang terkuat hingga terlemah:
 
 **Matematika Tumpang Tindih Kuorum Dinamo:**
 Dengan total replika $N$, tulis kuorum $W$, dan baca kuorum $R$:
-$$W + R > N \menyiratkan \text{Read set dan Write set HARUS berpotongan setidaknya di } (W + R - N) \ge 1 \text{ node}$$
+$$W + R > N \implies \text{Read set dan Write set HARUS berpotongan setidaknya di } (W + R - N) \ge 1 \text{ node}$$
 Misalnya, dengan $N = 3, W = 2, R = 2$: $2 + 2 = 4 > 3$, menjamin setiap pembacaan melihat setidaknya satu replika terbaru. Jika $W = 1, R = 2, N = 3$, $W + R = 3 \not> 3$, maka pembacaan yang basi mungkin terjadi. Perhatikan bahwa $W + R > N$ saja *tidak* menjamin linearisasi tanpa perbaikan baca/anti-entropi dan stempel waktu monoton.
 
 ### 3.6 Model Kegagalan
@@ -166,8 +166,8 @@ flowchart TB
 ## 5. Mekanisme Internal
 
 ### 5.1 Mekanisme Konsensus Rakit & Intuisi Bukti Keamanan
-Raft menjamin **keamanan konsensus** melalui persimpangan kuorum yang ketat: untuk dua kuorum mayoritas $Q_1, Q_2$ dalam cluster node $N$ dengan $|Q| = \llantai N/2 \rlantai + 1$:
-$$|Q_1| + |Q_2| = 2(\lfloor N/2 \rfloor + 1) > N \menyiratkan Q_1 \cap Q_2 \ne \emptyset$$
+Raft menjamin **keamanan konsensus** melalui persimpangan kuorum yang ketat: untuk dua kuorum mayoritas $Q_1, Q_2$ dalam cluster node $N$ dengan $|Q| = \lfloor N/2 \rfloor + 1$:
+$$|Q_1| + |Q_2| = 2(\lfloor N/2 \rfloor + 1) > N \implies Q_1 \cap Q_2 \ne \emptyset$$
 Setidaknya satu node termasuk dalam *keduanya* kuorum, yang mengetahui adanya komitmen sebelumnya untuk ikut serta dalam pemilu berikutnya.
 
 Raft menguraikan konsensus menjadi tiga submasalah:
@@ -192,7 +192,7 @@ Raft menguraikan konsensus menjadi tiga submasalah:
 
 ### 5.3 Pengorbanan Layanan Mikro & Amplifikasi Kegagalan Terdistribusi
 Menguraikan monolit menjadi layanan mikro menggantikan panggilan fungsi dalam proses (nanodetik, dapat diandalkan) dengan RPC jaringan (milidetik, tidak dapat diandalkan):
-- **Kegagalan Berjenjang & Coba Lagi Badai:** Jika Layanan B melambat dan Layanan A mencoba ulang 3x, Layanan C di belakang B melihat muatan $3\kali$. Di seluruh $k$ hop, percobaan ulang memperkuat beban secara eksponensial ($3^k$). Dimitigasi dengan **pemutus sirkuit**, **backoff eksponensial dengan jitter**, **propagasi tenggat waktu/batas waktu** (gRPC `grpc-timeout`), dan **pelepasan beban**.
+- **Kegagalan Berjenjang & Coba Lagi Badai:** Jika Layanan B melambat dan Layanan A mencoba ulang 3x, Layanan C di belakang B melihat muatan $3\times$. Di seluruh $k$ hop, percobaan ulang memperkuat beban secara eksponensial ($3^k$). Dimitigasi dengan **pemutus sirkuit**, **backoff eksponensial dengan jitter**, **propagasi tenggat waktu/batas waktu** (gRPC `grpc-timeout`), dan **pelepasan beban**.
 - **Transaksi Terdistribusi:** Hindari 2PC (Komitmen Dua Fase) di seluruh layanan mikro karena kegagalan koordinator pemblokiran. Lebih suka **Pola Saga** (koreografi melalui acara atau orkestrasi melalui mesin status dengan transaksi kompensasi) dan **Pola Kotak Keluar Transaksional** (tulis status bisnis + acara kotak keluar dalam satu transaksi ACID DB lokal, lalu sampaikan ke Kafka).
 
 ---
@@ -230,9 +230,9 @@ Menguraikan monolit menjadi layanan mikro menggantikan panggilan fungsi dalam pr
 - **E. Analisis Keputusan Rekayasa (Raft Quorum Math & Read Consistency):**
   - **Mengapa ukuran cluster aneh ($3, 5, 7$) dan tidak pernah $4$?**
     Kuorum $Q = \lfloor N/2 \rfloor + 1$ dan toleransi kesalahan $f = N - Q = \lfloor (N-1)/2 \rfloor$:
-    - $N = 3 \menyiratkan Q = 2, f = 1$ (mentolerir 1 kegagalan).
-    - $N = 4 \menyiratkan Q = 3, f = 1$ (masih hanya mentoleransi kegagalan **1**, sekaligus meningkatkan latensi penulisan dan probabilitas kegagalan—jauh lebih buruk dari 3!).
-    - $N = 5 \menyiratkan Q = 3, f = 2$ (menoleransi 2 kegagalan, misalnya 1 pemeliharaan terencana + 1 kerusakan tidak terencana).
+    - $N = 3 \implies Q = 2, f = 1$ (mentolerir 1 kegagalan).
+    - $N = 4 \implies Q = 3, f = 1$ (masih hanya mentoleransi kegagalan **1**, sekaligus meningkatkan latensi penulisan dan probabilitas kegagalan—jauh lebih buruk dari 3!).
+    - $N = 5 \implies Q = 3, f = 2$ (menoleransi 2 kegagalan, misalnya 1 pemeliharaan terencana + 1 kerusakan tidak terencana).
   - **`--consistency=l` (Dapat dilinierkan, default) vs. `--consistency=s` (Dapat diserialkan):**
     Gunakan `l` untuk pembacaan yang kritis terhadap kebenaran (pemimpin mengonfirmasi kuorum melalui `ReadIndex`). Gunakan `s` saat membaca status node lokal selama pemadaman kuorum untuk forensik, karena mengetahui bahwa data mungkin sudah basi.
 - **F. Semantik Input/Output:** Menerima argumen CLI, `stdin`, dan `ETCDCTL_*` env vars; mengeluarkan `simple`, `table`, atau `json` (kunci/nilai yang dikodekan base64 dalam JSON) ke `stdout`; kesalahan ke `stderr`. Kode keluar: `0` ok, kesalahan API `1`, kesalahan tanda `2`, batas waktu `124`.

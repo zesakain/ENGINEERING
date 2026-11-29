@@ -145,9 +145,9 @@ stateDiagram-v2
    - **Terima Antrean (`min(backlog, net.core.somaxconn)`):** Memegang soket `ESTABLISHED` sepenuhnya menunggu aplikasi memanggil `accept()`. **Mode Kegagalan:** Jika aplikasi menerima terlalu lambat, Antrean Terima meluap dan `ACK` baru akan dihapus (`ListenOverflows` / `ListenDrops` di `nstat -az`), membuat klien terhenti setelah `SYN-ACK`.
 2. **Jendela Geser & Penskalaan Jendela (RFC 7323):**
    - Jendela pengiriman efektif = $\min(\text{cwnd}, \text{rwnd})$ byte dalam penerbangan tidak diakui.
-   - Bidang header TCP `Window` 16-bit dibatasi pada `65,535` byte (~64 KB). **Penskalaan Jendela** menegosiasikan jumlah pergeseran $S \in [0, 14]$ di `SYN`/`SYN-ACK` sehingga $\text{Effective Window} = \text{Window} \times 2^S$ (hingga $65535 \times 2^{14} \kira-kira 1\text{ GiB}$) untuk tautan BDP tinggi.
+   - Bidang header TCP `Window` 16-bit dibatasi pada `65,535` byte (~64 KB). **Penskalaan Jendela** menegosiasikan jumlah pergeseran $S \in [0, 14]$ di `SYN`/`SYN-ACK` sehingga $\text{Effective Window} = \text{Window} \times 2^S$ (hingga $65535 \times 2^{14} \approx 1\text{ GiB}$) untuk tautan BDP tinggi.
 3. **Algoritma Pengendalian Kemacetan (CUBIC vs. BBR):**
-   - **Mulai Lambat $\to$ Penghindaran Kemacetan:** `cwnd` dimulai pada `IW10` (10 MSS $\kira-kira 14,6$ KB) dan bertambah 1 MSS per ACK (dua kali lipat setiap RTT) hingga mencapai `ssthresh` atau kehilangan paket.
+   - **Mulai Lambat $\to$ Penghindaran Kemacetan:** `cwnd` dimulai pada `IW10` (10 MSS $\approx 14,6$ KB) dan bertambah 1 MSS per ACK (dua kali lipat setiap RTT) hingga mencapai `ssthresh` atau kehilangan paket.
    - **CUBIC (Loss-Based, RFC 9438):** Mengembangkan `cwnd` melalui fungsi kubik $W_{\text{cubic}}(t) = C(t - K)^3 + W_{\max}$ dan mengurangi `cwnd` sebesar $\beta_{\text{cubic}} = 0,7$ pada kehilangan paket. **Kelemahan:** Pada tautan WAN/nirkabel yang lossy, CUBIC melakukan kesalahan kesalahan kehilangan kebisingan secara acak sebagai penyebab kemacetan dan throttle sebelum waktunya; pada tautan dengan buffer dalam, ia mengisi antrean hingga terputus (**bufferbloat**).
    - **BBR (Berbasis Model):** Terus memperkirakan **Bottleneck Bandwidth ($\text{BtlBw}$)** dan **RTT Minimum ($\text{RTprop}$)**, mengatur kecepatan paket pada $\text{BtlBw}$ tanpa menunggu hilangnya paket buffer-fill. Memerlukan `fq` (`net.core.default_qdisc = fq`) untuk kecepatan paket kernel yang akurat.
 
@@ -395,7 +395,7 @@ net.ipv4.tcp_tw_reuse = 1
 2. **Verifikasi Pendengar Lokal (`ss -tulnp`):** Konfirmasikan bahwa daemon adalah `LISTEN` pada IP yang diharapkan (`0.0.0.0` vs `127.0.0.1`) dan port.
 3. **Centang Saturasi Antrean Terima:** Di `ss -ltn`, bandingkan `Recv-Q` vs `Send-Q` dan centang `nstat -az TcpExtListenOverflows`.
 4. **Tangkap Jabat Tangan (`tcpdump -nn -i <if>`):**
-   - `SYN` terkirim, langsung `RST-ACK` (`[R.]`) $\ke$ Port ditutup (tidak ada pendengar) atau firewall aktif `REJECT`.
+   - `SYN` terkirim, langsung `RST-ACK` (`[R.]`) $\to$ Port ditutup (tidak ada pendengar) atau firewall aktif `REJECT`.
    - `SYN` terkirim, percobaan ulang `SYN` berulang (`0s, 1s, 3s, 7s`) tanpa balasan $\to$ Firewall senyap `DROP` atau lubang hitam perutean.
    - `SYN` $\to$ `SYN-ACK` $\to$ tidak ada `ACK` $\to$ Perutean asimetris atau firewall klien.
 5. **Diagnosis Stall Mid-Connection (`ZeroWindow`):** Cari `win 0` di `tcpdump` atau `Recv-Q` tinggi di `ss -tn`; menunjukkan aplikasi penerima diblokir (kunci disk/DB/CPU) dan tidak memanggil `recv()`.

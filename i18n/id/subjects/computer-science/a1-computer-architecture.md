@@ -241,8 +241,8 @@ flowchart TB
 
 **Mengapa 9 Bit per Level?**:
 Setiap tabel halaman muat dalam satu halaman fisik berukuran 4 KB ($4096$-byte). Setiap Entri Tabel Halaman (PTE) berukuran 8 byte (64 bit) untuk menampung alamat bingkai fisik ditambah tanda izin. Oleh karena itu:
-$$\text{Entri per tabel} = \frac{4096\text{ bytes}}{8\text{ bytes/entri}} = 512 = 2^9 \menyiratkan 9\text{ bit indeks per level}$$
-Empat tingkat menggunakan $4 \kali 9 = 36$ bit, ditambah $12$ bit untuk offset halaman 4 KB ($2^{12} = 4096$), dengan total $36 + 12 = 48$ bit:
+$$\text{Entri per tabel} = \frac{4096\text{ bytes}}{8\text{ bytes/entri}} = 512 = 2^9 \implies 9\text{ bit indeks per level}$$
+Empat tingkat menggunakan $4 \times 9 = 36$ bit, ditambah $12$ bit untuk offset halaman 4 KB ($2^{12} = 4096$), dengan total $36 + 12 = 48$ bit:
 
 ```text
 64-bit Virtual Address (48-bit Canonical, 4 KB Page):

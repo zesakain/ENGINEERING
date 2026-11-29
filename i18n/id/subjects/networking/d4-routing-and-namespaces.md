@@ -492,7 +492,7 @@ sudo nmcli con mod enp2s0 +ipv4.routing-rules "priority 100 from 198.51.100.10/3
    ```
 10. **Skenario Kegagalan (Injeksi Kesalahan — Rute Kembali Hilang + Penerusan Dinonaktifkan):**
     - Nonaktifkan penerusan pada `ns-r1`: `sudo ip netns exec ns-r1 sysctl -w net.ipv4.ip_forward=0`.
-    - Jalankan `ping -c 2 10.2.0.20` dari `ns-host` $\hingga$100% paket hilang.
+    - Jalankan `ping -c 2 10.2.0.20` dari `ns-host` $\to$100% paket hilang.
     - Aktifkan kembali `ip_forward=1`, lalu hapus rute default `ns-dst` (`sudo ip -n ns-dst route del default`). Pemberitahuan `tcpdump -ni v2` di `ns-dst` menunjukkan Permintaan Gema tiba, tetapi tidak ada Balasan Gema yang keluar!
 11. **Panduan Mengatasi Masalah Sistematis:**
     - Capture pada `r1a` dan `r1b` secara bersamaan: jika paket masuk ke `r1a` dan tidak pernah keluar dari `r1b`, centang `ip_forward` dan `rp_filter`. Jika mereka keluar dari `r1b` dan mencapai `v2` tanpa balasan, jalankan `ip -n ns-dst route get 10.1.0.10`.

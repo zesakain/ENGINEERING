@@ -79,7 +79,7 @@ NTP menukar 4 cap waktu per polling: $T_1$ (klien TX), $T_2$ (server RX), $T_3$ 
 - **Penundaan pulang pergi:** $\delta = (T_4 - T_1) - (T_3 - T_2)$
 - **Offset jam:** $\theta = \frac{(T_2 - T_1) + (T_3 - T_4)}{2}$
 
-Perhatikan bahwa NTP mengasumsikan **jalur jaringan simetris** (penundaan keluar $\kira-kira$ penundaan pengembalian). `chronyd` menerapkan regresi linier pada sampel terbaru untuk memperkirakan offset $\theta$ dan penyimpangan frekuensi osilator (ppm), lalu memanggil Linux `adjtimex(2)` untuk **mematikan** jam kernel dengan lancar (atau **melangkah** jika offset melebihi ambang batas `makestep`).
+Perhatikan bahwa NTP mengasumsikan **jalur jaringan simetris** (penundaan keluar $\approx$ penundaan pengembalian). `chronyd` menerapkan regresi linier pada sampel terbaru untuk memperkirakan offset $\theta$ dan penyimpangan frekuensi osilator (ppm), lalu memanggil Linux `adjtimex(2)` untuk **mematikan** jam kernel dengan lancar (atau **melangkah** jika offset melebihi ambang batas `makestep`).
 
 ---
 

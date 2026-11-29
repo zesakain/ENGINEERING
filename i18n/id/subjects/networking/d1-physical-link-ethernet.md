@@ -57,7 +57,7 @@ Sebelum IEEE 802.3 Ethernet mencapai dominasi, teknologi Lapisan 2 yang bersaing
 | **OUI** | Pengidentifikasi Unik Organisasi (24 bit teratas dari alamat MAC, ditetapkan oleh IEEE) |
 | **SFD** | Mulai Pembatas Bingkai (`0xAB` / `10101011` mengakhiri pembukaan Ethernet) |
 | **FCS** | Urutan Pemeriksaan Bingkai (trailer CRC 32-bit untuk deteksi kesalahan) |
-| **ARP** | Protokol Resolusi Alamat (RFC 826; memetakan IPv4 $\ke$ MAC) |
+| **ARP** | Protokol Resolusi Alamat (RFC 826; memetakan IPv4 $\to$ MAC) |
 | **NDP** | Neighbor Discovery Protocol (RFC 4861; pengganti IPv6 untuk ARP, menggunakan ICMPv6) |
 | **BPDU** | Unit Data Protokol Jembatan (bingkai kontrol dipertukarkan dengan sakelar yang menjalankan STP) |
 | **MTU** | Unit Transmisi Maksimum (ukuran muatan L3 maks dalam byte; 1500 untuk Ethernet standar) |
@@ -96,10 +96,10 @@ Sebelum IEEE 802.3 Ethernet mencapai dominasi, teknologi Lapisan 2 yang bersaing
 | Standar | Media | Kode Baris | Bit/Simbol | Efisiensi Pengkodean | Baud / Jangkauan Efektif |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **10BASE-T** | UTP Cat3/5 | Manchester | 1 bit / 2 setengah periode | **50,0%** | 20 MBaud, 100 m |
-| **100BASE-TX** | UTP Cat5 | 4B/5B + MLT-3 | 4 bit data $\hingga$ 5 bit baris | **80,0%** | 125 MBaud, 100 m |
-| **1000BASE-X** | Serat (SX/LX) | 8B/10B | 8 bit data $\hingga$ 10 bit baris | **80,0%** | 1,25 GBaud, 550 m / 10 km |
+| **100BASE-TX** | UTP Cat5 | 4B/5B + MLT-3 | 4 bit data $\to$ 5 bit baris | **80,0%** | 125 MBaud, 100 m |
+| **1000BASE-X** | Serat (SX/LX) | 8B/10B | 8 bit data $\to$ 10 bit baris | **80,0%** | 1,25 GBaud, 550 m / 10 km |
 | **1000BASE-T** | Cat5e/6 UTP | 4D-PAM5 (4 pasang) | 2 bit/pasangan/baud (8 bit/baud) | **~100%** (FEC) | 125 MBaud $\times$ 4 pasang, 100 m |
-| **10GBASE-R / 25G** | SMF/MMF/DAC | 64B/66B + pengacak | 64 bit data $\hingga$ 66 bit baris | **96,97%** ($64/66$) | 10.3125 GBaud (10G), 300 m–40 km |
+| **10GBASE-R / 25G** | SMF/MMF/DAC | 64B/66B + pengacak | 64 bit data $\to$ 66 bit baris | **96,97%** ($64/66$) | 10.3125 GBaud (10G), 300 m–40 km |
 | **100G/400GBASE** | SMF/MMF/DAC | PAM4 + KP4 FEC | 2 bit/simbol (4 level tegangan) | **200%** kepadatan simbol | Menggandakan throughput tanpa menggandakan baud |
 
 - **Tembaga (Twisted Pair — UTP/STP):** Cat5e/Cat6/Cat6a/Cat8 menggunakan RJ45 (8P8C). Pensinyalan diferensial (kabel `+` dan `-` dipilin menjadi satu) memastikan EMI eksternal memengaruhi kedua kabel secara merata dan dibatalkan pada penerima.
@@ -460,7 +460,7 @@ network:
 ### Perbandingan Formal Bahasa Konfigurasi Antarmuka Linux
 | Fitur | Debian `ifupdown` (`/etc/network/interfaces`) | Ubuntu `Netplan` (`/etc/netplan/*.yaml`) | RHEL `NetworkManager` (`/etc/NetworkManager/system-connections/*.nmconnection`) |
 | :--- | :--- | :--- | :--- |
-| **Parser & Muat Ulang** | `ifup`/`ifdown` (`ifreload` jika `ifupdown2`) | `netplan generate` $\ke$ `systemd-networkd` / `NM` | Daemon `NetworkManager` (`nmcli con reload`) |
+| **Parser & Muat Ulang** | `ifup`/`ifdown` (`ifreload` jika `ifupdown2`) | `netplan generate` $\to$ `systemd-networkd` / `NM` | Daemon `NetworkManager` (`nmcli con reload`) |
 | **Sintaks** | Bait berorientasi baris, komentar baris `#` | YAML ketat (hanya spasi, komentar `: `, `#`) | File kunci INI (komentar `[section]`, `key=value`, `#`) |
 | **Diutamakan** | File utama + `source /etc/network/interfaces.d/*` | Penggabungan leksikografis di `/etc/netplan/*.yaml` | Kemenangan `autoconnect-priority` tertinggi per perangkat |
 | **Validasi** | `ifup --no-act` | `netplan try` (pengembalian otomatis 120 detik) / `netplan generate` | `nmcli connection verify` |

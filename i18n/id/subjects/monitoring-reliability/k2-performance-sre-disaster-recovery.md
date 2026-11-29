@@ -40,7 +40,7 @@ Tanpa rekayasa kinerja dan keandalan yang terstruktur:
 - **SLI (Indikator Tingkat Layanan):** Ukuran kuantitatif perilaku layanan (misalnya, rasio respons HTTP 2xx terhadap total permintaan yang valid).
 - **SLO (Tujuan Tingkat Layanan):** Ambang batas keandalan target untuk SLI selama jangka waktu bergulir (misalnya, `99.9%` selama 30 hari).
 - **SLA (Perjanjian Tingkat Layanan):** Kontrak hukum/komersial dengan sanksi finansial jika SLO (biasanya lebih longgar dibandingkan SLO internal) dilanggar.
-- **Anggaran Kesalahan:** $1 - \text{SLO}$ (misalnya $0,1\%$ dalam 30 hari $\kira-kira 43,2\text{ menit}$ dari ketidaktersediaan yang diizinkan).
+- **Anggaran Kesalahan:** $1 - \text{SLO}$ (misalnya $0,1\%$ dalam 30 hari $\approx 43,2\text{ menit}$ dari ketidaktersediaan yang diizinkan).
 - **RTO (Tujuan Waktu Pemulihan):** Durasi maksimum pemadaman yang dapat ditoleransi sebelum pemulihan layanan selesai.
 - **RPO (Recovery Point Objective):** Kehilangan data maksimum yang dapat ditoleransi diukur dalam waktu (misalnya, 5 menit transaksi).
 - **Split-Brain:** Status kegagalan saat dua node yang dipartisi meyakini bahwa mereka adalah satu-satunya penulis utama/aktif, sehingga menyebabkan kerusakan data yang berbeda.
@@ -70,7 +70,7 @@ $$W = \frac{1}{\mu - \lambda} = \frac{S}{1 - \rho}$$
 - Pada $\rho = 0,80$ (80% sibuk): $W = \frac{S}{1 - 0,80} = 5S$.
 - Pada $\rho = 0,95$ (95% sibuk): $W = \frac{S}{1 - 0,95} = 20S$ (antrian meledak tanpa gejala sebagai $\rho \to 1$).
 
-*Contoh Kapasitas Kerja:* Misalkan database menangani $\lambda = 400\text{ req/s}$ di $N = 2$ replika ($200\text{ req/s}$ masing-masing), dan setiap replika memiliki $\mu = 400\text{ req/s}$ ($\rho = 0,50$). Jika satu replika gagal, yang selamat menyerap semua $400\text{ req/s}$ ($\rho = 1.0 \menyiratkan W \hingga \infty$, pemadaman total). **N+1 / N+2 redundansi** memastikan bahwa kehilangan sebuah node akan membuat node tetap bertahan di bawah $\rho \le 0,75$.
+*Contoh Kapasitas Kerja:* Misalkan database menangani $\lambda = 400\text{ req/s}$ di $N = 2$ replika ($200\text{ req/s}$ masing-masing), dan setiap replika memiliki $\mu = 400\text{ req/s}$ ($\rho = 0,50$). Jika satu replika gagal, yang selamat menyerap semua $400\text{ req/s}$ ($\rho = 1.0 \implies W \to \infty$, pemadaman total). **N+1 / N+2 redundansi** memastikan bahwa kehilangan sebuah node akan membuat node tetap bertahan di bawah $\rho \le 0,75$.
 
 ### SLI, SLO, Ketersediaan Gabungan, dan Anggaran Kesalahan
 $$\text{SLI}_{\text{availability}} = \frac{\text{Acara Bagus}}{\text{Acara yang Valid}} \times 100\%$$
@@ -78,8 +78,8 @@ Jika $\text{SLO} = 99,9\%$ selama 30 hari ($43{,}200$ menit), **Anggaran Kesalah
 
 **Matematika Ketersediaan Komposit:**
 - **Ketergantungan Serial** ($k$ layanan yang diperlukan di jalur kritis):
-  $$A_{\teks{serial}} = \prod_{i=1}^{k} A_i$$
-  Jika alur pembayaran bergantung pada 3 layanan serial yang masing-masing seharga $99,9\%$ ($0,999$), ketersediaan total adalah $0,999^3 \kira-kira 99,7\%$—sudah melanggar SLO produk $99,9\%$!
+  $$A_{\text{serial}} = \prod_{i=1}^{k} A_i$$
+  Jika alur pembayaran bergantung pada 3 layanan serial yang masing-masing seharga $99,9\%$ ($0,999$), ketersediaan total adalah $0,999^3 \approx 99,7\%$—sudah melanggar SLO produk $99,9\%$!
 - **Redundansi Paralel** ($k$ replika aktif-aktif independen):
   $$A_{\text{paralel}} = 1 - \prod_{i=1}^{k} (1 - A_i)$$
   Dua jalur independen $99,9\%$ ($0,001$ kegagalan) menghasilkan $1 - 0,001^2 = 99,9999\%$ ("enam sembilan")—asalkan keduanya berbagi **tidak ada kegagalan mode umum** (AZ yang sama, daya yang sama, dorongan konfigurasi buruk yang sama).
@@ -140,7 +140,7 @@ Agregasi (jumlah, `hist()`, `lhist()`) terjadi di dalam **peta eBPF** di ruang k
 ### VRRP & Waktu Failover yang Tetap
 Keepalived membuka soket mentah untuk Protokol IP `112` (VRRP) yang menargetkan multicast `224.0.0.18` (IPv4) atau `ff02::12` (IPv6). `MASTER` mengirimkan iklan setiap `advert_int` detik (misalnya, `1s`). Transisi `BACKUP` ke `MASTER` setelah kehilangan iklan $3$ ditambah waktu miring yang bergantung pada prioritas:
 $$\text{Master\_Down\_Interval} = 3 \times \text{advert\_int} + \text{skew\_time}, \quad \text{skew\_time} = \frac{256 - \text{priority}}{256} \times \text{advert\_int}$$
-Untuk `advert_int = 1s` dan `priority = 100`: $\text{Master\_Down\_Interval} = 3 + \frac{156}{256} \kira-kira 3,61\text{ detik}$. Setelah promosi, Keepalived menambahkan VIP melalui Netlink dan menyiarkan frame **Gratuitous ARP (GARP)** untuk memperbarui tabel MAC switch L2 upstream.
+Untuk `advert_int = 1s` dan `priority = 100`: $\text{Master\_Down\_Interval} = 3 + \frac{156}{256} \approx 3,61\text{ detik}$. Setelah promosi, Keepalived menambahkan VIP melalui Netlink dan menyiarkan frame **Gratuitous ARP (GARP)** untuk memperbarui tabel MAC switch L2 upstream.
 
 ---
 
