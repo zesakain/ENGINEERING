@@ -67,6 +67,7 @@ NAV_TRANSLATIONS = {
     "Subject Status & QA Tracker": "Status Pelajaran & Pelacak QA",
     "Translation Workflow": "Alur Kerja Penerjemahan",
     "Translation Audit": "Audit Terjemahan",
+    "Soulful Transformation Ledger": "Buku Besar Transformasi Pembelajaran",
 
     # Subjects Subdomains & Lessons
     "A. Computer Science & Systems": "A. Ilmu Komputer & Sistem",

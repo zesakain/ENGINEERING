@@ -1,7 +1,7 @@
 ---
 i18n:
   source: README.md
-  source_hash: ad7ca51e3e65
+  source_hash: cdd18324d5d0
   status: translated
 ---
 
@@ -45,6 +45,50 @@ Jika Anda belum pernah memakai Linux, belum pernah membuka terminal, atau ingin 
 - [Assessment Framework](curriculum/assessment-framework.md)
 
 ---
+
+## AI & HUMAN CONTRIBUTIONS
+
+## Human Direction
+
+**Director, Curriculum Vision & Engineering Decisions**
+
+Me.
+
+Bertanggung jawab atas:
+
+- Visi kurikulum dan filosofi edukasi.
+- Arah rekayasa (*engineering direction*) dan persyaratan teknis.
+- Standar pedagogis.
+- Keputusan arsitektur dan proyek.
+- Peninjauan, kritik, dan penerimaan akhir (*final acceptance*).
+
+## AI Planning & Orchestration
+
+**GPT-6 (OpenAI)**
+Perencanaan, arsitektur kurikulum, desain pedagogis, penalaran teknis, dekomposisi tugas, dan orkestrasi agen.
+
+## AI Engineering Agents
+
+**Anthropic**
+
+- Claude Sonnet 5.5
+- Claude Opus 5.5
+
+**Google**
+
+- Gemini 4 Hydrogen
+- Gemini 3.8 Flash
+
+Tanggung jawab dapat mencakup:
+
+- Pengembangan kurikulum.
+- Riset teknis dan peninjauan.
+- Penulisan dokumentasi.
+- Penerjemahan dan kesetaraan dwibahasa (*bilingual parity*).
+- Peninjauan kode dan konfigurasi.
+- Jaminan kualitas (*quality assurance*).
+- Bantuan build dan deployment.
+
 
 ## Status Proyek & Roadmap Workstream
 

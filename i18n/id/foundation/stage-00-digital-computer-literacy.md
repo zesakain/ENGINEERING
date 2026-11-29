@@ -1,384 +1,261 @@
 ---
 i18n:
-  source: foundation/stage-00-digital-computer-literacy.md
-  source_hash: 94df718c3271
-  status: translated
+  source_hash: 6c0a1a6a6ea1
 ---
 
 # Tahap 0: Literasi Digital dan Komputer
+## Perjalanan Manusia dari Jari Menuju Silikon
 
-**Prasyarat**: Tidak ada. Diasumsikan tidak ada pengetahuan teknis sebelumnya.  
-**Sasaran**: Memahami apa sebenarnya komputer, cara kerja file dan folder, cara membuka dan menggunakan terminal dengan aman, cara membuat dan mengedit file teks biasa dengan `nano`, dan cara melindungi diri Anda secara digital.  
+**Prasyarat**: Tidak ada. Tidak diasumsikan memiliki pengetahuan teknis sebelumnya.  
+**Tujuan**: Menemukan apa sebenarnya komputer itu, menjelajahi silsilah historis berkas dan sistem operasi, bercakap-cakap dengan mesin melalui terminal, menyunting teks polos menggunakan `nano`, dan menumbuhkan kebiasaan keselamatan digital yang mendasar.  
 **Tahap Berikutnya**: [Tahap 1: Fondasi Komputasi](stage-01-computing-foundations.md) · **Referensi**: [Glosarium Teknis Progresif](progressive-glossary.md)
 
 ---
 
-## Cara Membaca Tahap Ini
+## 1. Kebutuhan Manusia untuk Menghitung: Mengapa Mesin Ini Ada
 
-Setiap topik utama dalam tahap ini mengikuti **14 Langkah Urutan Pengajaran Ramah Pemula**. Jangan terburu-buru melewati langkah-langkah awal—langkah-langkah ini membangun gambaran mental yang membuat segalanya menjadi jelas di kemudian hari.
+Sebelum kita menyentuh papan ketik atau menatap layar kaca, kita harus mengajukan pertanyaan yang jujur: **Mengapa manusia menciptakan komputer sejak awal?**
+
+Selama ribuan tahun, berhitung adalah pekerjaan fisik yang lambat dan melelahkan. Jika seorang pedagang kuno ingin mencatat karung gandum, mereka menghitung dengan jari tangan. Ketika jumlahnya melampaui sepuluh jari, mereka menggeser kerikil di atas alur tanah liat—alat yang oleh bangsa Romawi disebut *abakus* (berasal dari bahasa Latin *calculus*, yang berarti batu kerikil kecil untuk berhitung, asal kata modern kita *kalkulasi*).
+
+Menjelang abad ke-18 dan ke-19, peradaban manusia sangat bergantung pada buku-buku tebal berisi angka: tabel logaritma, peta astronomi bagi kapten kapal yang mengarungi samudra lepas, dan tabel lintasan artileri bagi tentara. Menghasilkan buku-buku ini membutuhkan kelompok pekerja manusia yang jabatan profesinya secara resmi disebut **"komputer"** (*computer*).
+
+Komputer pada masa itu bukanlah benda di atas meja; komputer adalah manusia yang duduk di ruangan dingin beralaskan tinta dan perkamen, menambah dan mengurang selama dua belas jam sehari.
+
+Karena manusia bisa lelah, teralihkan, dan bosan, para komputer manusia ini kerap berbuat salah. Dalam navigasi maritim, satu angka yang salah cetak dalam tabel jarak bulan dapat menyebabkan nakhoda salah menghitung garis bujur dan menabrak karang karam di tengah malam. Pada tahun 1821, matematikawan Inggris Charles Babbage sedang memeriksa setumpuk tabel astronomi yang penuh kekeliruan fatal ketika ia berseru dengan putus asa kepada rekannya John Herschel:
+
+> *"Demi Tuhan, aku berharap perhitungan-perhitungan ini dapat dikerjakan dengan tenaga uap!"*
+
+Babbage menghabiskan sisa hidupnya merancang mesin roda gigi mekanis raksasa—*Difference Engine* dan *Analytical Engine*—berusaha menggantikan aritmatika manusia yang rentan salah dengan kepastian roda gigi dan tuas logam.
+
+Komputer yang Anda gunakan saat ini adalah keturunan intelektual langsung dari kebutuhan mendesak tersebut: **membangun instrumen fisik yang menjalankan aturan logika presisi tanpa kelelahan, tanpa distorsi, dan tanpa kesalahan manusia.**
 
 ---
 
-## Unit 0.1: Apa Itu Komputer? (Perangkat Keras, Perangkat Lunak, dan IPOS)
+## 2. Bahasa yang Hidup: Etimologi dan Genealogi Teknologis
 
-### 1. Masalah yang Dikenal
-Bayangkan Anda sedang membuat kue dari sebuah resep. Anda memerlukan bahan-bahan (tepung, telur), dapur dengan peralatannya (mangkuk, oven), instruksi tertulis (resep), meja untuk mencampur bahan-bahan, dan dapur untuk menyimpan bahan-bahan sisa. Jika Anda hanya punya resep dan tidak punya oven, tidak ada yang bisa dipanggang. Jika Anda memiliki oven dan tidak memiliki resep, Anda tidak tahu berapa suhu yang harus disetel.
+Setiap kata dalam dunia komputasi membawa memori tentang bagaimana manusia memecahkan masalah fisik. Ketika kita mempelajari dari mana nama-nama ini berasal, komputasi berhenti terasa seperti sihir yang rumit dan mulai masuk akal secara intuitif.
 
-### 2. Mengapa Dibutuhkan
-Orang sering memperlakukan komputer seperti kotak hitam ajaib: Anda menekan tombol dan sesuatu muncul di layar. Ketika terjadi kesalahan—program terhenti, file hilang, atau komputer melambat—Anda tidak dapat memperbaikinya jika Anda tidak mengetahui bagian mana yang merupakan "dapur" (bagian fisik) dan bagian mana yang merupakan "resep" (instruksi).
+### Digital: Sepuluh Jari Tangan
+Kata **digital** berasal dari bahasa Latin **_digitus_**, yang berarti "jari tangan" atau "jari kaki." Karena manusia memiliki sepuluh jari, nenek moyang kita berhitung dalam kelompok sepuluh. Yang lebih mendasar, berhitung dengan jari bersifat *diskret*: Anda dapat mengangkat tiga jari atau empat jari, tetapi Anda tidak dapat mengangkat tiga setengah jari fisik.
 
-### 3. Bahasa Biasa
-Komputer adalah mesin yang mengikuti petunjuk langkah demi langkah untuk mengambil informasi, mengerjakannya, menampilkan atau mengirimkan hasilnya, dan menyimpannya untuk nanti.
+Sistem **digital** adalah sistem yang merepresentasikan informasi menggunakan langkah-langkah yang terpisah, nyata, dan dapat dihitung (seperti angka atau sakelar), berbeda dengan sistem **analog**, yang merepresentasikan informasi sebagai gelombang fisik yang mulus dan berkesinambungan (seperti air raksa yang memuai pada termometer, atau jarum yang menggetarkan piringan hitam).
 
-- **Bagian fisik yang dapat Anda sentuh** (layar, keyboard, chip di dalam casing) adalah **perangkat keras**.
-- **Instruksi tertulis** yang memberi tahu bagian fisik apa yang harus dilakukan (browser web, kalkulator, sistem operasi) adalah **perangkat lunak**.
+### Hardware dan Software: Pandai Besi dan Sang Hantu
+Selama berabad-abad dalam bahasa Inggris, **hardware** hanya memiliki satu arti: barang-barang logam fisik yang dijual oleh pandai besi—panci besi berat, tapal kuda, gembok, engsel, dan paku baja. Ketika para insinyur membangun kalkulator elektronik raksasa pertama pada tahun 1940-an, yang dipenuhi bermil-mil kawat tembaga, sasis baja berat, dan tabung vakum yang menyala panas, mereka secara alami menyebut benda-benda fisik yang tak dapat dipindahkan ini sebagai "hardware" (perangkat keras).
 
-### 4. Istilah Teknis
-- **Perangkat Keras**: Komponen fisik elektronik dan mekanik sistem komputer.
-- **Perangkat Lunak**: Program dan data komputer—urutan instruksi yang disimpan secara elektronik yang memberi tahu perangkat keras cara mengoperasikannya.
-- **Siklus IPOS (Input → Pemrosesan → Output → Penyimpanan)**: Empat fungsi dasar yang dilakukan setiap komputer.
+Pada tahun 1958, pakar statistik Amerika John Tukey menerbitkan tulisan dalam *American Mathematical Monthly* yang memunculkan pelesetan yang disengaja: **software** (perangkat lunak). Jika mesin besi yang berat itu *hard* (keras), maka instruksi tak kasatmata yang dapat diubah-ubah dan memberi tahu mesin apa yang harus dilakukan adalah *soft* (lunak). Anda tidak bisa menjatuhkan software ke kaki Anda hingga jari Anda patah. Anda dapat menulis ulang software dalam satu detik tanpa perlu menyalakan tungku pandai besi.
 
-### 5. Hubungan
-Perangkat keras dan perangkat lunak tidak dapat bekerja tanpa satu sama lain:
-- **Perangkat Lunak** memberikan perintah.
-- **Perangkat Keras** menjalankan perintah tersebut menggunakan listrik.
-- Bersama-sama, mereka menjalankan **siklus IPOS** secara terus menerus.
+Hardware adalah orkestra fisik; software adalah lembaran partitur musik yang ditulis di atas kertas. Alat musik tidak bersuara tanpa partitur; partitur hanyalah tinta bisu tanpa alat musik.
+
+### Siklus IPOS: Pola Universal Komputasi
+Setiap komputer yang pernah dibangun—mulai dari alat tenun Jacquard tahun 1804 yang membaca kartu kayu berlubang, hingga ENIAC tahun 1945 seukuran ruangan yang menghitung kurva peluru, hingga ponsel pintar di saku Anda, hingga server bernilai miliaran rupiah di pusat data cloud—menjalankan empat tindakan mendasar dalam siklus yang tak pernah putus:
 
 ```mermaid
 flowchart LR
-    I["Input (Keyboard, Mouse, Mic)"] --> P["Processing (CPU)"]
-    P --> O["Output (Screen, Speakers, Printer)"]
-    P <--> S["Storage (SSD / Hard Drive / USB)"]
+    I["1. Input<br/>(Sensors, Keys, Network Packets)"] --> P["2. Processing<br/>(CPU executing instructions)"]
+    P --> O["3. Output<br/>(Pixels, Sound, Motors, Network)"]
+    P <--> S["4. Storage<br/>(Flash Memory, Disks, Tapes)"]
+
+    style I fill:#171C24,stroke:#6366F1,stroke-width:2px,color:#E6EAF0
+    style P fill:#171C24,stroke:#10B981,stroke-width:2px,color:#E6EAF0
+    style O fill:#171C24,stroke:#6366F1,stroke-width:2px,color:#E6EAF0
+    style S fill:#171C24,stroke:#F59E0B,stroke-width:2px,color:#E6EAF0
 ```
 
-
-### 6. Mekanisme
-1. **Input**: Anda menekan tombol atau mengklik mouse. Sinyal listrik masuk ke komputer.
-2. **Pemrosesan**: **CPU** (Central Processing Unit—kalkulator utama komputer) membaca instruksi perangkat lunak aktif dan memproses masukan Anda.
-3. **Output**: Hasilnya dikirim ke perangkat output—misalnya, piksel menyala di monitor Anda.
-4. **Penyimpanan**: Jika Anda memilih untuk menyimpan pekerjaan Anda, pekerjaan tersebut akan ditulis ke drive penyimpanan (seperti SSD atau hard drive) sehingga tetap bertahan meskipun daya dimatikan.
-
-### 7. Contoh Konkret
-Anda membuka aplikasi kalkulator, ketik `2 + 2`, dan tekan `Enter`:
-- **Input**: Menekan `2`, `+`, `2`, dan `Enter` pada keyboard.
-- **Pemrosesan**: CPU menjalankan instruksi penambahan perangkat lunak kalkulator.
-- **Output**: Monitor menampilkan `4`.
-- **Penyimpanan**: Jika Anda menyalin `4` ke dalam catatan dan menyimpannya, catatan tersebut akan disimpan di drive Anda.
-
-### 8. Demonstrasi
-Lihatlah komputer atau ponsel yang Anda gunakan saat ini dan kenali keempat bagian secara fisik:
-- **Input**: Keyboard, trackpad/mouse, layar sentuh, mikrofon.
-- **Memproses**: Di dalam casing laptop/desktop (Anda tidak dapat melihat CPU secara langsung tanpa membuka casing).
-- **Output**: Monitor/layar, speaker/headphone.
-- **Penyimpanan**: SSD/drive internal (dan flash drive USB apa pun yang terpasang).
-
-### 9. Jelaskan Setiap Bagiannya
-- **CPU**: "Otak" yang hanya mengerjakan matematika dan logika sederhana, sangat cepat (miliaran kali per detik).
-- **Memori (RAM)** vs. **Penyimpanan (SSD/HDD)**: Bayangkan **RAM** sebagai meja dapur Anda (ruang kerja sementara yang cepat—dikosongkan saat Anda mematikan komputer) dan **Penyimpanan** sebagai dapur Anda (menyimpan barang-barang meskipun listrik dimatikan). Kami akan mempelajarinya secara mendalam di [Tahap 1](stage-01-computing-foundations.md).
-
-### 10. Eksperimen
-Cabut mouse Anda (atau matikan trackpad Anda untuk sementara) dan perhatikan bahwa komputer masih berjalan, namun **Input** terbatas pada keyboard. Pasang kembali. Sekarang matikan monitor Anda (atau redupkan kecerahan layar ke nol)—komputer masih **Memproses**, meskipun **Output** tidak terlihat.
-
-### 11. Kesalahan Umum
-- **Kesalahan**: Menyebut monitor sebagai "komputer".  
-  **Koreksi**: Di desktop, monitor hanyalah layar **Output**. Komputer sebenarnya adalah tower/kotak yang berisi CPU, RAM, dan penyimpanan.
-- **Kesalahan**: Membingungkan "internet" dengan "komputer".  
-  **Koreksi**: Komputer Anda dapat menjalankan perangkat lunak dan membuka file tersimpan tanpa koneksi internet sama sekali.
-
-### 12. Verifikasi
-Tanyakan pada diri Anda: *Jika saya mencabut kabel listrik sebelum menyimpan dokumen, mengapa dokumen tersebut hilang?*  
-Karena hanya berada di ruang kerja sementara (RAM) dan belum ditulis ke **Penyimpanan** permanen.
-
-### 13. Aplikasi Kompleks
-Setiap server besar di pusat data—yang menjalankan situs web, email, atau penyimpanan cloud—masih mengikuti siklus IPOS yang sama. "Input"-nya berasal dari kabel jaringan, bukan dari keyboard, dan "Output"-nya keluar melalui kabel jaringan.
-
-### 14. Pemeriksaan Penguasaan
-1. Berikan dua contoh perangkat keras dan dua contoh perangkat lunak.
-2. Telusuri apa yang terjadi dalam siklus IPOS saat Anda mengetik pesan dan mengirimkannya.
-3. Mengapa perangkat lunak memerlukan perangkat keras, dan mengapa perangkat keras memerlukan perangkat lunak?
+1. **Input (Masukan)**: Mesin menerima rangsangan dari dunia luar. Tegangan listrik berubah ketika Anda menekan tombol, foton mengenai sensor kamera, atau gelombang elektromagnetik menyentuh antena.
+2. **Processing (Pemrosesan)**: Prosesor pusat memanipulasi sinyal listrik tersebut sesuai dengan rangkaian aturan logika yang ketat.
+3. **Output (Keluaran)**: Prosesor menghasilkan dampak yang dapat diamati di dunia fisik. Ia menyalakan sub-piksel pada layar, menggetarkan kerucut speaker, atau memancarkan pulsa listrik melalui kabel tembaga.
+4. **Storage (Penyimpanan)**: Karena listrik bersifat fana dan ruang kerja sementara (RAM) langsung kosong saat daya terputus, mesin menuliskan pola ke media fisik yang bertahan dalam kegelapan (butiran magnetik atau muatan listrik yang terperangkap).
 
 ---
 
-## Unit 0.2: Aplikasi vs. Sistem Operasi, File, dan Direktori
+## 3. Lemari Arsip: Berkas, Direktori, dan Sistem Operasi
 
-### 1. Masalah yang Dikenal
-Misalkan Anda memiliki meja kantor fisik dengan ribuan kertas berserakan di mana-mana. Agar tetap teratur, masukkan dokumen terkait ke dalam **folder** (seperti "Kwitansi" dan "Pajak") dan letakkan folder tersebut di dalam **lemari arsip**. Selain itu, jika lima orang berbeda ingin menggunakan printer dan meja yang sama pada saat yang sama, Anda memerlukan **manajer kantor** untuk mengoordinasikan siapa yang mendapatkan printer terlebih dahulu sehingga kertas tidak tertukar.
+### Benang Pengikat Memori: Apa Itu Berkas (*File*)?
+Di Inggris dan Prancis abad pertengahan, juru tulis kerajaan harus mengelola ribuan petisi warga, tanda terima pajak, dan akta tanah. Agar lembaran kertas tidak terbang tertiup angin di aula batu yang dingin, juru tulis menusuk setiap perkamen dengan jarum besi dan merangkainya pada seutas benang panjang yang tergantung.
 
-### 2. Mengapa Dibutuhkan
-Komputer menyimpan ratusan ribu data (foto, dokumen, program). Tanpa sistem folder, mustahil menemukan apa pun. Dan tanpa "manajer kantor", dua aplikasi yang mencoba menggunakan layar atau speaker secara bersamaan akan saling bertabrakan.
+Dalam bahasa Latin, seutas benang disebut **_filum_**. Dari benang Latin inilah lahir kata Prancis Kuno *file*—yang secara harfiah berarti sebaris dokumen yang diikat pada seutas benang. Ketika juru tulis perlu memeriksa dokumen lama, mereka menariknya di sepanjang benang tersebut.
 
-### 3. Bahasa Biasa
-- **file** adalah wadah informasi bernama tunggal (foto, catatan teks, lagu, atau program).
-- **direktori** (biasa disebut **folder**) adalah wadah yang menampung file dan folder lainnya.
-- **Sistem Operasi (OS)** adalah perangkat lunak utama ("manajer kantor") yang mengontrol semua perangkat keras dan memungkinkan program lain berjalan dengan aman. Contoh: **Linux** (Ubuntu, Debian, Fedora), **Windows**, **macOS**.
-- **Aplikasi** (aplikasi) adalah program khusus yang Anda gunakan untuk melakukan tugas tertentu (browser web, editor teks, pemutar musik). Aplikasi berjalan *di atas* Sistem Operasi.
+Ketika ilmuwan komputer abad kedua puluh membutuhkan istilah untuk rangkaian bita diskret bernama yang disimpan pada pita magnetik atau piringan berputar, mereka mewarisi kata juru tulis kuno ini: **file** (dalam bahasa Indonesia dipadankan sebagai **berkas**).
 
-### 4. Istilah Teknis
-- **File**: Kumpulan byte bernama yang disimpan di sistem file.
-- **Direktori (Folder)**: Entri sistem file khusus yang memetakan nama yang dapat dibaca manusia ke file dan subdirektori, membentuk **pohon hierarki**.
-- **Sistem Operasi (OS)**: Perangkat lunak sistem yang mengelola sumber daya perangkat keras, menerapkan izin, dan menyediakan layanan umum untuk aplikasi.
-- **Ekstensi File**: Akhiran setelah titik terakhir pada nama file (misalnya, `.txt` di `notes.txt`), yang memberi petunjuk kepada manusia dan program jenis data apa yang ada di dalamnya.
+Berkas tidak lain adalah seutas pita bita yang diberi nama dan disimpan di media fisik.
 
-### 5. Hubungan
+### Map Manila: Direktori (*Directory*)
+Ketika tumpukan kertas bertambah menjadi ratusan ribu lembar, juru tulis meletakkan lembaran yang berhubungan ke dalam lipatan kertas manila tebal yang disebut **map** (*folder*), dan menyusun map-map tersebut secara sistematis di dalam lemari laci kayu yang disebut **lemari arsip** (*filing cabinet*).
 
-```
-+---------------------------------------------------+
-|   Applications (Browser, Text Editor, Terminal)   |
-+---------------------------------------------------+
-|   Operating System (Linux / Windows / macOS)      |
-+---------------------------------------------------+
-|   Hardware (CPU, RAM, SSD, Keyboard, Network)     |
-+---------------------------------------------------+
-```
+Dalam komputasi, kita sering menyebutnya **folder**, tetapi nama rekayasa resminya adalah **direktori** (*directory*, dari bahasa Latin *dirigere*, yang berarti "membimbing atau menata dalam jalur lurus").
 
+Direktori sebenarnya bukan kotak fisik; direktori adalah sebuah buku besar penunjuk—berkas khusus yang tugasnya hanya mencatat indeks nama dan menunjuk di mana letak fisik masing-masing berkas pada piringan penyimpanan.
 
-### 6. Mekanisme
-Saat Anda mengklik dua kali file atau meminta aplikasi untuk membuka `notes.txt`, aplikasi tersebut **tidak** langsung memutar disk atau membaca listrik mentah dari SSD. Sebaliknya, aplikasi meminta **Sistem Operasi**: *"Silakan temukan file bernama `notes.txt` di dalam direktori `Documents` dan berikan saya isinya."* OS memeriksa apakah file tersebut ada, memeriksa apakah Anda diizinkan untuk membacanya, mengambil data dari penyimpanan, dan memberikannya ke aplikasi.
+### Pohon Linux: Akar Tunggal Semesta (`/`)
+Dalam sistem Windows, ruang penyimpanan dibagi-bagi ke dalam huruf-huruf kandar yang terpisah mewakili partisi fisik: `C:\`, `D:\`, `E:\`.
 
-### 7. Contoh Konkret
-Lihatlah bagaimana folder-folder bersarang di dalam satu sama lain seperti pohon terbalik:
+Dalam tradisi Linux dan Unix, tidak ada huruf kandar (*drive letters*). Segala sesuatu di seluruh sistem berasal dari satu pohon terbalik yang agung, yang pangkalnya disebut **root** (akar), dilambangkan dengan sebuah garis miring tunggal: **`/`**.
 
 ```text
-/ (the root of the entire computer)
-└── home/
-    └── student/          <-- This is your "Home directory" (~)
-        ├── Desktop/
-        ├── Documents/
-        │   └── notes.txt
-        └── Downloads/
+/ (The Root of the Universe)
+├── bin/          (Essential binary executable tools)
+├── etc/          (Editable text configurations — the machine's control knobs)
+├── home/         (The personal rooms of the human users)
+│   └── student/  (Your personal sanctum, represented by the tilde: ~)
+│       ├── Desktop/
+│       ├── Documents/
+│       │   └── notes.txt
+│       └── Downloads/
+└── var/          (Variable data that changes constantly: logs, mail, spool)
 ```
 
-
-### 8. Demonstrasi
-Perhatikan simbol-simbol di pohon itu:
-- `/` (garis miring): Pada awalnya, `/` berarti **root**—folder tingkat atas yang berisi semua yang ada di sistem Linux. Di antara nama (seperti `home/student/Documents`), `/` bertindak sebagai **pemisah** yang menunjukkan satu folder berada di dalam folder lain.
-- `~` (tilde—garis bergelombang yang biasanya terdapat di sebelah tombol `1` pada keyboard Anda): Di Linux, `~` adalah nama panggilan singkat untuk **direktori home pribadi Anda** (misalnya, `/home/student`).
-
-### 9. Jelaskan Setiap Bagiannya
-- **Mengapa `/` dan bukan `\`?** Windows menggunakan garis miring terbalik (`\`) untuk folder (`C:\Users\student`), sedangkan Linux dan macOS menggunakan garis miring ke depan (`/`). Di akademi ini kami menggunakan `/` karena kami mempelajari standar Linux dan internet.
-- **Apa itu `.txt`?** Di `notes.txt`, `notes` adalah namanya, `.` (titik) memisahkan nama dari ekstensi, dan `txt` berarti **teks biasa** (hanya huruf, angka, dan tanda baca—tanpa font tebal, tanpa format tersembunyi).
-- **Apa itu Teks Biasa vs. Teks Kaya?** File Microsoft Word (`.docx`) adalah *teks kaya* (penuh dengan kode gaya tersembunyi). File `.txt` adalah *teks biasa*—setiap karakter di dalamnya dapat dibaca secara langsung. Insinyur sistem mengonfigurasi hampir semua hal menggunakan file **teks biasa**.
-
-### 10. Eksperimen
-Di komputer Anda saat ini (Windows, macOS, atau Linux), buka pengelola file grafis Anda (File Explorer / Finder / Files):
-1. Buat folder baru bernama `sea-practice` di dalam folder `Documents` Anda.
-2. Lihat bilah jalur di bagian atas jendela untuk melihat rangkaian folder yang mengarah ke `sea-practice`.
-
-### 11. Kesalahan Umum
-- **Kesalahan**: Menganggap folder "berisi" data sama seperti file.  
-  **Koreksi**: Folder hanyalah pengatur/daftar yang menunjuk ke file dan folder lain.
-- **Kesalahan**: Memberi spasi pada nama file saat bekerja dengan alat teknis (mis., `my notes.txt`).  
-  **Koreksi**: Dalam bidang teknik, gunakan tanda hubung atau garis bawah (`my-notes.txt` atau `my_notes.txt`). Spasi memerlukan kutipan tambahan di terminal.
-
-### 12. Verifikasi
-Periksa folder `Documents` Anda: Anda akan melihat `sea-practice` terdaftar di dalamnya, dan mengkliknya akan menampilkan folder kosong.
-
-### 13. Aplikasi Kompleks
-Nanti, saat Anda mengonfigurasi server web atau firewall Linux, Anda akan mengedit file teks biasa di dalam direktori sistem seperti `/etc/nginx/` atau `/etc/nftables.conf`. Memahami akar dan pohon folder `/` sekarang berarti Anda tidak akan pernah merasa tersesat di dalam `/etc/`.
-
-### 14. Pemeriksaan Penguasaan
-1. Apa perbedaan Sistem Operasi dan Aplikasi?
-2. Di Linux, apa yang dimaksud dengan `/` di awal jalur, dan apa yang dimaksud dengan `~`?
-3. Mengapa teknisi sistem menggunakan file teks biasa dan bukan dokumen Word untuk konfigurasi?
+- **`/` (Root / Akar)**: Pangkal dari semua jalur. Setiap kandar, diska lepas USB, folder jaringan, atau antarmuka kernel dipasang (*mounted*) di suatu tempat sebagai cabang pada pohon tunggal ini.
+- **`~` (Tilde)**: Direktori beranda pribadi Anda. Pada papan ketik terminal Unix kuno (khususnya Lear Siegler ADM-3A tahun 1975), simbol `~` terletak persis pada tombol fisik yang sama dengan kata `HOME`. Para pemrogram Unix menggunakan `~` sebagai singkatan yang ramah untuk direktori beranda mereka (`/home/username`), sebuah konvensi yang bertahan hingga hari ini.
+- **Teks Polos (*Plain Text*) vs. Teks Kaya (*Rich Text*)**: Dalam dunia rekayasa sistem, kita menghindari format `.docx` atau teks berformat untuk konfigurasi mesin. Dokumen Word dipenuhi kode biner tak kasatmata yang mengatur gaya, font, dan metadata tersembunyi. **Teks polos** (`.txt`, `.conf`, `.sh`, `.yml`) tidak berisi apa pun selain karakter murni. Jika Anda mengetik huruf `A`, tepat satu bita bernilai `A` yang ditulis ke media penyimpanan. Transparansi mutlak inilah yang membuat seluruh infrastruktur internet dunia dikonfigurasi menggunakan teks polos.
 
 ---
 
-## Unit 0.3: Keyboard, Desktop, Membuka Terminal, dan Mengedit Teks dengan `nano`
+## 4. Terminal: Bercakap-cakap dengan Shell
 
-### 1. Masalah yang Dikenal
-Mengklik ikon dengan mouse berfungsi dengan baik bila Anda ingin melakukan **satu** hal satu kali. Tapi bayangkan Anda perlu membuat 500 folder, memeriksa mengapa server berhenti bekerja, atau mengkonfigurasi mesin yang bahkan tidak memiliki layar yang terpasang. Mengklik tombol dengan mouse menjadi lambat, melelahkan, atau tidak mungkin.
+### Warisan Teletype
+Mengapa para insinyur sistem menghabiskan hari-hari mereka mengetik di jendela hitam berisi teks polos padahal antarmuka grafis (tetikus, layar sentuh, jendela berwarna) telah tersedia luas?
 
-### 2. Mengapa Dibutuhkan
-Untuk mengontrol komputer dengan presisi dan kecepatan—dan untuk mengelola server Linux dari jarak jauh—Anda perlu berbicara dengan komputer menggunakan **teks yang diketik** di **terminal**, dan Anda memerlukan **editor teks terminal** (`nano`) untuk menulis dan mengedit file tanpa memerlukan mouse.
+Jawabannya terletak pada sejarah dan presisi kendali. Pada tahun 1960-an, sebelum monitor komputer diciptakan, manusia berinteraksi dengan komputer utama (*mainframe*) melalui kabel telegraf listrik menggunakan mesin tik elektromekanis yang disebut **Teletype** (atau **TTY**). Anda menekan tombol pada mesin tik tersebut, pulsa listrik merambat di sepanjang kawat tembaga, dan komputer di ujung sana menggerakkan solenoida untuk menghantamkan huruf logam melalui pita tinta ke atas kertas gulung.
 
-### 3. Bahasa Biasa
-- **Terminal** adalah jendela tempat Anda mengetikkan perintah teks ke komputer, dan komputer mengetikkan jawaban teks kepada Anda.
-- **`nano`** adalah editor teks sederhana dan ramah bagi pemula yang berjalan *di dalam* jendela terminal. Ini memungkinkan Anda menulis dan menyimpan file teks biasa menggunakan pintasan keyboard.
+Perangkat fisik di ujung kawat telegraf itu disebut **terminal** (dari bahasa Latin *terminus*, yang berarti "titik akhir, tapal batas, atau ujung").
 
-### 4. Istilah Teknis
-- **Terminal Emulator**: Aplikasi grafis yang membuka jendela yang menyediakan antarmuka berbasis teks ke shell.
-- **Prompt**: Teks yang dicetak oleh shell menunggu perintah Anda (misalnya: `student@laptop:~$ `).
-- **Kunci Pengubah (`Ctrl`)**: Tombol yang ditekan sambil menekan tombol lain untuk memicu pintasan alih-alih mengetik huruf. Ditulis sebagai `Ctrl+O` atau `^O`.
+Hari ini, Anda tidak lagi memiliki mesin tik elektromekanis berlumuran oli di atas meja kerja. Anda memiliki program perangkat lunak yang mengemulasikan perilakunya di layar Anda—sebuah **terminal emulator**.
 
-### 5. Hubungan
-- **Lingkungan Desktop** Anda (layar grafis dengan ikon dan jendela) meluncurkan aplikasi **Terminal**.
-- Di dalam Terminal, Anda menjalankan perintah atau meluncurkan **`nano`** untuk mengedit **file teks biasa** yang disimpan di **direktori**.
+Terminal bukanlah peninggalan purba; terminal adalah cara paling ekspresif, dapat digabungkan (*composable*), dan paling presisi untuk memerintah sistem operasi. Dengan tetikus, Anda hanya bisa mengklik tombol yang telah diantisipasi oleh perancang antarmuka. Dengan perintah teks, Anda dapat menggabungkan ribuan alat perkakas khusus menjadi pipa pemrosesan data, mengotomatiskan tugas di sepuluh ribu server jarak jauh sekaligus, dan memeriksa kondisi internal kernel dengan kejelasan mikroskopis.
 
-### 6. Mekanisme
-Saat Anda menekan tombol di dalam terminal, terminal mengirimkan karakter tersebut ke program yang disebut **shell** (yang akan kita pelajari secara mendalam di [Tahap 2](stage-02-os-and-linux-entry.md)). Saat Anda menekan `Enter` (juga diberi label `Return` pada beberapa keyboard), Anda memberi tahu komputer: *"Saya sudah selesai mengetik baris ini—jalankan sekarang."*
-
-### 7. Contoh Konkret
-Berikut adalah tampilan terminal prompt Linux pada umumnya:
+### Anatomi Baris Perintah (*Prompt*)
+Ketika Anda membuka terminal, Anda disambut oleh sebaris teks yang disebut **prompt**:
 
 ```text
 student@ubuntu:~$ 
 ```
 
-
-Jangan terintimidasi oleh simbol-simbol itu! Setiap karakter memiliki arti sederhana:
-- `student` — **nama pengguna** Anda (siapa yang login).
-- `@` — Diucapkan "di". Pisahkan nama pengguna Anda dari nama komputer.
-- `ubuntu` — **nama host** (nama komputer ini).
-- `:` — Pemisah titik dua.
-- `~` — **direktori saat ini** (`~` berarti folder utama pribadi Anda).
-- `$` — Berarti Anda adalah **pengguna biasa** (bukan administrator yang maha kuasa, yang menunjukkan `#`).
-- Persegi panjang/garis yang berkedip setelah `$ ` adalah **kursor**, menunggu Anda mengetik.
-
-### 8. Demonstrasi: Terminal Pertama Anda & Sesi `nano`
-
-> [!CATATAN]
-> **Cara membuka terminal**:
-> - **Ubuntu / Debian Desktop**: Tekan `Ctrl+Alt+T`, atau buka menu Aplikasi dan cari **Terminal**.
-> - **macOS**: Tekan `Cmd+Space`, ketik `Terminal`, dan tekan `Enter`.
-> - **Windows**: Kami merekomendasikan menginstal Ubuntu di mesin virtual atau WSL2 seperti yang ditunjukkan di [Penyiapan Lingkungan Lab](../laboratories/environment/lab-environment-setup.md) atau [Progressive Labs](progressive-labs-levels-1-to-10.md).
-
-Mari ketik perintah pertama Anda dan buat file teks dengan `nano`:
-
-```bash
-pwd
-nano hello.txt
-```
-
-
-Di dalam `nano`, ketik:
+Baris ini bukanlah hiasan. Ini adalah shell yang memperkenalkan diri dan melaporkan kenyataan fisiknya:
 
 ```text
-Hello, Systems Engineering Academy!
-This is my first plain-text file.
+ student    @    ubuntu    :    ~    $
+ ───────   ───   ──────   ───  ───  ───
+    │       │       │      │    │    │
+    │       │       │      │    │    └── Privilege marker ($ = normal user, # = root administrator)
+    │       │       │      │    └─────── Current working directory (~ = /home/student)
+    │       │       │      └──────────── Colon delimiter
+    │       │       └─────────────────── Hostname (the network name of this computer)
+    │       └─────────────────────────── "At" separator
+    └─────────────────────────────────── Username (who you are in this session)
 ```
 
+Kotak atau garis berkedip di ujungnya adalah **kursor**, yang menunggu perintah Anda.
 
-Sekarang simpan dan keluar dari `nano`:
-1. Tekan **`Ctrl+O`** (tahan tombol `Ctrl`, ketuk `O`, lalu lepaskan keduanya). Perhatikan di bagian bawah `nano` ia bertanya: `File Name to Write: hello.txt`.
-2. Tekan **`Enter`** untuk mengonfirmasi nama file `hello.txt`.
-3. Tekan **`Ctrl+X`** untuk keluar dari `nano` dan kembali ke perintah terminal Anda.
+### Baris Perintah sebagai Dialek yang Hidup
+Sebuah perintah bukanlah mantra sihir yang harus dihafal membabi buta. Perintah adalah kalimat yang memiliki tata bahasa:
 
-Sekarang tampilkan file yang baru saja Anda buat:
+$$\text{executable}\quad\text{[opsi/flag]}\quad\text{[argumen]}$$
 
+Mari kita bedah tiga perkakas penting yang digunakan setiap pemula:
+
+#### 1. `pwd` — Di Mana Saya Berdiri?
+- **Executable**: `pwd` merupakan singkatan dari **Print Working Directory** (Cetak Direktori Kerja).
+- **Aksi**: Meminta kernel sistem operasi untuk melaporkan jalur persis direktori tempat proses shell Anda sedang berpijak saat ini.
+- **Keluaran**: `/home/student`
+
+#### 2. `nano` — Penyunting Teks Terminal yang Bersahabat
+Pada tahun 1989, Universitas Washington membuat program email bernama Pine, yang menyertakan penyunting teks sederhana bernama `pico` (dinamai dari awalan metrik $10^{-12}$). Karena `pico` bukanlah perangkat lunak sumber terbuka yang bebas, Chris Allegretta menulis pengganti gratisnya pada tahun 1999 dan menamainya `tip` ("TIP Isn't Pico"). Ia segera mengganti namanya menjadi **`nano`** (dari awalan SI $10^{-9}$, secara jenaka menunjukkan bahwa program ini seribu kali lebih besar daripada `pico`).
+
+Untuk menyunting atau membuat berkas:
 ```bash
-cat hello.txt
+nano journey.txt
 ```
+- **`nano`**: Program executable yang dijalankan.
+- **`journey.txt`**: Operan—nama berkas yang akan dibuka atau dibuat di direktori aktif Anda.
 
+Di dalam `nano`, perhatikan dua baris terbawah. Anda akan melihat simbol seperti:
+```text
+^O WriteOut     ^X Exit
+```
+Simbol tanda sisip **`^`** (*caret*) adalah notasi terminal untuk tombol **`Ctrl`** (*Control*):
+- **`Ctrl+O` (`^O`)**: "Write Out" (Tulis Keluar)—menginstruksikan `nano` untuk mengalirkan penyangga teks dari memori sementara ke penyimpanan fisik diska. Program meminta konfirmasi nama berkas; Anda menekan `Enter` untuk menyetujuinya.
+- **`Ctrl+X` (`^X`)**: "Exit" (Keluar)—menghentikan proses penyunting dan mengembalikan kendali terminal ke prompt shell Anda.
 
-### 9. Jelaskan Setiap Bagiannya
-Mari membedah setiap bagian yang baru saja Anda gunakan:
-- `pwd`: Singkatan dari **Direktori Kerja Cetak**. Ia menanyakan komputer: *"Di folder manakah saya berdiri saat ini?"* Menekan `Enter` akan menjalankannya.
-- `nano hello.txt`: Meluncurkan editor `nano` dan memerintahkannya untuk membuka (atau membuat, jika belum ada) file bernama `hello.txt` di folder Anda saat ini.
-- `^O` / `^X` di bagian bawah `nano`: Simbol tanda sisipan **`^`** berarti kunci **`Ctrl`**! Jadi `^O Write Out` artinya "Tekan `Ctrl+O` untuk menyimpan (menulis ke disk)." `^X Exit` berarti "Tekan `Ctrl+X` untuk menutup `nano`."
-- `Enter`: Mengonfirmasi pilihan Anda atau mengirimkan perintah.
-- `cat hello.txt`: `cat` (kependekan dari *concatenate*) membaca file `hello.txt` dan mencetak isinya ke layar terminal.
-
-### 10. Eksperimen
-1. Buka kembali `hello.txt` menggunakan `nano hello.txt`.
-2. Gunakan **tombol panah** (bukan mouse!) untuk memindahkan kursor ke akhir baris kedua.
-3. Tekan `Enter` untuk membuat baris baru, dan ketikkan nama Anda.
-4. Simpan dengan `Ctrl+O`, tekan `Enter`, dan keluar dengan `Ctrl+X`.
-5. Jalankan `cat hello.txt` untuk melihat teks terbaru Anda.
-
-### 11. Kesalahan Umum
-- **Kesalahan**: Mencoba mengklik dengan mouse di dalam `nano` untuk memindahkan kursor.  
-  **Koreksi**: Secara default, `nano` menggunakan **tombol panah keyboard** (`↑`, `↓`, `←`, `→`) untuk memindahkan kursor.
-- **Kesalahan**: Mengetik `Ctrl+S` di terminal lama dengan harapan dapat disimpan, dan terminal tampak terhenti!  
-  **Koreksi**: Di `nano`, simpanannya adalah **`Ctrl+O`**, bukan `Ctrl+S`. (Jika terminal Anda macet karena `Ctrl+S`, tekan `Ctrl+Q` untuk mencairkannya.)
-- **Kesalahan**: Menekan `Ctrl+O` dan lupa menekan `Enter` sesudahnya.  
-  **Koreksi**: `Ctrl+O` meminta Anda mengonfirmasi nama file. Anda harus menekan `Enter` untuk benar-benar menulis file.
-
-### 12. Verifikasi
-Jalankan:
-
+#### 3. `cat` — Penyambung Rantai Kuno
+Setelah Anda keluar dari `nano`, bagaimana cara membaca berkas Anda tanpa membuka penyunting interaktif?
 ```bash
-ls
-cat hello.txt
+cat journey.txt
 ```
-
-- `ls` (daftar) akan menampilkan `hello.txt` di output.
-- `cat hello.txt` harus mencetak ketiga baris yang Anda ketik, termasuk nama Anda.
-
-### 13. Aplikasi Kompleks
-Nanti di akademi ini, Anda akan menggunakan `nano` (atau `vim`) untuk mengedit file konfigurasi Linux yang sebenarnya—seperti pengaturan jaringan, zona DNS, dan aturan firewall—di server yang tidak memiliki desktop grafis sama sekali.
-
-### 14. Pemeriksaan Penguasaan
-1. Pada prompt `alice@server:~$`, apa arti dari `alice`, `server`, `~`, dan `$`?
-2. Apa arti `^` di bilah bantuan bawah `nano` (mis., `^X Exit`)?
-3. Tuliskan urutan kunci yang tepat untuk menyimpan file dan keluar dari `nano`.
+- **Executable**: `cat` adalah kependekan dari **concatenate** (dari bahasa Latin *concatenare*, "menyambungkan bersama seperti rantai").
+- **Tujuan bahasa**: Desain asli Unix-nya adalah mengambil beberapa berkas dan menyambungkannya ujung-ke-ujung (`cat file1 file2 > combined`). Ketika hanya diberi satu berkas, ia sekadar membaca aliran bita dan memancarkannya langsung ke layar terminal Anda.
 
 ---
 
-## Unit 0.4: Keamanan Digital Dasar
+## 5. Prinsip Pertama Keselamatan Digital
 
-### 1. Masalah yang Dikenal
-Di dunia fisik, Anda mengunci pintu depan, tidak memberikan kunci rumah kepada orang asing, dan tidak minum dari botol tak berlabel yang Anda temukan di trotoar. Di komputer, para pemula sering kali melakukan hal serupa secara digital—menggunakan `123456` sebagai kata sandi, mengeklik tautan tak dikenal, atau menempelkan perintah misterius dari situs web acak.
+Keamanan fisik di dunia nyata bertumpu pada penghalang fisik yang nyata: gerendel pintu berat, jeruji besi, dan pintu terkunci. Dalam sistem digital, segala sesuatu adalah listrik tak kasatmata dan izin perangkat lunak.
 
-### 2. Mengapa Dibutuhkan
-Satu klik yang ceroboh atau kata sandi yang lemah dapat membahayakan file Anda, mencuri akun Anda, atau menghancurkan sistem operasi Anda. Insinyur sistem harus membangun kebiasaan aman sejak Hari ke-1.
+Para insinyur harus menanamkan empat prinsip dasar ini sejak Hari Pertama:
 
-### 3. Bahasa Biasa
-Keamanan digital berarti melindungi akun Anda, file Anda, dan komputer Anda dengan:
-1. Menggunakan kata sandi yang kuat dan unik (atau pengelola kata sandi).
-2. Selalu memperbarui perangkat lunak sehingga lubang keamanan yang diketahui dapat diperbaiki.
-3. Menyimpan cadangan file-file penting.
-4. Jangan pernah menjalankan perintah atau program yang tidak Anda pahami dari sumber yang tidak terpercaya.
-
-### 4. Istilah Teknis
-- **Otentikasi**: Membuktikan siapa Anda (misalnya, dengan kata sandi atau kunci kriptografi).
-- **Patch / Update**: Rilis perangkat lunak yang memperbaiki bug dan kerentanan keamanan.
-- **Cadangan**: Salinan independen data Anda yang disimpan secara terpisah sehingga Anda dapat memulihkannya jika data asli terhapus atau rusak.
-- **Phishing**: Trik rekayasa sosial di mana penyerang menyamar sebagai orang atau situs web tepercaya untuk mencuri kredensial Anda.
-
-### 5. Hubungan
-Keamanan bukanlah sebuah alat tunggal—tetapi merupakan serangkaian kebiasaan yang menghubungkan **Identitas** (kata sandi), **Perangkat Lunak** (pembaruan), **Data** (cadangan), dan **Perilaku** (memverifikasi sebelum mengeksekusi).
-
-### 6. Mekanisme
-Penyerang jarang "meretas tembok" seperti di film. Kebanyakan kompromi terjadi karena:
-- Seseorang menggunakan kembali kata sandi yang lemah.
-- Seseorang menjalankan perangkat lunak usang dengan kelemahan yang diketahui publik.
-- Seseorang menipu pengguna agar menjalankan kode berbahaya atau mengetikkan kata sandinya di halaman palsu.
-
-### 7. Contoh Konkret
-- **Kata sandi lemah**: `password123` (ditebak dalam milidetik dengan alat otomatis).
-- **Frasa sandi yang kuat**: `correct-horse-battery-staple-94!` (panjang, acak, unik untuk satu akun).
-
-### 8. Demonstrasi
-Sebelum Anda menyalin-menempelkan perintah dari internet ke terminal Anda, berhentilah dan bacalah:
-- Apakah dimulai dengan `sudo` (kekuatan administrator)?
-- Apakah itu menghapus file (`rm`)?
-- Apakah mendownload dan langsung menjalankan script (`curl ... | bash`)?
-Jika Anda tidak dapat menjelaskan fungsi setiap bagian dari perintah, **jangan jalankan**.
-
-### 9. Jelaskan Setiap Bagiannya
-- **Mengapa pencadangan penting**: Perangkat keras gagal. SSD mati. Manusia membuat kesalahan ketik. Cadangan berarti kesalahan adalah ketidaknyamanan, bukan bencana.
-- **Mengapa pembaruan penting**: Perangkat lunak ditulis oleh manusia dan mengandung bug. Pembaruan keamanan menutup pintu yang sudah diketahui oleh penyerang untuk membukanya.
-
-### 10. Eksperimen
-Periksa kebiasaan kata sandi Anda saat ini: Apakah Anda menggunakan kembali kata sandi yang sama di beberapa situs web? Jika demikian, rencanakan untuk menggunakan pengelola kata sandi yang memiliki reputasi baik (seperti Bitwarden atau KeePassXC) sehingga setiap akun memiliki kata sandi unik.
-
-### 11. Kesalahan Umum
-- **Kesalahan**: Menyimpan file penting hanya di satu stik USB atau hanya di satu folder tanpa cadangan.  
-  **Koreksi**: Ikuti aturan **3-2-1** untuk data penting: 3 salinan, pada 2 media berbeda, dengan 1 salinan di luar lokasi.
-- **Kesalahan**: Mengetik kata sandi ketika munculan acak atau tautan email meminta Anda untuk "segera memverifikasi akun Anda".  
-  **Koreksi**: Navigasikan sendiri ke situs web resmi alih-alih mengeklik tautan email penting.
-
-### 12. Verifikasi
-Anda memiliki file teks biasa `hello.txt` yang dibuat dengan aman di direktori home Anda (`~`), dan Anda tahu untuk tidak menjalankan perintah yang tidak diketahui tanpa membedahnya terlebih dahulu.
-
-### 13. Aplikasi Kompleks
-Di [Domain J: Rekayasa Keamanan](../subjects/security/j1-security-architecture-hardening.md), kebiasaan keselamatan dasar ini ditingkatkan menjadi enterprise hardening, paling tidak hak istimewa, autentikasi kunci SSH, dan pencadangan otomatis.
-
-### 14. Pemeriksaan Penguasaan
-1. Mengapa Anda tidak boleh menyalin-menempelkan suatu perintah ke terminal Anda jika Anda tidak memahami fungsinya?
-2. Apa perbedaan antara kata sandi yang lemah dan kata sandi yang kuat?
-3. Mengapa pencadangan tetap diperlukan meskipun Anda memiliki komputer baru?
+1. **Autentikasi Adalah Bukti Identitas**: Kata *otentik* berasal dari bahasa Yunani *authentikos*, yang berarti "asli, sejati, sah." Kata sandi, kunci kriptografi, dan biometrik adalah mekanisme untuk membuktikan kepada sistem operasi bahwa manusia yang mengeluarkan perintah adalah pemilik akun yang sah.
+2. **Entropi Mengalahkan Kompleksitas**: Kata sandi seperti `Tr0ub4dor&3` pendek dan sulit diingat oleh manusia, namun sangat mudah ditebak oleh kartu grafis modern menggunakan kamus otomatis. Frasa sandi yang terdiri dari empat kata acak yang tidak berhubungan—seperti `correct-horse-battery-staple`—memiliki **entropi** (keacakan) yang tinggi, menjadikannya secara matematis mustahil dibobol secara paksa (*brute-force*) namun sangat mudah divisualisasikan oleh pikiran manusia.
+3. **Aturan 3-2-1 untuk Pelestarian Data**: Perangkat keras adalah materi fisik; materi fisik mengalami penuaan, kepanasan, dan kerusakan. Sel memori SSD pada akhirnya akan kehilangan muatannya; laptop pada akhirnya bisa jatuh atau terkena tumpahan air. Insinyur profesional tidak pernah mengandalkan keberuntungan. Mereka mematuhi **aturan cadangan 3-2-1**:
+   - **3** salinan total data penting,
+   - pada **2** jenis media fisik yang berbeda (misalnya diska NVMe lokal dan diska lepas USB eksternal atau NAS),
+   - dengan **1** salinan disimpan secara fisik di lokasi lain (*off-site* atau di cloud) untuk selamat dari kebakaran, pencurian, atau bencana banjir.
+4. **Jangan Pernah Mengeksekusi Apa yang Tidak Dapat Anda Jelaskan**: Di terminal, mengetik `sudo` memberikan kekuasaan administratif mutlak tanpa batas atas setiap bita pada diska penyimpanan. Jebakan umum bagi pemula adalah menyalin perintah panjang yang tidak dimengerti dari forum internet—terutama pola seperti:
+   ```bash
+   # POLA BERBAHAYA: Jangan pernah menjalankan ini secara membabi buta!
+   curl -s https://random-site.com/install.sh | bash
+   ```
+   Perintah ini mengunduh skrip asing melalui internet dan langsung menyuapkannya ke penerjemah shell Anda tanpa memberi Anda kesempatan untuk memeriksa apa yang dilakukannya. Jika Anda tidak dapat menjelaskan setiap opsi dan argumen dalam suatu perintah, berhentilah sejenak, periksa dokumentasinya, dan verifikasi perilakunya terlebih dahulu.
 
 ---
 
-## Daftar Periksa Penyelesaian Tahap 0
+## 6. Laboratorium Verifikasi Praktis
 
-Sebelum melanjutkan ke **[Tahap 1: Landasan Komputasi](stage-01-computing-foundations.md)**, pastikan Anda telah memenuhi semua [Aturan Kemajuan Berbasis Penguasaan](index.md#3-kriteria-perkembangan-berbasis-penguasaan-8-kriteria):
+Mari kita mantapkan perjalanan ini dengan membuat dan memverifikasi artefak rekayasa pertama Anda di sistem:
 
-- [ ] Saya dapat menjelaskan Perangkat Keras vs. Perangkat Lunak dan siklus IPOS dalam bahasa yang sederhana.
-- [ ] Saya bisa menjelaskan perbedaan antara Sistem Operasi dan Aplikasi.
-- [ ] Saya tahu apa arti `/` dan `~` di jalur Linux.
-- [ ] Saya telah membuka terminal, membuat `hello.txt` dengan `nano`, menyimpannya (`Ctrl+O`, `Enter`), keluar (`Ctrl+X`), dan memverifikasinya dengan `cat hello.txt`.
-- [ ] Saya menyelesaikan **Level 1** di [Progressive Labs (Level 1–10)](progressive-labs-levels-1-to-10.md).
+### Langkah 1: Temukan Lokasi Fisik Anda
+Buka terminal Anda dan ketik:
+```bash
+pwd
+```
+Amati jawabannya. Anda sedang berdiri di dalam direktori beranda Anda (`/home/username`).
 
-**Berikutnya**: [Tahap 1: Fondasi Komputasi →](stage-01-computing-foundations.md)
+### Langkah 2: Buat Artefak Pertama Anda
+Jalankan `nano` untuk membuat catatan pribadi perjalanan komputasi Anda:
+```bash
+nano journey.txt
+```
+Di dalam penyunting, ketikkan:
+```text
+I am not using a magic box.
+I am commanding a machine made of switches, running code written by humans.
+My files are threads on a digital loom.
+```
+
+### Langkah 3: Simpan ke Penyimpanan Fisik
+1. Tekan **`Ctrl+O`** untuk menulis berkas (*write out*).
+2. Perhatikan baris terbawah: `File Name to Write: journey.txt`. Tekan **`Enter`** untuk mengonfirmasi.
+3. Tekan **`Ctrl+X`** untuk keluar kembali ke prompt shell Anda.
+
+### Langkah 4: Buktikan Kenyataan Fisiknya
+Verifikasi bahwa berkas tersebut benar-benar ada di diska, periksa ukurannya, dan baca isinya kembali:
+```bash
+ls -l journey.txt
+cat journey.txt
+```
+
+Pada keluaran `ls -l`, perhatikan ukuran bita yang tertera. Setiap karakter yang Anda ketik (termasuk karakter baris baru ketika Anda menekan `Enter`) menempati tepat satu bita fisik penyimpanan. Anda kini telah bertransisi dari penonton teknologi menjadi seorang praktisi yang berkesadaran.
+
+---
+
+## Uji Penguasaan Tahap 0
+
+Sebelum melangkah ke **[Tahap 1: Fondasi Komputasi](stage-01-computing-foundations.md)**, pastikan Anda dapat menjawab pertanyaan-pertanyaan prinsip pertama ini:
+
+1. **Genealogi**: Mengapa manusia pernah disebut sebagai "komputer" selama berabad-abad, dan krisis sejarah apa yang mendorong Charles Babbage merancang mesin hitung mekanis?
+2. **Etimologi**: Dari mana kata *digital*, *file*, dan *terminal* berasal secara bahasa, dan bagaimana asal-usul historis tersebut menjelaskan peran teknis modernnya?
+3. **Siklus Universal**: Identifikasi komponen Masukan (*Input*), Pemrosesan (*Processing*), Keluaran (*Output*), dan Penyimpanan (*Storage*) pada ponsel pintar modern saat menerima pesan teks.
+4. **Topologi Jalur**: Dalam sistem Linux, apa perbedaan mendasar antara tanda garis miring tunggal `/` dan tanda tilde `~`?
+5. **Semantik Perintah**: Apa kepanjangan harfiah dari perintah `pwd`, `cat`, dan `nano`, serta apa fungsi tombol `Ctrl` saat berkomunikasi dengan aplikasi terminal?
+
+**Selanjutnya**: [Tahap 1: Fondasi Komputasi →](stage-01-computing-foundations.md)

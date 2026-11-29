@@ -102,6 +102,7 @@ nav:
       - Subject Status & QA Tracker: curriculum/subject-status.md
       - Translation Workflow: curriculum/translation-workflow.md
       - Translation Audit: curriculum/translation-audit.md
+      - Soulful Transformation Ledger: curriculum/soulful-transformation-ledger.md
   - Subjects:
       - "A. Computer Science & Systems":
           - "A1. Computer Architecture & Hardware": subjects/computer-science/a1-computer-architecture.md
