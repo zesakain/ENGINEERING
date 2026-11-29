@@ -50,7 +50,7 @@ No subject is marked complete merely because its files were modified, word count
 | :--- | :--- | :--- | :--- | :--- |
 | **F0** | Foundation: Stage 0 | `foundation/stage-00-digital-computer-literacy.md` | `Indonesian-English parity passed` | *digitus*, human computers, Babbage 1821, *filum* (file), Tukey 1958 software, *terminus* |
 | **F1** | Foundation: Stage 1 | `foundation/stage-01-computing-foundations.md` | `Indonesian-English parity passed` | Tukey 1946 *bit*, Buchholz 1956 *byte*, *cacher* (cache), Baron Munchausen 1785 (boot) |
-| **F2** | Foundation: Stage 2 | `foundation/stage-02-os-and-linux-entry.md` | `Audited` | Pouzin *shell* (crust), *root* (inverted tree), file descriptors, McIlroy pipeline |
+| **F2** | Foundation: Stage 2 | `foundation/stage-02-os-and-linux-entry.md` | `Indonesian-English parity passed` | *cyrnel* (kernel), Pouzin *shell* (crust), *root* (inverted tree), silicon Ring 0/3, McIlroy pipeline |
 | **F3** | Foundation: Stage 3 | `foundation/stage-03-computational-thinking-and-programming.md` | `Audited` | Al-Khwarizmi (*algorithm* & *algebra*), compiler, syntax vs semantics, AST |
 | **F4** | Foundation: Stage 4 | `foundation/stage-04-networking-foundations.md` | `Audited` | Packet (Davies/Baran), Metcalfe ether, Cerf/Kahn internetwork, telephony socket |
 | **A1** | Computer Science | `subjects/computer-science/a1-computer-architecture.md` | `Rewritten` | Vacuum tube reliability crisis, 1947 point-contact transistor, Von Neumann 1945 bottleneck, cache lines |

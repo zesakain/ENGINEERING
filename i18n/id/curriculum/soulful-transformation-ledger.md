@@ -1,6 +1,6 @@
 ---
 i18n:
-  source_hash: dd2ca77c86e2
+  source_hash: 8984f33eb006
 ---
 
 # Kurikulum Rekayasa yang Bernyawa: Buku Besar Transformasi Pembelajaran
@@ -55,7 +55,7 @@ Tidak ada mata pelajaran yang dinyatakan selesai hanya karena berkasnya diedit, 
 | :--- | :--- | :--- | :--- | :--- |
 | **F0** | Fondasi: Tahap 0 | `foundation/stage-00-digital-computer-literacy.md` | `Indonesian-English parity passed` | *digitus*, profesi manusia komputer, Babbage 1821, *filum* (berkas), Tukey 1958 software, *terminus* |
 | **F1** | Fondasi: Tahap 1 | `foundation/stage-01-computing-foundations.md` | `Indonesian-English parity passed` | Tukey 1946 *bit*, Buchholz 1956 *byte*, *cacher* (cache), Baron Munchausen 1785 (boot) |
-| **F2** | Fondasi: Tahap 2 | `foundation/stage-02-os-and-linux-entry.md` | `Audited` | Pouzin *shell* (cangkang pelindung), *root* (pohon terbalik), *file descriptor*, pipa McIlroy |
+| **F2** | Fondasi: Tahap 2 | `foundation/stage-02-os-and-linux-entry.md` | `Indonesian-English parity passed` | *cyrnel* (kernel), Pouzin *shell* (cangkang pelindung), *root* (pohon terbalik), silikon Ring 0/3, pipa McIlroy |
 | **F3** | Fondasi: Tahap 3 | `foundation/stage-03-computational-thinking-and-programming.md` | `Audited` | Al-Khwarizmi (*algoritma* & *aljabar*), kompilator, sintaks vs semantik, AST |
 | **F4** | Fondasi: Tahap 4 | `foundation/stage-04-networking-foundations.md` | `Audited` | Paket (Davies/Baran), eter Metcalfe, antarjaringan Cerf/Kahn, soket teleponi |
 | **A1** | Ilmu Komputer | `subjects/computer-science/a1-computer-architecture.md` | `Rewritten` | Krisis keandalan tabung hampa, transistor kontak-titik 1947, kemacetan Von Neumann 1945, *cache line* |
