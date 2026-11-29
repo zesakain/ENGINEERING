@@ -52,7 +52,7 @@ No subject is marked complete merely because its files were modified, word count
 | **F1** | Foundation: Stage 1 | `foundation/stage-01-computing-foundations.md` | `Indonesian-English parity passed` | Tukey 1946 *bit*, Buchholz 1956 *byte*, *cacher* (cache), Baron Munchausen 1785 (boot) |
 | **F2** | Foundation: Stage 2 | `foundation/stage-02-os-and-linux-entry.md` | `Indonesian-English parity passed` | *cyrnel* (kernel), Pouzin *shell* (crust), *root* (inverted tree), silicon Ring 0/3, McIlroy pipeline |
 | **F3** | Foundation: Stage 3 | `foundation/stage-03-computational-thinking-and-programming.md` | `Indonesian-English parity passed` | Al-Khwarizmi (*algorithm* & *algebra*), Boole 1854 logic, Dijkstra 1968 call stack, McIlroy 1964 streams, Kleene 1951 / Thompson 1968 regex (grep) |
-| **F4** | Foundation: Stage 4 | `foundation/stage-04-networking-foundations.md` | `Audited` | Packet (Davies/Baran), Metcalfe ether, Cerf/Kahn internetwork, telephony socket |
+| **F4** | Foundation: Stage 4 | `foundation/stage-04-networking-foundations.md` | `Indonesian-English parity passed` | Metcalfe 1973 luminiferous ether, Cerf/Kahn 1974 IP hierarchy, Plummer 1982 ARP, Jacobson 1988 TCP congestion, Mockapetris 1983 DNS |
 | **A1** | Computer Science | `subjects/computer-science/a1-computer-architecture.md` | `Rewritten` | Vacuum tube reliability crisis, 1947 point-contact transistor, Von Neumann 1945 bottleneck, cache lines |
 | **A2** | Computer Science | `subjects/computer-science/a2-operating-systems.md` | `Audited` | Supervisor mode, time-sharing, context switch, scheduler dispatch |
 | **A3** | Computer Science | `subjects/computer-science/a3-c-and-elf.md` | `Audited` | Evolution from B and BCPL, Ritchie PDP-11, ELF (Executable and Linkable Format) |

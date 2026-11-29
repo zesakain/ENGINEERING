@@ -1,6 +1,6 @@
 ---
 i18n:
-  source_hash: aa56443f1f68
+  source_hash: 585757bb5486
 ---
 
 # Kurikulum Rekayasa yang Bernyawa: Buku Besar Transformasi Pembelajaran
@@ -57,7 +57,7 @@ Tidak ada mata pelajaran yang dinyatakan selesai hanya karena berkasnya diedit, 
 | **F1** | Fondasi: Tahap 1 | `foundation/stage-01-computing-foundations.md` | `Indonesian-English parity passed` | Tukey 1946 *bit*, Buchholz 1956 *byte*, *cacher* (cache), Baron Munchausen 1785 (boot) |
 | **F2** | Fondasi: Tahap 2 | `foundation/stage-02-os-and-linux-entry.md` | `Indonesian-English parity passed` | *cyrnel* (kernel), Pouzin *shell* (cangkang pelindung), *root* (pohon terbalik), silikon Ring 0/3, pipa McIlroy |
 | **F3** | Fondasi: Tahap 3 | `foundation/stage-03-computational-thinking-and-programming.md` | `Indonesian-English parity passed` | Al-Khwarizmi (*algoritma* & *aljabar*), logika Boole 1854, tumpukan panggilan Dijkstra 1968, aliran McIlroy 1964, regex Kleene 1951 / Thompson 1968 (grep) |
-| **F4** | Fondasi: Tahap 4 | `foundation/stage-04-networking-foundations.md` | `Audited` | Paket (Davies/Baran), eter Metcalfe, antarjaringan Cerf/Kahn, soket teleponi |
+| **F4** | Fondasi: Tahap 4 | `foundation/stage-04-networking-foundations.md` | `Indonesian-English parity passed` | Eter pembawa cahaya Metcalfe 1973, hierarki IP Cerf/Kahn 1974, ARP Plummer 1982, kendali kemacetan TCP Jacobson 1988, DNS Mockapetris 1983 |
 | **A1** | Ilmu Komputer | `subjects/computer-science/a1-computer-architecture.md` | `Rewritten` | Krisis keandalan tabung hampa, transistor kontak-titik 1947, kemacetan Von Neumann 1945, *cache line* |
 | **A2** | Ilmu Komputer | `subjects/computer-science/a2-operating-systems.md` | `Audited` | Mode supervisor, pembagian waktu (*time-sharing*), alih konteks, penjadwal |
 | **A3** | Ilmu Komputer | `subjects/computer-science/a3-c-and-elf.md` | `Audited` | Evolusi dari B dan BCPL, Ritchie PDP-11, ELF (Executable and Linkable Format) |
