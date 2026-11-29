@@ -1,10 +1,10 @@
 # Milestone 14: Ansible Infrastructure Automation & Deep YAML Grammar
 
-- **Control Node:** `int-mail.nusantara.id`
-- **Managed Node:** `web-02.nusantara.id`
+- **Control Node:** `int-mail.nusantara.id` (`vmbr3=INT`)
+- **Managed Node:** `web-02.nusantara.id` (`vmbr4=DMZ`)
 - **Primary Lab OS:** Debian 12 (Bookworm)
 - **Workspace:** `/opt/ansible/`
-- **Prerequisite Milestones:** M01–M13 (DNS resolution for `web-02.nusantara.id` and `ansible.nusantara.id`, SSH daemon running on `web-02`)
+- **Prerequisite Milestones:** M01–M13 (DNS resolution for `web-02.nusantara.id` and `ansible.nusantara.id`, firewall allowing SSH `vmbr3=INT` $\rightarrow$ `vmbr4=DMZ`, SSH daemon running on `web-02`)
 
 ---
 
@@ -16,7 +16,7 @@ By the end of this milestone, you will establish **agentless configuration manag
 2. Master **YAML grammar** (indentation, mappings, sequences, scalars, quoting rules, and boolean pitfalls) to eliminate syntax and type-coercion bugs.
 3. Author and run an idempotent playbook `/opt/ansible/01-users.yaml` that provisions `user1` through `user10` with home directories and the lab-only password `Skill39!` (SHA-512 crypt hash).
 4. Author and run an idempotent playbook `/opt/ansible/02-web.yaml` that installs and enables **Nginx** on `web-02` and configures virtual host `ansible.nusantara.id` serving `"Hello from ansible.nusantara.id"`.
-5. Prove **idempotency** (`changed=0` on second run) and validate outcomes via `ansible` ad-hoc commands and `curl`.
+5. Prove **idempotency** (`changed=0` on second run) and validate outcomes via `ansible` ad-hoc commands, `ansible-playbook`, and `curl`.
 
 ---
 
@@ -24,8 +24,8 @@ By the end of this milestone, you will establish **agentless configuration manag
 
 | Component | Expected State | Verification |
 | :--- | :--- | :--- |
-| **Control Node (`int-mail`)** | Debian 12 with `ansible` and `openssh-client` | `ansible --version` |
-| **Managed Node (`web-02`)** | Debian 12 with `openssh-server` and `python3` | `ssh root@web-02.nusantara.id python3 --version` |
+| **Control Node (`int-mail`, `vmbr3=INT`)** | Debian 12 with `ansible` and `openssh-client` | `ansible --version` |
+| **Managed Node (`web-02`, `vmbr4=DMZ`)** | Debian 12 with `openssh-server` and `python3` | `ssh root@web-02.nusantara.id python3 --version` |
 | **DNS / Hosts** | `web-02.nusantara.id` and `ansible.nusantara.id` resolve to `web-02`'s IP | `dig +short web-02.nusantara.id ansible.nusantara.id` |
 | **Privilege Escalation** | `ansible_user` can run privileged tasks (e.g., `root` or sudo-enabled admin user) | `ssh root@web-02.nusantara.id id` |
 
@@ -33,18 +33,22 @@ By the end of this milestone, you will establish **agentless configuration manag
 
 ## C. Core Concepts & Protocol Fundamentals
 
-### 1. Agentless Push Architecture
-Unlike Puppet or Chef (which require persistent agents on managed nodes), Ansible uses a **push model over SSH**:
-- The **Control Node** (`int-mail`) compiles playbooks into Python module scripts, copies them over SFTP/SSH to `/tmp/.ansible/tmp/...` on the **Managed Node** (`web-02`), executes them with `python3`, parses JSON stdout, and cleans up temporary files.
+### Progressive Mental Model: From Imperative Scripts to Declarative State
+1. **Level 1 (Desired State vs. Imperative Steps):** An imperative Bash script says *"run `useradd user1`"*—which crashes with exit code `9` if `user1` already exists. A declarative Ansible task says *"ensure `user1` is `present` with shell `/bin/bash`"*—Ansible inspects current state first and acts **only** if drift exists.
+2. **Level 2 (Agentless Push over SSH):** Unlike Puppet or Chef (which require persistent agents on managed nodes), Ansible compiles playbooks on `int-mail` (`vmbr3=INT`) into self-contained Python scripts, copies them over SFTP/SSH to `/tmp/.ansible/tmp/...` on `web-02` (`vmbr4=DMZ`), executes them with `python3`, parses JSON stdout, and deletes the temporary files.
+3. **Level 3 (True Mathematical Idempotency):** An operation $f$ is **idempotent** if $f(f(x)) = f(x)$. Running `01-users.yaml` on a fresh `web-02` reports `changed=10`; running it a **second time** must report **`changed=0`**.
+   - **Hash Salt Pitfall:** Computing `{{ 'Skill39!' | password_hash('sha512') }}` *without* a fixed salt generates a random salt every run. With `update_password: always` (default), Ansible overwrites `/etc/shadow` on every run (`changed=10` forever!). Using a deterministic salt (`'Lks2026Salt'`) **and** `update_password: on_create` guarantees `changed=0`.
 
-### 2. Idempotency
-An operation $f$ is **idempotent** if $f(f(x)) = f(x)$:
-- Running `01-users.yaml` on a fresh `web-02` reports `changed=10` (or `changed>0`).
-- Running `01-users.yaml` a **second time** with no configuration drift must report **`changed=0`**.
-- **Hash Salt Pitfall:** If you compute `{{ 'Skill39!' | password_hash('sha512') }}` *without* a fixed salt, Ansible generates a random salt on every run. With `update_password: always` (the default), Ansible would overwrite `/etc/shadow` on every run (`changed=10` forever!). Setting **`update_password: on_create`** (or passing a deterministic salt) preserves true idempotency.
+### 1. Engineering Trade-Off: Declarative Ansible vs. Imperative Bash vs. Agent-Based (Puppet/Chef)
+| Dimension | Imperative Bash Scripts | Declarative Ansible (**Chosen**) | Agent-Based (Puppet / Chef) |
+| :--- | :--- | :--- | :--- |
+| **Managed Node Requirement** | SSH + Bash | SSH + `python3` (zero daemon/agent) | Persistent agent daemon + PKI certs |
+| **Idempotency** | Manual `if ! id user1; then ...` boilerplate | Built into modules (`state: present`) | Built into resource providers |
+| **Change Auditing** | No native `--check --diff` | Native `--check --diff` dry-run | `--noop` dry-run |
+| **Failure Mode** | Continues or aborts mid-script unpredictably | Stops per-host on first failed task (`failed=1`) | Eventual consistency on next agent poll |
 
-### 3. Deep YAML Grammar Lesson
-YAML (*YAML Ain't Markup Language*) is whitespace-sensitive and type-inferring. Almost all beginner playbook failures stem from five grammar rules:
+### 2. Deep YAML Grammar Lesson
+YAML (*YAML Ain't Markup Language*) is whitespace-sensitive and type-inferring. Almost all beginner playbook failures stem from six grammar rules:
 
 1. **Indentation (Spaces Only, Never Tabs):**
    - Tabs (`\t`) are **illegal** for indentation in YAML and cause an immediate parser error.
@@ -61,19 +65,14 @@ YAML (*YAML Ain't Markup Language*) is whitespace-sensitive and type-inferring. 
      ```
    - Flow style (JSON-like): `packages: [nginx, python3]`.
 4. **Scalars & Quoting Rules:**
-   - **Plain (unquoted):** `name: web-02` — convenient, **but dangerous** when values contain special characters:
-     - `: ` (colon + space), `#` (comment), `{ }`, `[ ]`, `*`, `&`, `!` (YAML tag!), `@`, `%`, or leading `0` (octal risk in YAML 1.1 like `mode: 0644`!).
-     - **Always quote file modes** (`mode: '0644'`) so YAML does not parse `0644` as an integer!
-     - **Single quotes (`'...'`):** Literal string; no escape sequences (`\n` stays `\n`, `!` stays `!`). To include a literal `'`, double it (`''`).
-     - **Double quotes (`"..."`):** Interprets escapes (`\n`, `\"`, `\\`). Required when embedding Jinja2 or escape sequences.
-   - **Block Scalars (Multi-line strings):**
-     - `|` (**Literal**): Preserves newlines verbatim (ideal for Nginx configs or scripts).
-     - `>` (**Folded**): Folds single newlines into spaces (ideal for long single-line descriptions).
+   - **Plain (unquoted):** `name: web-02` — convenient, **but dangerous** when values contain `: ` (colon + space), `#`, `{ }`, `[ ]`, `*`, `&`, `!` (YAML tag!), `@`, `%`, or leading `0` (octal risk in YAML 1.1 like `mode: 0644`!).
+   - **Always quote file modes** (`mode: '0644'`) so YAML does not parse `0644` as an integer!
+   - **Single quotes (`'...'`):** Literal string; no escape sequences (`\n` stays `\n`, `!` stays `!`). To include a literal `'`, double it (`''`).
+   - **Double quotes (`"..."`):** Interprets escapes (`\n`, `\"`, `\\`). Required when embedding Jinja2 or escape sequences.
+   - **Block Scalars:** `|` (**Literal**) preserves newlines verbatim (ideal for Nginx configs); `>` (**Folded**) folds single newlines into spaces.
 5. **Boolean Pitfalls (YAML 1.1 vs. YAML 1.2 — "The Norway Problem"):**
-   - Ansible's PyYAML parser follows **YAML 1.1**, where **all** of these unquoted tokens become booleans:
-     `yes`, `no`, `true`, `false`, `on`, `off`, `y`, `n`, `YES`, `NO`, `ON`, `OFF`.
-   - Country code `NO` (Norway) or interface `on` becomes `False` / `True` unless quoted (`'NO'`)!
-   - **Best Practice:** Always use lowercase `true` / `false` for booleans, and quote any string literal that could look like a boolean (`'yes'`, `'no'`).
+   - Ansible's PyYAML parser follows **YAML 1.1**, where **all** of these unquoted tokens become booleans: `yes`, `no`, `true`, `false`, `on`, `off`, `y`, `n`, `YES`, `NO`, `ON`, `OFF`.
+   - Always use lowercase `true` / `false` for booleans, and quote any string literal that could look like a boolean (`'NO'`).
 6. **Document Markers & Comments:**
    - `---` marks the start of a YAML document; `...` optionally marks the end.
    - `#` starts a comment (must be preceded by whitespace if inline: `state: present # install`).
@@ -84,7 +83,7 @@ YAML (*YAML Ain't Markup Language*) is whitespace-sensitive and type-inferring. 
 
 ```mermaid
 flowchart LR
-    Control["int-mail.nusantara.id (Control Node)\n/opt/ansible/inventory.ini\n01-users.yaml, 02-web.yaml"] -->|"SSH + Ed25519 Key\n(Python3 JSON over SFTP/SSH)"| Managed["web-02.nusantara.id (Managed Node)\n/home/user1..10\nNginx :80 (ansible.nusantara.id)"]
+    Control["int-mail.nusantara.id (Control Node, vmbr3=INT)\n/opt/ansible/inventory.ini\n01-users.yaml, 02-web.yaml"] -->|"SSH + Ed25519 Key\n(Python3 JSON over SFTP/SSH)"| Managed["web-02.nusantara.id (Managed Node, vmbr4=DMZ)\n/home/user1..10\nNginx :80 (ansible.nusantara.id)"]
     Client["Test Client (curl)"] -->|"HTTP GET http://ansible.nusantara.id"| Managed
 ```
 
@@ -117,64 +116,158 @@ flowchart LR
 
 ---
 
-## G. Command Anatomy (Token-by-Token)
+## G. Command Anatomy
 
-### 1. `ssh-keygen` & `ssh-copy-id` — Establish Passwordless SSH
-```bash
-ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519
-ssh-copy-id -i ~/.ssh/id_ed25519.pub root@web-02.nusantara.id
+Primary commands `ansible` and `ansible-playbook` are analyzed below using the **10-part Command Pedagogy (A–J)**. (For SSH key setup, `ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519` and `ssh-copy-id -i ~/.ssh/id_ed25519.pub root@web-02.nusantara.id` establish the underlying transport.)
+
+### Command 1: `ansible` — Ad-Hoc Connectivity & Module Execution
+
+#### A. Problem & Motivation
+Before running a multi-task playbook, an engineer must verify that Ansible's inventory, SSH key authentication, `ansible_user`, and remote `python3` interpreter all work together. `ansible` executes a single module ad-hoc without writing a YAML file.
+
+#### B. Command Identity
+- **Binary:** `/usr/bin/ansible` (package `ansible-core` / `ansible`)
+- **Role:** Ad-hoc single-task runner against inventory host patterns.
+
+#### C. Syntax Grammar
+```text
+ansible [-i <inventory>] <host-pattern> -m <module-fqcn> [-a "<module-args>"] [-vvv]
 ```
-| Token | Role | Explanation |
-| :--- | :--- | :--- |
-| `-t ed25519` | Key Type | Modern elliptic-curve key (shorter, faster, stronger than RSA-2048) |
-| `-N ""` | Passphrase | Empty passphrase for unattended automation |
-| `-f ~/.ssh/id_ed25519` | Output Path | Writes private key and `.pub` public key |
-| `ssh-copy-id -i ...` | Key Installer | Appends `.pub` to `web-02:/root/.ssh/authorized_keys` with `0700`/`0600` permissions |
 
-### 2. `ansible` — Ad-Hoc Connectivity Ping
+#### D. Token-by-Token Explanation
 ```bash
 ansible -i /opt/ansible/inventory.ini all -m ansible.builtin.ping
 ```
-| Token | Role | Explanation |
+| Token | Role | Mechanism / Meaning |
 | :--- | :--- | :--- |
-| `ansible` | Binary | Ad-hoc task runner |
-| `-i /opt/ansible/inventory.ini` | Inventory | Specifies target hosts and groups |
-| `all` | Host Pattern | Targets every host in the inventory |
-| `-m ansible.builtin.ping` | Module | Tests SSH + Python3 execution (not ICMP ping!) and expects `"ping": "pong"` |
+| `ansible` | Binary | Invokes `/usr/bin/ansible`. |
+| `-i /opt/ansible/inventory.ini` | Inventory Option | Explicitly selects the inventory file (overrides `ansible.cfg` if needed). |
+| `all` | Host Pattern | Targets every host defined in the inventory (or use `web` to target only `[web]`). |
+| `-m ansible.builtin.ping` | Module Flag | Runs Ansible's `ping` module (FQCN). **Not ICMP ping!** Connects over SSH, uploads a tiny Python script, executes it with `python3`, and expects `"ping": "pong"`. |
 
-### 3. `ansible-playbook` — Syntax Check, Dry-Run, and Execution
+#### E. Engineering Decision Analysis
+- **Why `ansible.builtin.ping` instead of `ping web-02`?** ICMP `ping` only tests Layer 3 reachability; `ansible.builtin.ping` proves Layer 7 SSH auth, SFTP file transfer, and remote `python3` execution in one shot.
+- **Why FQCN (`ansible.builtin.ping`)?** Fully Qualified Collection Names prevent namespace collisions with third-party collections.
+
+#### F. I/O Semantics
+- **stdin:** Not read (unless `--ask-pass` / `--ask-become-pass` prompts).
+- **stdout:** Prints color-coded JSON status per host (`web-02.nusantara.id | SUCCESS => { "changed": false, "ping": "pong" }`).
+- **stderr:** Prints SSH or inventory parse warnings.
+- **Exit Codes:** `0` = all hosts succeeded; `2` = one or more tasks failed; `4` = host unreachable over SSH.
+
+#### G. Reproducible Execution & Observation
+```bash
+ansible -i /opt/ansible/inventory.ini all -m ansible.builtin.ping
+```
+Expected: `SUCCESS => { "changed": false, "ping": "pong" }`.
+
+#### H. Variations & Counterexamples
+- **Ad-hoc Verification Shell:** `ansible -i /opt/ansible/inventory.ini web -m ansible.builtin.shell -a "getent passwd user1 user10"`
+- **Counterexample (`-a "rm ..."` without `-m`):** Omitting `-m` defaults to `ansible.builtin.command`, which does not interpret shell pipes `|` or `&&` (use `-m ansible.builtin.shell` when pipes are needed).
+
+#### I. Verification & Troubleshooting
+- Add `-vvv` to inspect the exact `ssh` command line, ControlPersist socket, and Python interpreter path if a host returns `UNREACHABLE!`.
+
+#### J. Discovery & Transfer
+- `man 1 ansible`, `ansible-doc ansible.builtin.ping`.
+
+---
+
+### Command 2: `ansible-playbook` — Validate, Dry-Run, and Execute Playbooks
+
+#### A. Problem & Motivation
+Running an untested playbook directly against production hosts risks partial failure or unintended file overwrites. `ansible-playbook` provides progressive safety gates: `--syntax-check` (offline YAML/keyword validation), `--check --diff` (remote dry-run with line diffs), and full idempotent execution.
+
+#### B. Command Identity
+- **Binary:** `/usr/bin/ansible-playbook` (package `ansible-core` / `ansible`)
+- **Role:** Orchestrates ordered plays, tasks, loops, and notified handlers across inventory groups.
+
+#### C. Syntax Grammar
+```text
+ansible-playbook [-i <inventory>] [--syntax-check] [--check] [--diff] [-v] <playbook.yaml>
+```
+
+#### D. Token-by-Token Explanation
+```bash
+ansible-playbook -i /opt/ansible/inventory.ini --check --diff /opt/ansible/02-web.yaml
+```
+| Token | Role | Mechanism / Meaning |
+| :--- | :--- | :--- |
+| `ansible-playbook` | Binary | Invokes `/usr/bin/ansible-playbook`. |
+| `-i /opt/ansible/inventory.ini` | Inventory Option | Loads host groups and `[web:vars]`. |
+| `--check` | Dry-Run Flag | Connects to `web-02` and evaluates modules in check mode without mutating disk/packages/services. |
+| `--diff` | Diff Flag | Prints unified before/after diffs for file modules (`copy`, `template`). |
+| `/opt/ansible/02-web.yaml` | Playbook Path | YAML file containing plays, tasks, and handlers. |
+
+#### E. Engineering Decision Analysis
+- **Three-Stage Workflow (`--syntax-check` $\rightarrow$ `--check --diff` $\rightarrow$ apply $\rightarrow$ re-apply):** Catches YAML typos locally before any SSH connection, previews changes before applying, and proves `changed=0` idempotency on the second run.
+
+#### F. I/O Semantics
+- **stdout:** Prints `PLAY [...]`, `TASK [...]` (`ok`, `changed`, `skipping`, `fatal`), `RUNNING HANDLER [...]`, and `PLAY RECAP` (`ok=N changed=M unreachable=0 failed=0`).
+- **stderr:** Prints YAML parser tracebacks or deprecation warnings.
+- **Exit Codes:** `0` = success (`failed=0`, `unreachable=0`); `1` = error; `2` = task failed; `4` = unreachable; `99` = interrupted.
+
+#### G. Reproducible Execution & Observation
 ```bash
 ansible-playbook -i /opt/ansible/inventory.ini --syntax-check /opt/ansible/01-users.yaml
-ansible-playbook -i /opt/ansible/inventory.ini --check --diff /opt/ansible/01-users.yaml
+ansible-playbook -i /opt/ansible/inventory.ini /opt/ansible/01-users.yaml
 ansible-playbook -i /opt/ansible/inventory.ini /opt/ansible/01-users.yaml
 ```
-| Token | Role | Explanation |
-| :--- | :--- | :--- |
-| `--syntax-check` | Validator | Parses YAML and playbook keywords without connecting to `web-02` |
-| `--check` | Dry Run | Simulates changes without modifying `web-02` |
-| `--diff` | Diff Output | Shows line-by-line file changes before/after |
+Observe `changed=1` (or `changed=10` items) on the first run and `changed=0` on the second run.
+
+#### H. Variations & Counterexamples
+- **Limit to One Host:** `ansible-playbook -l web-02.nusantara.id 02-web.yaml`.
+- **Counterexample (`--check` with un-created dependencies):** In `02-web.yaml`, `--check` on a brand-new host may fail on `service: name=nginx state=started` because `apt: name=nginx` was also simulated and did not actually install `/lib/systemd/system/nginx.service`.
+
+#### I. Verification & Troubleshooting
+- Run with `-v` or `-vv` when a task unexpectedly reports `changed` on the second run—it prints the exact attribute that drifted.
+
+#### J. Discovery & Transfer
+- `man 1 ansible-playbook`, `ansible-doc ansible.builtin.user`, `ansible-doc ansible.builtin.copy`.
 
 ---
 
 ## H. Configuration Anatomy
 
-### 1. `/opt/ansible/inventory.ini` (INI Grammar)
-- `[group_name]` defines a host group.
-- `[group_name:vars]` sets variables for all hosts in that group.
-- `ansible_host`, `ansible_user`, `ansible_python_interpreter` control connection and Python path.
+Ansible uses **INI** for `inventory.ini` / `ansible.cfg` and **YAML + Jinja2** for playbooks (`01-users.yaml`, `02-web.yaml`).
 
-### 2. Playbook YAML Structure (`01-users.yaml`, `02-web.yaml`)
-- Top-level is a **sequence** of plays (`- name: ...`, `hosts: web`, `become: true`, `tasks:`).
-- Each task is a **mapping** with `name:`, FQCN module (`ansible.builtin.user`, `ansible.builtin.apt`), and module arguments.
-- **`handlers:`** run **only** when notified (`notify: Reload nginx`) by a task whose state was `changed`.
-- **Validation:** `ansible-playbook --syntax-check` (and `ansible-lint` if installed).
+### 1. Character-Level Grammar
+
+#### A. `/opt/ansible/inventory.ini` & `ansible.cfg` (INI Format)
+| Character / Token | Syntax Role | Behavior & Common Pitfalls |
+| :--- | :--- | :--- |
+| `[group]` | Section Header | Defines a host group (`[web]`) or config section (`[defaults]`). |
+| `[group:vars]` | Group Variables Header | `:vars` suffix attaches variables (`ansible_user=root`) to every host in `[group]`. |
+| `=` | Key-Value Separator | Assigns INI variables (`ansible_user=root`). Spaces around `=` are allowed in `ansible.cfg`, **not** around inline host variables in `inventory.ini` (`web-02 ansible_host=10.0.2.12`). |
+| `#` or `;` | Comment | Ignores rest of line. |
+
+#### B. Playbook YAML (`01-users.yaml`, `02-web.yaml`)
+| Character / Token | Syntax Role | Behavior & Common Pitfalls |
+| :--- | :--- | :--- |
+| `---` and `...` | Document Markers | `---` starts the YAML stream; `...` optionally ends it. |
+| `  ` (2 spaces) | Indentation | Defines hierarchy. **Tabs (`\t`) are strictly illegal** and abort parsing immediately. |
+| `:` + space | Mapping Separator | Separates key from value (`hosts: web`). Missing the trailing space (`hosts:web`) makes it a plain string! |
+| `- ` | Sequence Item | Denotes a list element (each play in the file, each task in `tasks:`). |
+| `\|` vs. `>` | Block Scalars | `\|` preserves every newline verbatim (mandatory for Nginx `server { ... }` blocks); `>` folds newlines into spaces. |
+| `'...'` vs. `"..."` | String Quotes | `'Skill39!'` protects `!` and `$`; `'0644'` prevents YAML 1.1 from turning leading-zero octal into an integer! `"..."` is used around `"{{ ... }}"` Jinja2 expressions. |
+| `{{ ... }}` | Jinja2 Expression | Evaluates variables/filters (`{{ 'Skill39!' | password_hash('sha512', 'Lks2026Salt') }}`). When a YAML value *starts* with `{{`, you **must** quote the entire string (`"{{ ... }}"`), otherwise YAML parses `{` as a flow mapping! |
+| `#` | Inline Comment | Must be preceded by whitespace (`state: present # ok`; `state: present#notacomment` is a literal string!). |
+
+### 2. Semantic Level: Parser Lifecycle, Scope, Precedence & Validation
+1. **Three-Stage Parser Lifecycle:**
+   - **Stage 1 (PyYAML):** Parses `01-users.yaml` into Python dicts/lists (where unquoted `0644` or `NO` gets coerced if unquoted).
+   - **Stage 2 (Jinja2):** Lazy-evaluates `{{ ... }}` expressions per task/host just before module execution.
+   - **Stage 3 (Module Execution):** Serializes task args to JSON, transfers to `web-02`, runs under `python3`, and returns JSON (`changed`, `failed`, `msg`).
+2. **Variable Precedence (Simplified):** Extra vars (`-e`) > Task `vars:` > Play `vars:` > Inventory `[group:vars]` > Role defaults.
+3. **Handlers Scope:** `handlers:` run **once at the end of a play**, and **only** if at least one task with a matching `notify: Reload nginx` string reported `changed`.
+4. **Validation:** `ansible-playbook --syntax-check` validates Stage 1 (YAML + Ansible keywords) offline without touching `web-02`.
 
 ---
 
 ## I. Guided Implementation
 
 ### Lesson 1: SSH Key Setup & `/opt/ansible/inventory.ini`
-On `int-mail.nusantara.id`:
+On `int-mail.nusantara.id` (`vmbr3=INT`):
 ```bash
 ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519
 ssh-copy-id -i ~/.ssh/id_ed25519.pub root@web-02.nusantara.id

@@ -42,44 +42,44 @@ The lab runs on **Proxmox VE** (Type 1 KVM/QEMU hypervisor) with isolated Linux 
 
 ```mermaid
 flowchart TB
-    subgraph WAN_ZONE["WAN Zone — vmbr3 (200.200.200.0/24)"]
-        EXT["External Test / Simulated Internet"]
+    subgraph WAN_ZONE["WAN Zone — vmbr2 / NET-WAN (200.200.200.0/24)"]
+        EXT["Simulated WAN / Host GW (200.200.200.1)"]
+        CLIENT["client (200.200.200.100)<br/>Workstation (boaz / sudo)<br/>OpenVPN Client | CA Trust"]
     end
 
     subgraph VPN_ZONE["OpenVPN Overlay — tun0 (10.0.10.0/24)"]
         VPN["Remote VPN Clients (boaz)"]
     end
 
-    subgraph MGMT_ZONE["MGMT Zone — vmbr0 (172.20.0.0/24) [Out-of-Band Only]"]
-        PVE["Proxmox VE Host (172.20.0.1)"]
+    subgraph MGMT_ZONE["MGMT Zone — vmbr1 / INT-MGMT (172.20.0.0/24) [Out-of-Band Only]"]
+        PVE["Proxmox VE Host (172.20.0.1)<br/>Uplink: vmbr0 (enp1s0: 192.168.100.22/24, GW 192.168.100.1)"]
     end
 
-    FW["fw (Router / nftables / OpenVPN)<br/>WAN: 200.200.200.2 | INT: 10.0.1.1<br/>DMZ: 10.0.2.1 | MGMT: 172.20.0.10"]
+    FW["fw (Router / nftables / OpenVPN)<br/>WAN: 200.200.200.254 | INT: 10.0.1.254<br/>DMZ: 10.0.2.254 | MGMT: 172.20.0.12"]
 
-    subgraph INT_ZONE["INT Zone — vmbr1 (10.0.1.0/24)"]
+    subgraph INT_ZONE["INT Zone — vmbr3 / NET-INT (10.0.1.0/24)"]
         INTMAIL["int-mail (10.0.1.10)<br/>BIND9 | OpenLDAP | CA<br/>Postfix | Dovecot | Roundcube"]
-        CLIENT["client (10.0.1.50)<br/>Workstation (boaz / sudo)<br/>OpenVPN Client | CA Trust"]
     end
 
-    subgraph DMZ_ZONE["DMZ Zone — vmbr2 (10.0.2.0/24)"]
+    subgraph DMZ_ZONE["DMZ Zone — vmbr4 / NET-DMZ (10.0.2.0/24)"]
         WEBLB["web-lb (10.0.2.10)<br/>HAProxy (80->443 TLS, via-proxy)"]
         WEB01["web-01 (10.0.2.11)<br/>Nginx (:8080)"]
         WEB02["web-02 (10.0.2.12)<br/>Nginx (:8080) | ansible target"]
     end
 
-    EXT <-->|"vmbr3"| FW
+    EXT <-->|"vmbr2"| FW
+    CLIENT <-->|"vmbr2"| FW
     VPN -.->|"UDP 1194"| FW
-    FW <-->|"vmbr1"| INTMAIL
-    FW <-->|"vmbr1"| CLIENT
-    FW <-->|"vmbr2"| WEBLB
+    FW <-->|"vmbr3"| INTMAIL
+    FW <-->|"vmbr4"| WEBLB
     WEBLB <-->|"HTTP :8080"| WEB01
     WEBLB <-->|"HTTP :8080"| WEB02
-    PVE ---|"vmbr0 (MGMT)"| FW
-    PVE ---|"vmbr0 (MGMT)"| INTMAIL
-    PVE ---|"vmbr0 (MGMT)"| WEBLB
-    PVE ---|"vmbr0 (MGMT)"| WEB01
-    PVE ---|"vmbr0 (MGMT)"| WEB02
-    PVE ---|"vmbr0 (MGMT)"| CLIENT
+    PVE ---|"vmbr1 (MGMT .12)"| FW
+    PVE ---|"vmbr1 (MGMT .11)"| INTMAIL
+    PVE ---|"vmbr1 (MGMT .13)"| WEBLB
+    PVE ---|"vmbr1 (MGMT .14)"| WEB01
+    PVE ---|"vmbr1 (MGMT .15)"| WEB02
+    PVE ---|"vmbr1 (MGMT .16)"| CLIENT
 ```
 
 ---
@@ -127,7 +127,7 @@ flowchart LR
 
 | Milestone | Title | Est. Hours | Primary Host(s) | Core Technologies | Target Competency |
 | :--- | :--- | :---: | :--- | :--- | :--- |
-| **M00** | Proxmox & Virtual Infrastructure | 3 h | Proxmox Host | KVM/QEMU, `vmbr0`–`vmbr3`, `virtio`, `qcow2` | Level 2 (Foundational) |
+| **M00** | Proxmox & Virtual Infrastructure | 3 h | Proxmox Host | KVM/QEMU, `vmbr0`–`vmbr4`, `virtio`, `qcow2` | Level 2 (Foundational) |
 | **M01** | Linux Systems Foundation | 2 h | All 6 VMs | `systemd`, permissions, `apt`, Bash, `sshd`, `journald` | Level 2 (Foundational) |
 | **M02** | Network Fundamentals | 3 h | All 6 VMs | Ethernet, IPv4, CIDR, ARP, TCP/UDP, `ip`, `ss`, `tcpdump` | Level 3 (Operational) |
 | **M03** | Topology & Routing | 2 h | `fw`, all VMs | Multi-homed routing, `ip_forward`, MGMT vs data plane | Level 3 (Operational) |

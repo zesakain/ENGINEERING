@@ -35,23 +35,28 @@ Before starting this milestone, confirm the following are operational from earli
 
 ## C. Topology & Addressing Scope
 
-Both backend web servers reside in the **DMZ** (`10.0.2.0/24`). Neither server is exposed directly to the WAN; instead, they accept HTTP/1.1 traffic on TCP port `8080` from the HAProxy load balancer (`web-lb.nusantara.id` at `10.0.2.10`, configured in Milestone 08) and administrative/diagnostic probes from the internal/management networks.
+Both backend web servers reside in the **DMZ** (`vmbr4`, `10.0.2.0/24`). Neither server is exposed directly to the WAN (`vmbr2`); instead, they accept HTTP/1.1 traffic on TCP port `8080` from the HAProxy load balancer (`web-lb.nusantara.id` at `10.0.2.10`, configured in Milestone 08) and administrative/diagnostic probes from the internal (`vmbr3`, `10.0.1.0/24`) and management (`vmbr1`) networks.
 
 ```mermaid
 flowchart LR
-    LB["web-lb.nusantara.id<br/>10.0.2.10 (DMZ)<br/>HAProxy (M08)"] -->|"HTTP :8080"| W1["web-01.nusantara.id<br/>10.0.2.11 (DMZ)<br/>Nginx :8080"]
-    LB -->|"HTTP :8080"| W2["web-02.nusantara.id<br/>10.0.2.12 (DMZ)<br/>Nginx :8080"]
-    DNS["dns.nusantara.id<br/>10.0.1.10 (INT)"] -.->|"A records"| LB
+    LB["web-lb.nusantara.id<br/>10.0.2.10 (DMZ / vmbr4)<br/>HAProxy (M08)"] -->|"HTTP :8080"| W1["web-01.nusantara.id<br/>10.0.2.11 (DMZ / vmbr4)<br/>Nginx :8080"]
+    LB -->|"HTTP :8080"| W2["web-02.nusantara.id<br/>10.0.2.12 (DMZ / vmbr4)<br/>Nginx :8080"]
+    DNS["dns.nusantara.id<br/>10.0.1.10 (INT / vmbr3)"] -.->|"A records"| LB
 ```
 
-| Hostname | FQDN | Zone | IPv4 Address | Gateway | Service & Port | Document Root |
+| Hostname | FQDN | Zone (Bridge) | IPv4 Address | Gateway | Service & Port | Document Root |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `web-01` | `web-01.nusantara.id` | DMZ | `10.0.2.11/24` | `10.0.2.254` | `nginx` (`0.0.0.0:8080`) | `/var/www/nusantara/html` |
-| `web-02` | `web-02.nusantara.id` | DMZ | `10.0.2.12/24` | `10.0.2.254` | `nginx` (`0.0.0.0:8080`) | `/var/www/nusantara/html` |
+| `web-01` | `web-01.nusantara.id` | DMZ (`vmbr4`) | `10.0.2.11/24` | `10.0.2.254` | `nginx` (`0.0.0.0:8080`) | `/var/www/nusantara/html` |
+| `web-02` | `web-02.nusantara.id` | DMZ (`vmbr4`) | `10.0.2.12/24` | `10.0.2.254` | `nginx` (`0.0.0.0:8080`) | `/var/www/nusantara/html` |
 
 ---
 
 ## D. Architecture & Design Reasoning
+
+### Progressive Mental Model
+1. **Level 1 — Intuitive Analogy (Restaurant Kitchen behind a Host Stand)**: `web-lb` (HAProxy) is the front-door host stand greeting guests over HTTPS (`443`), while `web-01` and `web-02` are identical back-of-house kitchens on `8080` plating static HTML fast.
+2. **Level 2 — Master–Worker Event-Driven Engine**: Unlike legacy servers that spawn one OS process/thread per client, Nginx runs 1 `root` **master** (binds sockets, reads config, manages signals) and $N$ unprivileged `www-data` **workers**, each running a non-blocking single-threaded event loop capable of juggling thousands of keep-alive sockets.
+3. **Level 3 — Kernel `epoll` + `sendfile(2)` Pipeline**: Workers sleep in `epoll_wait()` until a socket is readable, parse HTTP headers in user space, and call `sendfile(2)` so the Linux kernel streams `index.html` directly from page cache to the NIC ring buffer without copying bytes into Nginx memory.
 
 ### Why Separate Backend Origins (`web-01` & `web-02`)?
 Running two independent backend instances eliminates single points of failure at the application tier and allows zero-downtime maintenance (draining one node while the other serves traffic). In Milestone 08, HAProxy distributes requests across both backends and performs active health checks against port `8080`.
@@ -61,8 +66,11 @@ Running two independent backend instances eliminates single points of failure at
 2. **Clear Architectural Separation:** Binding origins to `8080` distinguishes internal backend traffic from standard edge HTTP (`80`) and avoids accidental direct exposure if port `80` is left disabled or firewalled.
 3. **Host-Identifiable Responses:** Including `"Hello from web-01"` and `"Hello from web-02"` in the HTTP response body provides an immediate, deterministic signal when testing round-robin load balancing and failover in Milestone 08.
 
-### Master–Worker Process Model
-Nginx uses a **master process** (running as `root` to bind privileged ports if needed, read configuration, and manage worker lifecycle) and one or more **worker processes** (running as unprivileged `www-data` on Debian). Each worker is single-threaded and asynchronous, handling thousands of concurrent connections via an event loop rather than spawning a thread or process per connection.
+### Engineering Trade-Offs
+| Decision Axis | Option A | Option B | LKS 2026 Engineering Choice |
+| :--- | :--- | :--- | :--- |
+| **Concurrency Model** | **Event-Driven (`nginx`)**: $O(1)$ RAM per idle keep-alive socket; excels at static files & reverse proxying. | **Thread/Process-per-Conn (Apache `prefork`)**: High memory footprint under C10K load; embeds `mod_php` directly. | **Nginx** for lightweight, predictable DMZ static/health-checked backends. |
+| **Backend Encryption** | **Plaintext HTTP (`:8080`) behind LB**: Zero backend TLS CPU/cert-rotation overhead; relies on DMZ VLAN (`vmbr4`) isolation. | **End-to-End TLS (`:8443`)**: Protects against intra-DMZ sniffing, but doubles TLS handshakes and cert distribution. | **Plaintext `:8080`** inside DMZ (`vmbr4`), with TLS terminated at `web-lb` (M08). |
 
 ---
 
@@ -100,87 +108,172 @@ On **Debian 12 (Bookworm)**, installing `nginx` provides the `nginx-core` binary
 
 ## G. Command Anatomy
 
-Every command used in this milestone is broken down token-by-token below.
+The two primary commands in this milestone (`nginx` and `curl`) are analyzed below using the **10-part Command Pedagogy (A–J)**.
 
-### 1. `sudo apt-get update && sudo apt-get install -y nginx curl`
-- `sudo`: Execute with root privileges (`CAP_SYS_ADMIN` / `UID 0` required for `dpkg` and `/etc/` writes).
-- `apt-get`: Debian APT CLI package manager.
-- `update`: Refreshes `/var/lib/apt/lists/` from `/etc/apt/sources.list`.
-- `&&`: Shell logical AND; runs the install only if `update` exits `0`.
-- `install`: Downloads and unpacks specified packages and dependencies.
-- `-y`: Automatically answers "yes" to confirmation prompts.
-- `nginx curl`: Target packages (`nginx` metapackage + `curl` HTTP client).
+### 1. `nginx`
 
-### 2. `sudo nginx -t`
-- `nginx`: Main web server binary (`/usr/sbin/nginx`).
-- `-t`: **Test configuration** mode. Parses `/etc/nginx/nginx.conf` and all `include`d files, validates directive syntax, checks referenced file paths, and exits `0` (valid) or `1` (invalid) without starting or reloading the daemon.
+#### A. Problem & Motivation
+Editing an Nginx virtual host and immediately running `systemctl restart nginx` on a syntax typo will crash the live web server and drop every active client connection. You need a way to parse, validate, and dump the full `include`-expanded configuration tree **before** signaling the running master process to reload.
 
-### 3. `sudo ln -s /etc/nginx/sites-available/nusantara-backend.conf /etc/nginx/sites-enabled/`
-- `ln`: Create file links.
-- `-s`: Symbolic (soft) link rather than hard link.
-- `/etc/nginx/sites-available/nusantara-backend.conf`: Source target file.
-- `/etc/nginx/sites-enabled/`: Destination directory where `nginx.conf` globs `include /etc/nginx/sites-enabled/*;`.
+#### B. Command Identity
+- **Binary**: `/usr/sbin/nginx` (package `nginx-core` / `nginx` on Debian 12 and RHEL 9).
+- **Privilege**: Requires `sudo` / `root` to test privileged port bindings (`< 1024`), read TLS private keys (`0600`), write `/run/nginx.pid`, and send signals (`-s reload`) to the master process.
 
-### 4. `sudo systemctl reload nginx`
-- `systemctl`: Systemd control utility.
-- `reload`: Sends `ExecReload` (`/usr/sbin/nginx -g 'daemon on; master_process on;' -s reload`), which sends `SIGHUP` to the master process. The master validates the config, spawns new workers with the new config, and gracefully drains old workers.
+#### C. Syntax Grammar
+```text
+nginx [-t | -T] [-c filename] [-s stop|quit|reopen|reload] [-v | -V] [-g directives]
+```
 
-### 5. `curl -i http://10.0.2.11:8080/`
-- `curl`: Client URL transfer tool.
-- `-i` (`--include`): Prints HTTP response status line and headers before the response body.
-- `http://10.0.2.11:8080/`: Scheme (`http`), target IPv4 (`10.0.2.11`), explicit TCP port (`8080`), and URI path (`/`).
+#### D. Token-by-Token Explanation
+```bash
+sudo nginx -t
+```
+| Token | Role | Mechanics & Details |
+| :--- | :--- | :--- |
+| `sudo` | Privilege escalation | Grants `UID 0` so Nginx can read restricted paths and test socket permissions. |
+| `nginx` | Binary | Invokes the Nginx server executable. |
+| `-t` | Test mode | Parses `/etc/nginx/nginx.conf` and all `include`d files (`sites-enabled/*`, `conf.d/*.conf`), checks directive syntax and log/PID directory writability, and exits without modifying the running daemon. |
 
-### 6. `ss -tlnp | grep 8080`
-- `ss`: Socket statistics utility from `iproute2` (queries kernel netlink `sock_diag`).
-- `-t`: Filter TCP sockets.
-- `-l`: Show only `LISTEN` state sockets.
-- `-n`: Numeric output (do not resolve ports/IPs to names).
-- `-p`: Show owning process name and PID (requires `sudo` for processes owned by other users).
-- `| grep 8080`: Filters output lines containing `8080`.
+#### E. Engineering Decision Analysis
+- **`nginx -t` + `systemctl reload nginx` vs `systemctl restart nginx`**: `reload` sends `SIGHUP` to the master process, which validates the config, spawns new workers, and **gracefully drains** old workers without dropping in-flight TCP connections. `restart` kills all workers immediately.
+- **`-t` vs `-T`**: `-t` only reports pass/fail; `-T` dumps the **entire resolved configuration** across all `include`d files—indispensable when debugging which `sites-enabled/` file actually took effect.
+
+#### F. I/O Semantics
+- **Output (`stderr`!)**: Note that `nginx -t` writes its status (`syntax is ok`, `test is successful`) to **`stderr`**, not `stdout`! (`nginx -T` writes config to `stdout` and status to `stderr`.)
+- **Exit Codes**: `0` = valid configuration; `1` = syntax error, missing `include` target, or unwritable log/PID path.
+
+#### G. Reproducible Execution & Observation
+```bash
+sudo nginx -t
+# Expected stderr:
+# nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
+# nginx: configuration file /etc/nginx/nginx.conf test is successful
+```
+
+#### H. Variations & Counterexamples
+- **Dump effective config**: `sudo nginx -T | grep -E "server_name|listen"`
+- **Log rotation reopen**: `sudo nginx -s reopen` (sends `SIGUSR1` so workers reopen `/var/log/nginx/*.log` after `logrotate` renames them).
+- **Counterexample**: Running `nginx -t` as a non-root user fails with `[alert] could not open error log file: open() "/var/log/nginx/error.log" failed (13: Permission denied)` and `[emerg] open() "/run/nginx.pid" failed`, even when the syntax is valid!
+
+#### I. Verification & Troubleshooting
+- Always pair `sudo nginx -t && sudo systemctl reload nginx`. If `reload` fails, `journalctl -u nginx -n 20` shows the exact file and line number.
+
+#### J. Discovery & Transfer
+- `man 8 nginx`, `nginx -h`, `nginx -V` (shows compiled modules and `--conf-path`).
+
+---
+
+### 2. `curl`
+
+#### A. Problem & Motivation
+A listening socket in `ss -tlnp` only proves the kernel accepted `bind()`/`listen()`; it does not prove Nginx is returning `200 OK`, serving the right `Host` virtual host, or sending the expected `Content-Type` and HTML payload. You need a scriptable, non-interactive HTTP client that exposes status lines, headers, and bodies deterministically.
+
+#### B. Command Identity
+- **Binary**: `/usr/bin/curl` (package `curl`, powered by `libcurl`).
+- **Privilege**: Unprivileged user-space network client.
+
+#### C. Syntax Grammar
+```text
+curl [-i | -I] [-s] [-S] [-v] [-H "Header: Value"] [--resolve host:port:ip] [-o file] [-w fmt] URL
+```
+
+#### D. Token-by-Token Explanation
+```bash
+curl -i http://10.0.2.11:8080/
+```
+| Token | Role | Mechanics & Details |
+| :--- | :--- | :--- |
+| `curl` | Binary | Transfers data using URLs (HTTP/HTTPS/etc.). |
+| `-i` (`--include`) | Include headers | Prints the HTTP status line (`HTTP/1.1 200 OK`) and response headers above the response body. |
+| `http://10.0.2.11:8080/` | Target URL | Scheme (`http`), destination IP (`10.0.2.11`), explicit port (`8080`), and URI (`/`). |
+
+#### E. Engineering Decision Analysis
+- **`-i` vs `-I` vs `-v`**: `-i` issues `GET` and shows response headers + body; `-I` issues `HEAD` (no body—beware that some apps handle `HEAD` differently from `GET`!); `-v` shows the **full TLS handshake + request headers + response headers**.
+- **`-sS` in scripts**: `-s` hides the progress meter; `-S` ensures errors (like `Connection refused`) still print to `stderr`.
+
+#### F. I/O Semantics
+- **Output (`stdout`)**: Response headers (with `-i`) and body.
+- **Diagnostics (`stderr`)**: Progress bar (unless `-s`), verbose trace (`-v`), and connection errors.
+- **Exit Codes**: `0` = transport succeeded (even on HTTP `404`/`500` unless `-f` is passed!); `7` = `Failed to connect` (port closed/firewall); `28` = timeout; `60` = TLS CA verification failed.
+
+#### G. Reproducible Execution & Observation
+```bash
+curl -i http://10.0.2.11:8080/healthz
+# Expected stdout:
+# HTTP/1.1 200 OK
+# Server: nginx/...
+# Content-Type: text/plain
+# ...
+# OK
+```
+
+#### H. Variations & Counterexamples
+- **Test virtual host `Host` header without DNS**: `curl -i -H "Host: web-01.nusantara.id" http://10.0.2.11:8080/`
+- **Fail on HTTP 4xx/5xx (`-f`)**: `curl -fsS http://10.0.2.11:8080/healthz` (exits `22` on HTTP 404/500).
+- **Counterexample**: Running `curl http://10.0.2.11:8080/missing` without `-f` exits **`0`** even though Nginx returned `404 Not Found`!
+
+#### I. Verification & Troubleshooting
+- Use `curl -s -o /dev/null -w "%{http_code}\n" http://10.0.2.11:8080/` in automated health checks to extract just the numeric status code.
+
+#### J. Discovery & Transfer
+- `man 1 curl`, `curl --help all`.
 
 ---
 
 ## H. Configuration Anatomy
 
-### Virtual Host File: `/etc/nginx/sites-available/nusantara-backend.conf`
+Nginx uses a **C-like block-and-directive grammar** defined in `/etc/nginx/nginx.conf` and included virtual host files (`/etc/nginx/sites-available/*.conf`).
 
+### 1. Character-Level Grammar
 ```nginx
-server {
-    listen 8080 default_server;
-    listen [::]:8080 default_server;
+# '#' begins a single-line comment; everything after '#' on the line is ignored.
+server {                                    # '{' opens a block context
+    listen 8080 default_server;             # ';' MUST terminate every simple directive!
+    listen [::]:8080 default_server;        # '[::]' wraps IPv6 addresses so ':' doesn't clash with ':8080'
 
-    server_name web-01.nusantara.id _;
+    server_name web-01.nusantara.id _;      # '_' is a valid catch-all invalid-hostname token
 
-    root /var/www/nusantara/html;
+    root /var/www/nusantara/html;           # No trailing '/' on root; Nginx appends $uri directly
     index index.html;
 
     access_log /var/log/nginx/nusantara-access.log combined;
     error_log  /var/log/nginx/nusantara-error.log warn;
 
-    location / {
-        try_files $uri $uri/ =404;
+    location / {                            # '/' prefix matches all URIs
+        try_files $uri $uri/ =404;          # '$' dereferences runtime variables; '=404' returns status 404
     }
 
-    location /healthz {
+    location = /healthz {                   # '=' enforces exact URI match (fastest O(1) lookup)
         access_log off;
-        return 200 "OK\n";
+        return 200 "OK\n";                  # Quotes preserve spaces and '\n' escape sequences
         add_header Content-Type text/plain;
     }
-}
+}                                           # '}' closes the block context
 ```
 
-| Directive | Context | Data Type / Syntax | Meaning & Behavior |
-| :--- | :--- | :--- | :--- |
-| `server { ... }` | `http` | Block | Defines a virtual server instance. |
-| `listen 8080 default_server;` | `server` | `port [flags]` | Binds IPv4 `0.0.0.0:8080`. `default_server` handles requests whose `Host` header does not match another `server_name`. |
-| `listen [::]:8080 default_server;` | `server` | `ipv6:port [flags]` | Binds IPv6 `[::]:8080` (safe to omit if IPv6 is disabled, but standard on Debian 12). |
-| `server_name web-01.nusantara.id _;` | `server` | Space-separated strings | Matches `Host: web-01.nusantara.id` (change to `web-02.nusantara.id` on `web-02`); `_` is a catch-all invalid hostname convention. |
-| `root /var/www/nusantara/html;` | `server` | Filesystem path | Base directory prepended to URI to locate static files. |
-| `index index.html;` | `server` | Filename(s) | File served when URI ends with `/`. |
-| `access_log ... combined;` | `server` | `path [format]` | Logs every request using the built-in `combined` format (`$remote_addr`, `$request`, `$status`, `$body_bytes_sent`, `$http_referer`, `$http_user_agent`). |
-| `error_log ... warn;` | `server` | `path [level]` | Logs errors at severity `warn` or higher (`warn`, `error`, `crit`, `alert`, `emerg`). |
-| `try_files $uri $uri/ =404;` | `location` | File list + fallback | Checks if `$uri` is a file, then `$uri/` is a directory, else returns HTTP `404`. |
-| `location /healthz` | `server` | Prefix match | Dedicated lightweight health endpoint returning `200 OK` without disk I/O or log noise. |
+| Character / Token | Exact Syntactic Role | Common Trap |
+| :--- | :--- | :--- |
+| `{` and `}` | **Block context delimiters** (`http { ... }`, `server { ... }`, `location / { ... }`). | Unmatched `{` or `}` causes `[emerg] unexpected end of file`. |
+| `;` | **Simple directive terminator**. Every non-block directive must end with `;`. | Missing `;` on line $N$ causes Nginx to report `unexpected "}"` or `invalid number of arguments` on line **$N+1$**! |
+| `#` | **Comment marker** (valid anywhere outside quotes). | Putting `#` inside an unquoted string truncates the directive. |
+| `$` | **Runtime variable prefix** (`$uri`, `$host`, `$remote_addr`). | Escaping `$` in `cat <<EOF` without quoting `'EOF'` causes Bash to expand `$uri` to empty string! Always use `cat <<'EOF'`. |
+| `=` | **1. Exact `location = /path` modifier.** **2. Status fallback** (`=404` in `try_files`). | Confusing `location /healthz` (prefix) with `location = /healthz` (exact). |
+| `"` and `'` | **String delimiters** for values containing spaces, `;`, or `\n` (`"OK\n"`). | Unquoted `return 200 OK\n;` fails argument parsing. |
+| `[` and `]` | **IPv6 literal wrapper** (`[::]:8080`) so the port colon is unambiguous. | Writing `listen :::8080;` fails syntax validation. |
+| Whitespace | Spaces/newlines separate tokens only; indentation has **zero** semantic meaning. | Unlike YAML/Python, indentation never defines nesting—only `{}` does. |
+
+### 2. Semantic Level: Parser Lifecycle, Scope, Precedence & Security
+1. **Parser Lifecycle**: On start/reload, the master process reads `/etc/nginx/nginx.conf`, expands `include /etc/nginx/conf.d/*.conf;` and `include /etc/nginx/sites-enabled/*;` in lexical order, and compiles `server_name` hash tables and `location` radix trees in memory.
+2. **Scope & Precedence**:
+   - **Context Hierarchy**: `main` (`user`, `worker_processes`) → `events` (`worker_connections`) → `http` → `server` → `location`.
+   - **Inheritance Trap**: Child blocks inherit scalar directives (`root`, `access_log`) from parents, **but array directives** (`add_header`, `proxy_set_header`) are **completely replaced** if you define even one `add_header` inside a `location` block!
+   - **Location Matching Order**: Exact (`=`) → Preferential Prefix (`^~`) → Regex (`~` / `~*`, first match in file wins) → Longest Prefix (`/`).
+3. **Validation & Reload/Restart**:
+   - Validate with `sudo nginx -t` (or `sudo nginx -T`).
+   - Reload gracefully with `sudo systemctl reload nginx` (`SIGHUP`). If config is invalid, `reload` fails safely and existing workers **keep serving the old config**.
+4. **Security**:
+   - Workers run as unprivileged `www-data` (`user www-data;` in `nginx.conf`).
+   - Removing `/etc/nginx/sites-enabled/default` ensures port `80` is not left accidentally open on backend nodes.
 
 ---
 
@@ -199,7 +292,10 @@ systemctl status nginx --no-pager
 ```
 
 ### Lesson 2: Create the Document Root and Distinct Backend Pages
-Create `/var/www/nusantara/html` and set ownership to `www-data`:
+> [!NOTE]
+> **Design Choice**: Using `cat <<'EOF'` (single-quoted `'EOF'`) prevents Bash from expanding `$uri` inside Nginx configs, and setting `chown -R www-data:www-data` + `0755` ensures workers can traverse `/var/www/nusantara/html` and read `index.html` (`0644`).
+
+Create `/var/www/nusantara/html`:
 ```bash
 sudo mkdir -p /var/www/nusantara/html
 ```
@@ -265,6 +361,9 @@ EOF
 ```
 
 ### Lesson 4: Disable Default Site, Enable Backend Site, Validate, and Reload
+> [!TIP]
+> **Operational Trade-Off**: Always run `sudo nginx -t` before `sudo systemctl reload nginx`—and prefer `reload` (`SIGHUP`) over `restart` so in-flight HTTP keep-alive connections from `web-lb` are drained gracefully rather than reset.
+
 Remove the default port `80` symlink so the backend only listens on `8080`, enable the new site, test syntax, and reload:
 ```bash
 sudo rm -f /etc/nginx/sites-enabled/default

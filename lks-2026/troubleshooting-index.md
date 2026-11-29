@@ -38,25 +38,25 @@ sudo tcpdump -ni any -c 20 host 10.20.20.30
 
 | Exact Symptom / Error Message | Likely Layer | Primary Host(s) | Milestone | M17 Scenario |
 | :--- | :--- | :--- | :--- | :--- |
-| `Network is unreachable` / `No route to host` | L3 Routing | `gw`, `client` | M01, M09, M15 | [Scenario 15](milestones/m17-failure-engineering.md#scenario-15-missing-vpn-route-fwnusantaraid-clientnusantaraid) |
-| `Connection timed out` across zones (`tun0` -> `INT`) | L3/L4 `nftables` / `ip_forward` | `fw.nusantara.id` | M02, M10 | [Scenario 12](milestones/m17-failure-engineering.md#scenario-12-wrong-nftables-chain-hook-fwnusantaraid), [Scenario 13](milestones/m17-failure-engineering.md#scenario-13-missing-ipv4-forwarding-fwnusantaraid), [Scenario 14](milestones/m17-failure-engineering.md#scenario-14-broken-nat-masquerade-dnat-fwnusantaraid) |
-| `SERVFAIL` or `named.service` failed | L7 DNS | `int-mail.nusantara.id` | M03 | [Scenario 1](milestones/m17-failure-engineering.md#scenario-1-dns-zone-syntax-error-int-mailnusantaraid) |
-| Stale DNS answers / wrong SOA MNAME | L7 DNS | `int-mail.nusantara.id` | M03 | [Scenario 2](milestones/m17-failure-engineering.md#scenario-2-incorrect-soa-record-int-mailnusantaraid) |
-| `NXDOMAIN` on `dig -x <IP>` | L7 DNS (PTR) | `int-mail.nusantara.id` | M03 | [Scenario 3](milestones/m17-failure-engineering.md#scenario-3-missing-ptr-record-int-mailnusantaraid) |
+| `Network is unreachable` / `No route to host` | L3 Routing | `gw`, `client` | M01, M09, M15 | [Scenario 15](milestones/m17-failure-engineering.md#scenario-15-missing-vpn-route-gwnusantaraid-clientnusantaraid) |
+| `Connection timed out` across zones (`tun0` -> `INT`) | L3/L4 `nftables` / `ip_forward` | `fw.nusantara.id` | M02, M10 | [Scenario 12](milestones/m17-failure-engineering.md#scenario-12-wrong-nftables-chain-hook-gwnusantaraid-fwnusantaraid), [Scenario 13](milestones/m17-failure-engineering.md#scenario-13-missing-ipv4-forwarding-gwnusantaraid-fwnusantaraid), [Scenario 14](milestones/m17-failure-engineering.md#scenario-14-broken-nat-masquerade-dnat-gwnusantaraid-fwnusantaraid) |
+| `SERVFAIL` or `named.service` failed | L7 DNS | `int-mail.nusantara.id` | M03 | [Scenario 1](milestones/m17-failure-engineering.md#scenario-1-dns-zone-syntax-error-ns1nusantaraid-int-mailnusantaraid) |
+| Stale DNS answers / wrong SOA MNAME | L7 DNS | `int-mail.nusantara.id` | M03 | [Scenario 2](milestones/m17-failure-engineering.md#scenario-2-incorrect-soa-record-ns1nusantaraid-int-mailnusantaraid) |
+| `NXDOMAIN` on `dig -x <IP>` | L7 DNS (PTR) | `int-mail.nusantara.id` | M03 | [Scenario 3](milestones/m17-failure-engineering.md#scenario-3-missing-ptr-record-ns1nusantaraid-int-mailnusantaraid) |
 | `Could not resolve host: *.int.nusantara.id` (VPN up) | L7 Client DNS | `client.nusantara.id` | M10, M15 | [Scenario 21](milestones/m17-failure-engineering.md#scenario-21-post-vpn-dns-failure-clientnusantaraid) |
 | `curl: (60) unable to get local issuer certificate` | L5/L6 PKI Trust | `client.nusantara.id` | M04, M15 | [Scenario 8](milestones/m17-failure-engineering.md#scenario-8-untrusted-ca-clientnusantaraid) |
-| `curl: (60) no alternative certificate subject name matches` | L5/L6 X.509 SAN | `proxy`, `ca` | M04, M07 | [Scenario 7](milestones/m17-failure-engineering.md#scenario-7-wrong-x509-san-web-lbnusantaraid-int-mailnusantaraid) |
-| `curl: (60) certificate has expired` | L5/L6 X.509 / NTP | `proxy`, `mail`, `ca` | M04, M07 | [Scenario 9](milestones/m17-failure-engineering.md#scenario-9-expired-tls-certificate-web-lbnusantaraid-int-mailnusantaraid) |
-| `ldap_bind: Invalid credentials (49)` / `-1 Can't contact` | L7 LDAP / TLS | `int-mail.nusantara.id` | M05 | [Scenario 4](milestones/m17-failure-engineering.md#scenario-4-ldap-bind-failure-int-mailnusantaraid) |
-| `ldap_search: No such object (32)` | L7 LDAP Base DN | `ldap`, `mail`, `gw` | M05, M06 | [Scenario 5](milestones/m17-failure-engineering.md#scenario-5-wrong-ldap-base-dn-int-mailnusantaraid-clients) |
+| `curl: (60) no alternative certificate subject name matches` | L5/L6 X.509 SAN | `proxy`, `ca` | M04, M07 | [Scenario 7](milestones/m17-failure-engineering.md#scenario-7-wrong-x509-san-proxynusantaraid-web-lbnusantaraid) |
+| `curl: (60) certificate has expired` | L5/L6 X.509 / NTP | `proxy`, `mail`, `ca` | M04, M07 | [Scenario 9](milestones/m17-failure-engineering.md#scenario-9-expired-tls-certificate-proxynusantaraid-int-mailnusantaraid) |
+| `ldap_bind: Invalid credentials (49)` / `-1 Can't contact` | L7 LDAP / TLS | `int-mail.nusantara.id` | M05 | [Scenario 4](milestones/m17-failure-engineering.md#scenario-4-ldap-bind-failure-ldapintnusantaraid-int-mailnusantaraid) |
+| `ldap_search: No such object (32)` | L7 LDAP Base DN | `ldap`, `mail`, `gw` | M05, M06 | [Scenario 5](milestones/m17-failure-engineering.md#scenario-5-wrong-ldap-base-dn-ldapintnusantaraid-clients) |
 | User denied despite valid password (group check fail) | L7 LDAP Group | `int-mail.nusantara.id` | M06 | [Scenario 6](milestones/m17-failure-engineering.md#scenario-6-invalid-ldap-group-membership-filter) |
 | `503 Service Unavailable` (Backend down) | L7 HTTP / LB | `web-dmz`, `web-int` | M07, M08 | [Scenario 10](milestones/m17-failure-engineering.md#scenario-10-nginx-service-down-web-dmz-web-int) |
-| `503` even though Nginx returns `200` locally | L7 HAProxy Check | `web-lb.nusantara.id` | M07 | [Scenario 11](milestones/m17-failure-engineering.md#scenario-11-haproxy-backend-health-check-fail-web-lbnusantaraid) |
-| `AUTH_FAILED` on OpenVPN connect | L7 VPN/LDAP Auth | `gw`, `client` | M09, M15 | [Scenario 16](milestones/m17-failure-engineering.md#scenario-16-openvpn-ldap-auth-fail-fwnusantaraid) |
-| Email accepted (`250 OK`) but stuck in `mailq` (`deferred`) | L7 SMTP / LMTP | `int-mail.nusantara.id` | M11, M12 | [Scenario 17](milestones/m17-failure-engineering.md#scenario-17-postfix-mail-queue-stuck-int-mailnusantaraid) |
-| `chdir(/var/mail/vhosts/...) failed: Permission denied` | L7 Maildir Perms | `int-mail.nusantara.id` | M12 | [Scenario 18](milestones/m17-failure-engineering.md#scenario-18-dovecot-mailbox-permissions-error-int-mailnusantaraid) |
-| `Syntax Error while loading YAML` | Automation | `int-mail.nusantara.id` | M13, M14 | [Scenario 19](milestones/m17-failure-engineering.md#scenario-19-ansible-yaml-jinja2-syntax-error-int-mailnusantaraid) |
-| Second Ansible run reports `changed > 0` | Automation | `int-mail.nusantara.id` | M13, M14 | [Scenario 20](milestones/m17-failure-engineering.md#scenario-20-ansible-non-idempotent-task-int-mailnusantaraid) |
+| `503` even though Nginx returns `200` locally | L7 HAProxy Check | `web-lb.nusantara.id` | M07 | [Scenario 11](milestones/m17-failure-engineering.md#scenario-11-haproxy-backend-health-check-fail-proxynusantaraid-web-lbnusantaraid) |
+| `AUTH_FAILED` on OpenVPN connect | L7 VPN/LDAP Auth | `gw`, `client` | M09, M15 | [Scenario 16](milestones/m17-failure-engineering.md#scenario-16-openvpn-ldap-auth-fail-gwnusantaraid) |
+| Email accepted (`250 OK`) but stuck in `mailq` (`deferred`) | L7 SMTP / LMTP | `int-mail.nusantara.id` | M11, M12 | [Scenario 17](milestones/m17-failure-engineering.md#scenario-17-postfix-mail-queue-stuck-mailintnusantaraid-int-mailnusantaraid) |
+| `chdir(/var/mail/vhosts/...) failed: Permission denied` | L7 Maildir Perms | `int-mail.nusantara.id` | M12 | [Scenario 18](milestones/m17-failure-engineering.md#scenario-18-dovecot-mailbox-permissions-error-mailintnusantaraid-int-mailnusantaraid) |
+| `Syntax Error while loading YAML` | Automation | `int-mail.nusantara.id` | M13, M14 | [Scenario 19](milestones/m17-failure-engineering.md#scenario-19-ansible-yaml-jinja2-syntax-error-mgmtnusantaraid) |
+| Second Ansible run reports `changed > 0` | Automation | `int-mail.nusantara.id` | M13, M14 | [Scenario 20](milestones/m17-failure-engineering.md#scenario-20-ansible-non-idempotent-task-mgmtnusantaraid) |
 
 ---
 

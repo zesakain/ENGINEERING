@@ -1,6 +1,6 @@
 # Milestone 13: Roundcube Webmail with Nginx, PHP-FPM & TLS
 
-- **Target Host:** `int-mail.nusantara.id`
+- **Target Host:** `int-mail.nusantara.id` (`vmbr3=INT`)
 - **Primary Lab OS:** Debian 12 (Bookworm)
 - **URL:** `https://int-mail.nusantara.id`
 - **Prerequisite Milestones:** M11 (Postfix SMTP Submission port 587), M12 (Dovecot IMAPS port 993 + LDAP auth for `boaz` and `budi`), TLS `mail.pem`
@@ -24,34 +24,27 @@ By the end of this milestone, you will deploy **Roundcube Webmail** on `int-mail
 | :--- | :--- | :--- |
 | **Postfix (M11)** | Listening on port `587` (`submission`) with `STARTTLS` + Dovecot SASL | `ss -tlpn \| grep :587` |
 | **Dovecot (M12)** | Listening on port `993` (`imaps`) with LDAP auth for `boaz` and `budi` | `sudo doveadm auth test boaz 'PASS'` |
-| **DNS Resolution** | `int-mail.nusantara.id` resolves to this host's IP | `dig +short int-mail.nusantara.id` |
+| **DNS Resolution** | `int-mail.nusantara.id` resolves to this host's IP on `vmbr3=INT` | `dig +short int-mail.nusantara.id` |
 | **TLS Certificate** | `/etc/ssl/mail/mail.pem` (contains cert + key, or paired with key) | `openssl x509 -in /etc/ssl/mail/mail.pem -noout -subject` |
 
 ---
 
 ## C. Core Concepts & Protocol Fundamentals
 
-### 1. What Roundcube Actually Is (and Is Not)
-Roundcube is a **stateless-mail IMAP/SMTP web client** written in PHP—it is **not** a mail server and does **not** store email bodies on disk or in SQL.
-- **Reading Mail:** Roundcube opens an IMAP(S) connection to Dovecot (port 993) on behalf of the logged-in browser user.
-- **Sending Mail:** Roundcube opens an SMTP Submission connection to Postfix (port 587) using the user's session credentials (`%u` / `%p`).
+### Progressive Mental Model: Webmail as a Stateless Protocol Translator
+1. **Level 1 (Browser $\neq$ Mail Protocol):** Web browsers only speak HTTP/HTTPS—they cannot open raw IMAPS (993) or SMTP Submission (587) sockets. Roundcube is a **PHP-based IMAP/SMTP client** that translates browser clicks into IMAP commands and SMTP submissions on the server side.
+2. **Level 2 (No Email Storage in SQL):** Roundcube does **not** store email bodies in MariaDB or SQLite. Emails remain in `/var/mail/vhosts/nusantara.id/<user>/Maildir` managed by Dovecot. The SQL database stores only **application metadata** (sessions, user preferences, identities, contacts, and optional header cache).
+3. **Level 3 (Process Isolation):** Nginx terminates TLS (`mail.pem`), serves static JS/CSS assets directly, and forwards `.php` requests over a FastCGI UNIX socket (`/run/php/php8.2-fpm.sock`) to PHP-FPM worker processes running as `www-data`.
 
-### 2. The Role of Roundcube's Database (SQLite vs. MariaDB)
-Because Roundcube does not store emails, its database is strictly for **application metadata**:
-- **User profiles & preferences** (timezone, skin, signature, identities like `boaz@nusantara.id`)
-- **Web sessions** (PHP/Roundcube session tokens and encrypted IMAP password in session)
-- **Personal address book / contacts**
-- **Optional IMAP header cache** (speeds up folder listing)
-
+### 1. Engineering Trade-Off: Roundcube Database Backend (MariaDB vs. SQLite3)
 | Database Backend | Debian 12 Package | Best For | Trade-offs |
 | :--- | :--- | :--- | :--- |
-| **SQLite3** | `roundcube-sqlite3` | Single-server labs, zero daemon overhead | File-level locking; single-host only |
-| **MariaDB / MySQL** | `roundcube-mysql` + `mariadb-server` | Production, concurrent users, easy backups (`mysqldump`) | Extra daemon (`mariadb.service`) and DB user management |
+| **SQLite3** | `roundcube-sqlite3` | Single-server labs, zero daemon overhead | File-level write locking (`SQLITE_BUSY` under concurrent logins); single-host only; no network replication |
+| **MariaDB / MySQL** (**Chosen**) | `roundcube-mysql` + `mariadb-server` | Production, concurrent users, row-level InnoDB locking, hot backups (`mysqldump`) | Extra daemon (`mariadb.service`) and DB user/grant management (automated by Debian `dbconfig-common`) |
 
-### 3. Nginx + PHP-FPM vs. Apache2 + `mod_php`
-On Debian 12, **Nginx + PHP-FPM (`php8.2-fpm`)** is preferred for memory efficiency and process isolation:
-- **Nginx** handles TLS termination (`mail.pem`), static assets (CSS/JS/images), and proxies `.php` requests over a FastCGI UNIX socket (`/run/php/php8.2-fpm.sock`) to PHP-FPM.
-- *(Alternative)* **Apache2** (`apache2` + `libapache2-mod-php8.2` or `php8.2-fpm`) works via Debian's `/etc/roundcube/apache.conf`, but Nginx gives explicit control over FastCGI parameters and TLS headers.
+### 2. Engineering Trade-Off: Nginx + PHP-FPM vs. Apache2 + `mod_php`
+- **Nginx + PHP-FPM (`php8.2-fpm`) — Chosen:** Event-driven Nginx handles thousands of idle keepalive TLS connections with minimal RAM, while PHP-FPM isolates PHP execution in a dedicated worker pool (`www-data`) over `/run/php/php8.2-fpm.sock`. Gives explicit control over FastCGI parameters and dotfile/config blocking.
+- **Apache2 + `mod_php`:** Embeds the PHP interpreter into every Apache worker process, increasing per-connection memory footprint even when serving static CSS/PNG files.
 
 ---
 
@@ -94,55 +87,159 @@ flowchart LR
 
 ---
 
-## G. Command Anatomy (Token-by-Token)
+## G. Command Anatomy
 
-### 1. `nginx -t` — Validate Nginx Configuration Syntax
+Primary commands for validating Nginx and PHP-FPM are analyzed below using the **10-part Command Pedagogy (A–J)**.
+
+### Command 1: `nginx -t` — Validate Nginx Configuration Syntax & TLS Paths
+
+#### A. Problem & Motivation
+Reloading Nginx with a missing semicolon `;`, unclosed `{`, or unreadable `ssl_certificate` path can leave a running web server in a broken or un-reloadable state. `nginx -t` dry-runs the entire configuration tree and verifies file readability before touching the live master/worker processes.
+
+#### B. Command Identity
+- **Binary:** `/usr/sbin/nginx` (package `nginx`)
+- **Role:** Nginx HTTP/HTTPS daemon binary invoked in configuration-test mode.
+
+#### C. Syntax Grammar
+```text
+nginx [-t | -T] [-c <config-file>]
+```
+
+#### D. Token-by-Token Explanation
 ```bash
 sudo nginx -t
 ```
-| Token | Role | Explanation |
+| Token | Role | Mechanism / Meaning |
 | :--- | :--- | :--- |
-| `nginx` | Binary | `/usr/sbin/nginx` |
-| `-t` | Test Flag | Parses `/etc/nginx/nginx.conf` and all included `sites-enabled/*`, checks certificate paths and syntax without reloading |
+| `sudo` | Privilege Wrapper | Required because `nginx -t` reads `/etc/ssl/mail/mail.pem` (`0640 root:ssl-cert`) and tests opening the PID file. |
+| `nginx` | Binary | Invokes `/usr/sbin/nginx`. |
+| `-t` | Test Flag | Parses `/etc/nginx/nginx.conf` and all `include`d files (`sites-enabled/*`), checks syntax and SSL cert/key readability, then exits without binding ports. |
 
-### 2. `ln -s` — Enable Nginx Virtual Host
+#### E. Engineering Decision Analysis
+- **Why `nginx -t && sudo systemctl reload nginx`?** Chaining with `&&` guarantees `systemctl reload` is never executed if `nginx -t` returns non-zero.
+- **`-t` vs. `-T`:** `-t` prints only pass/fail; `-T` dumps the entire merged configuration across all `include` files—invaluable when debugging conflicting `server_name` blocks.
+
+#### F. I/O Semantics
+- **stdin:** Not read.
+- **stdout / stderr:** Nginx writes diagnostic lines (`nginx: the configuration file /etc/nginx/nginx.conf syntax is ok`, `nginx: configuration file /etc/nginx/nginx.conf test is successful`) to **`stderr`**.
+- **Exit Codes:** `0` = syntax and TLS files valid; `1` = syntax error, missing include, or unreadable cert/key.
+
+#### G. Reproducible Execution & Observation
 ```bash
-sudo ln -s /etc/nginx/sites-available/roundcube.conf /etc/nginx/sites-enabled/roundcube.conf
+sudo nginx -t
 ```
-| Token | Role | Explanation |
-| :--- | :--- | :--- |
-| `ln -s` | Symlink | Creates a symbolic link so Nginx loads the site from `sites-enabled/` |
-| Target / Link | Paths | Keeping the master file in `sites-available/` allows disabling the site by removing only the symlink |
-
-### 3. `curl -I` — Verify HTTPS Redirect and Response Headers
-```bash
-curl -Ik https://int-mail.nusantara.id/
+Expected output:
+```text
+nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
+nginx: configuration file /etc/nginx/nginx.conf test is successful
 ```
-| Token | Role | Explanation |
-| :--- | :--- | :--- |
-| `curl` | Binary | HTTP/HTTPS CLI client |
-| `-I` | HEAD Request | Fetches HTTP status line and response headers only |
-| `-k` | Insecure (lab) | Allows testing self-signed/internal CA certs before trusting CA locally (or pass `--cacert /path/to/ca.crt` for strict verification) |
 
-### 4. `php -m` — Verify Loaded PHP Modules
+#### H. Variations & Counterexamples
+- **Dump Full Effective Config:** `sudo nginx -T | grep -A 5 server_name`.
+- **Counterexample (Enabling site via `ln -s` without removing `default`):** If `/etc/nginx/sites-enabled/default` remains, `nginx -t` may pass, but requests without matching `Host` or IP-only requests hit the default site instead of Roundcube.
+
+#### I. Verification & Troubleshooting
+- If `nginx -t` reports `emerg` `unknown directive` or `unexpected "}"`, check the exact file and line number printed in `stderr` for a missing `;` on the preceding line.
+
+#### J. Discovery & Transfer
+- `man 8 nginx`, `nginx -h`.
+
+---
+
+### Command 2: `php -m` (and `php-fpm8.2 -t`) — Verify PHP Modules & FPM Pool Config
+
+#### A. Problem & Motivation
+Roundcube 1.6 silently fails or throws `500 Internal Server Error` (`Call to undefined function mb_internal_encoding()`) if required PHP extensions (`pdo_mysql`, `mbstring`, `intl`, `xml`, `openssl`) are missing, or if PHP-FPM's pool config has syntax errors.
+
+#### B. Command Identity
+- **Binaries:** `/usr/bin/php` (CLI, package `php8.2-cli`) and `/usr/sbin/php-fpm8.2` (FPM daemon, package `php8.2-fpm`).
+- **Role:** Runtime module inspector (`php -m`) and FPM pool syntax validator (`php-fpm8.2 -t`).
+
+#### C. Syntax Grammar
+```text
+php -m
+php-fpm8.2 -t
+```
+
+#### D. Token-by-Token Explanation
 ```bash
 php -m | grep -E 'pdo|mbstring|intl|xml|openssl'
 ```
-Confirms required PHP extensions are enabled in CLI/FPM.
+| Token | Role | Mechanism / Meaning |
+| :--- | :--- | :--- |
+| `php` | Binary | Invokes PHP 8.2 CLI interpreter. |
+| `-m` | Modules Flag | Prints all compiled-in and dynamically loaded `.so` extensions (`[PHP Modules]` and `[Zend Modules]`). |
+| `\| grep -E '...'` | Pipeline Filter | Filters output using Extended Regular Expressions for Roundcube's mandatory extensions. |
+
+#### E. Engineering Decision Analysis
+- **CLI (`php -m`) vs. FPM (`php-fpm8.2`):** On Debian 12, extensions enabled via `phpenmod` are symlinked into both `/etc/php/8.2/cli/conf.d/` and `/etc/php/8.2/fpm/conf.d/`, so `php -m` is a fast sanity check. However, if someone edited `fpm/php.ini` specifically, verify FPM pool health with `sudo php-fpm8.2 -t`.
+
+#### F. I/O Semantics
+- **stdin:** Not read.
+- **stdout:** List of active module names (one per line).
+- **stderr:** Prints warnings if a `.ini` file references a missing `.so` extension.
+- **Exit Codes:** `0` = success (or `grep` matched at least one module); `1` = `grep` found no matches or `php-fpm8.2 -t` failed.
+
+#### G. Reproducible Execution & Observation
+```bash
+php -m | grep -E 'pdo|mbstring|intl|xml|openssl'
+sudo php-fpm8.2 -t
+```
+Expected: `intl`, `mbstring`, `openssl`, `PDO`, `pdo_mysql`, `xml` appear, and `php-fpm8.2 -t` prints `test is successful`.
+
+#### H. Variations & Counterexamples
+- **Check PHP syntax of `config.inc.php` directly:** `sudo php -l /etc/roundcube/config.inc.php` catches missing `;` or unclosed quotes before a browser ever hits Nginx!
+- **Supporting CLI Tools:** `sudo ln -s /etc/nginx/sites-available/roundcube.conf /etc/nginx/sites-enabled/roundcube.conf` (enables vhost cleanly) and `curl -Ik https://int-mail.nusantara.id/` (verifies HTTP `301` redirect and HTTPS `200` headers).
+
+#### I. Verification & Troubleshooting
+- If `pdo_mysql` is missing, install `php-mysql` (`roundcube-mysql` pulls it in) and restart `php8.2-fpm`.
+
+#### J. Discovery & Transfer
+- `man 1 php`, `man 8 php-fpm8.2`.
 
 ---
 
 ## H. Configuration Anatomy
 
-### 1. Roundcube 1.6 (`config.inc.php`) Grammar & Debian 12 Changes
-`/etc/roundcube/config.inc.php` is a PHP array (`$config[...] = ...;`).
+This milestone combines two distinct configuration languages: **PHP** (`/etc/roundcube/config.inc.php`) and **Nginx** (`/etc/nginx/sites-available/roundcube.conf`).
 
+### 1. Character-Level Grammar
+
+#### A. Roundcube `/etc/roundcube/config.inc.php` (PHP Array Syntax)
+| Character / Token | Syntax Role | Behavior & Common Pitfalls |
+| :--- | :--- | :--- |
+| `<?php` | PHP Open Tag | Mandatory first line; without it, PHP outputs the file as raw text (exposing `des_key`!). |
+| `$config['key']` | Associative Array Key | `$` denotes a PHP variable; `['key']` indexes the global `$config` array. |
+| `=` | Assignment | Assigns scalar, array, or boolean to `$config['key']`. |
+| `;` | Statement Terminator | **Mandatory** at the end of every PHP statement. Missing `;` causes `500 Internal Server Error` (`ParseError`). |
+| `'...'` vs. `"..."` | String Quotes | Single quotes `'...'` are **literal** (best for `des_key` and `'%u'`/`'%p'` so `$` is never interpolated). Double quotes `"..."` interpolate `$variables` and `\n`. |
+| `[...]` | Array Literal | Used for `$config['plugins'] = ['archive', 'zipdownload'];` (PHP 5.4+ short array syntax). |
+| `//` or `/* */` | Comments | Single-line (`//`) or block (`/* ... */`) comments. |
+| `%u`, `%p` | Roundcube Placeholders | Expanded at runtime inside `smtp_user`/`smtp_pass` to the logged-in user's username and password. |
+
+#### B. Nginx `/etc/nginx/sites-available/roundcube.conf`
+| Character / Token | Syntax Role | Behavior & Common Pitfalls |
+| :--- | :--- | :--- |
+| `{` and `}` | Context Blocks | Group directives (`server { ... }`, `location / { ... }`). |
+| `;` | Directive Terminator | **Every** simple directive (`listen 80;`, `root /usr/share/roundcube;`) must end with `;`. |
+| `~` | Regex Location Modifier | `location ~ \.php$` performs a case-sensitive PCRE regex match (`\` escapes `.`, `$` anchors end-of-URI). |
+| `$` | Nginx Runtime Variable | `$host`, `$request_uri`, `$document_root`, `$fastcgi_script_name`. |
+| `#` | Comment | Ignores rest of line. |
+
+### 2. Semantic Level: Roundcube 1.6 Changes, Precedence & Reload
 > [!IMPORTANT]
 > Debian 12 Bookworm ships **Roundcube 1.6.x**. In Roundcube 1.6, legacy directives were renamed:
 > - `$config['default_host']` $\rightarrow$ **`$config['imap_host']`**
 > - `$config['smtp_server']` $\rightarrow$ **`$config['smtp_host']`**
 > Using the old 1.4 names triggers deprecation warnings or connection failures!
 
+- **Nginx `location` Precedence:** Exact (`=`) > Longest prefix with `^~` > First matching regex (`~` / `~*` in file order) > Longest standard prefix (`location /`). That is why `location ~ \.php$` is evaluated before `location /`.
+- **Reload Behavior:**
+  - `sudo nginx -t && sudo systemctl reload nginx` reloads virtual hosts gracefully without dropping active TLS sessions.
+  - Changes to `/etc/roundcube/config.inc.php` take effect **immediately** on the next HTTP request (run `sudo php -l /etc/roundcube/config.inc.php` to verify syntax; `systemctl reload php8.2-fpm` clears OPcache if enabled).
+- **Security:** `/etc/roundcube/config.inc.php` and `/etc/roundcube/debian-db.php` must be `0640 root:www-data` (readable by `php8.2-fpm`, hidden from unprivileged local users), and Nginx `location ~ ^/(config|temp|logs)/ { deny all; }` prevents web download.
+
+### 3. Core Directives
 | Directive | Type | Lab Value | Purpose |
 | :--- | :--- | :--- | :--- |
 | `$config['imap_host']` | String/Array | `'ssl://int-mail.nusantara.id:993'` | Connects to Dovecot IMAPS on port 993 |
@@ -152,15 +249,6 @@ Confirms required PHP extensions are enabled in CLI/FPM.
 | `$config['mail_domain']` | String | `'nusantara.id'` | Appended when user logs in as `boaz` without `@nusantara.id` |
 | `$config['des_key']` | String (24 bytes) | Random 24-char secret | Encrypts IMAP password inside the user session |
 | `$config['username_domain']` | String | `'nusantara.id'` | Normalizes `boaz` $\rightarrow$ `boaz@nusantara.id` if needed |
-
-### 2. Nginx FastCGI & TLS Directives
-- `ssl_certificate /etc/ssl/mail/mail.pem;` & `ssl_certificate_key /etc/ssl/mail/mail.pem;`
-- `fastcgi_pass unix:/run/php/php8.2-fpm.sock;` — forwards `.php` URIs to PHP-FPM.
-- `location ~ ^/(README|INSTALL|LICENSE|CHANGELOG|UPGRADING)$ { deny all; }` and `location ~ /\.(?!well-known) { deny all; }` — blocks access to sensitive dotfiles and metadata.
-
-### 3. Reload Behavior
-- `nginx -t && systemctl reload nginx` reloads virtual hosts gracefully without dropping active TLS sessions.
-- Changes to `/etc/roundcube/config.inc.php` take effect **immediately** on the next HTTP request (no service restart required, though `systemctl reload php8.2-fpm` clears OPcache if enabled).
 
 ---
 
@@ -205,7 +293,11 @@ $config['des_key'] = 'REPLACE_WITH_24_CHAR_KEY';
 $config['plugins'] = ['archive', 'zipdownload'];
 $config['language'] = 'en_US';
 ```
-*(If `mail.pem` uses an internal lab CA that PHP does not yet trust system-wide, either install your lab CA into `/usr/local/share/ca-certificates/nusantara-ca.crt` and run `sudo update-ca-certificates` — **best practice!** — or temporarily set `imap_conn_options` / `smtp_conn_options`.)*
+Validate PHP syntax immediately:
+```bash
+sudo php -l /etc/roundcube/config.inc.php
+```
+*(If `mail.pem` uses an internal lab CA that PHP does not yet trust system-wide, install your lab CA into `/usr/local/share/ca-certificates/nusantara-ca.crt` and run `sudo update-ca-certificates` — **best practice!**)*
 
 ### Lesson 3: Configure Nginx Virtual Host (`/etc/nginx/sites-available/roundcube.conf`)
 Create `/etc/nginx/sites-available/roundcube.conf`:

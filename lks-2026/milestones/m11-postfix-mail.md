@@ -1,9 +1,9 @@
 # Milestone 11: Postfix Mail Transfer Agent (MTA) with LDAP & Dovecot LMTP
 
-- **Target Host:** `int-mail.nusantara.id`
+- **Target Host:** `int-mail.nusantara.id` (`vmbr3=INT`)
 - **Primary Lab OS:** Debian 12 (Bookworm)
 - **Domain:** `nusantara.id`
-- **Prerequisite Milestones:** M01–M10 (Networking, DNS `MX`/`A` records, TLS PKI `mail.pem`, OpenLDAP directory `dc=nusantara,dc=id` with service account `uid=svc-mail,ou=services,dc=nusantara,dc=id` and `mail` group containing `boaz` and `budi`)
+- **Prerequisite Milestones:** M01–M10 (Networking on `vmbr3=INT`, DNS `MX`/`A` records, TLS PKI `mail.pem`, OpenLDAP directory `dc=nusantara,dc=id` with service account `uid=svc-mail,ou=services,dc=nusantara,dc=id` and `mail` group containing `boaz` and `budi`)
 
 ---
 
@@ -15,7 +15,7 @@ By the end of this milestone, you will engineer, secure, and validate a producti
 2. Integrate Postfix with OpenLDAP (`uid=svc-mail,ou=services,dc=nusantara,dc=id`) so only members of the `mail` group (`boaz`, `budi`) are recognized as valid virtual recipients.
 3. Enable authenticated SMTP Submission on **port 587** (`submission`) with mandatory **STARTTLS** encryption using `mail.pem` and **Dovecot SASL** authentication.
 4. Route inbound and locally submitted mail to virtual **Maildir** storage via **Dovecot LMTP** over a local UNIX domain socket.
-5. Verify TLS negotiation, SMTP AUTH, and end-to-end delivery using `openssl s_client` and `swaks`.
+5. Verify TLS negotiation, SMTP AUTH, and end-to-end delivery using `openssl s_client`, `postmap`, `postqueue`, and `swaks`.
 
 ---
 
@@ -25,7 +25,7 @@ Before starting, verify these dependencies from earlier milestones are operation
 
 | Component | Expected State on `nusantara.id` | Verification Command |
 | :--- | :--- | :--- |
-| **Hostname & FQDN** | `int-mail.nusantara.id` resolves to the mail server IP | `hostnamectl` and `hostname -f` |
+| **Hostname & FQDN** | `int-mail.nusantara.id` resolves to the mail server IP on `vmbr3=INT` | `hostnamectl` and `hostname -f` |
 | **DNS Records** | `A int-mail.nusantara.id` and `MX nusantara.id -> int-mail.nusantara.id` | `dig +short MX nusantara.id` |
 | **TLS Certificate** | `mail.pem` (certificate + private key or cert/key pair) readable by root/mail daemons | `openssl x509 -in /etc/ssl/mail/mail.pem -noout -subject -dates` |
 | **OpenLDAP Directory** | `dc=nusantara,dc=id` reachable; `uid=svc-mail,ou=services,dc=nusantara,dc=id` can bind; `cn=mail,ou=groups,dc=nusantara,dc=id` contains `boaz` and `budi` | `ldapwhoami -x -H ldap://ldap.nusantara.id -D "uid=svc-mail,ou=services,dc=nusantara,dc=id" -W` |
@@ -37,24 +37,27 @@ Before starting, verify these dependencies from earlier milestones are operation
 
 ## C. Core Concepts & Protocol Fundamentals
 
-### 1. SMTP Roles: MSA vs. MTA vs. MDA
-Modern email separates responsibilities across distinct protocols and ports:
+### Progressive Mental Model: The Email Pipeline as a Relay Race
+1. **Level 1 (Separation of Roles):** No single daemon should both face untrusted internet SMTP traffic and write directly into user mailboxes as `root`. Modern email splits the pipeline into three distinct roles: **MSA** (accepts mail from authenticated users on port 587), **MTA** (routes/queues messages between domains on port 25), and **MDA** (writes accepted messages safely into user mailboxes via LMTP).
+2. **Level 2 (Identity Decoupling):** In a directory-backed enterprise (`dc=nusantara,dc=id`), `boaz@nusantara.id` is an LDAP entry, *not* a Linux `/etc/passwd` login user on `int-mail`. Postfix verifies recipient existence via `ldap:` maps (`virtual_mailbox_maps`) and delegates disk I/O to Dovecot LMTP running as a single unprivileged `vmail:vmail` (`5000:5000`) identity.
+3. **Level 3 (Privilege-Separated Queueing):** Postfix itself is a supervisor (`master`) coordinating isolated single-purpose workers (`smtpd`, `cleanup`, `qmgr`, `lmtp`). Even if `smtpd` is compromised on the network, it runs chrooted and unprivileged (`postfix`), unable to touch `/etc/shadow` or `/var/mail/vhosts/`.
 
+### 1. SMTP Roles: MSA vs. MTA vs. MDA
 - **MTA (Mail Transfer Agent) — Port 25 (SMTP):** Server-to-server mail relay. Receives mail from external domains for `nusantara.id` and relays outbound mail. Port 25 **must not** require authentication for inbound mail from external MTAs, and **must not** act as an open relay.
 - **MSA (Mail Submission Agent) — Port 587 (Submission):** Client-to-server mail injection (e.g., Thunderbird, Roundcube). **Requires** TLS (`STARTTLS`) and authentication (`SMTP AUTH`) before accepting mail for relay.
 - **MDA (Mail Delivery Agent) — LMTP (Local Mail Transfer Protocol):** Transfers accepted mail from Postfix into the user's mailbox store. Here, **Dovecot LMTP** acts as the MDA, writing messages into Maildir format and updating Dovecot indexes/quotas atomically.
 
-### 2. Maildir vs. mbox
-| Characteristic | `mbox` | `Maildir` |
+### 2. Engineering Trade-Off: `Maildir` vs. `mbox`
+| Characteristic | `mbox` | `Maildir` (**Chosen**) |
 | :--- | :--- | :--- |
-| **Storage Structure** | Single flat file per folder | Directory tree (`cur/`, `new/`, `tmp/`) with one file per message |
-| **Concurrency / Locking** | Requires file-level `flock`/`fcntl` locks; prone to corruption over NFS | Lock-free atomic delivery (`tmp/` $\rightarrow$ `new/` via `rename()`) |
-| **Backup & Deletion** | Deleting one message rewrites the entire file | Incremental backups and `O(1)` message deletion |
+| **Storage Structure** | Single flat file per folder (all messages concatenated with `From ` delimiters) | Directory tree (`cur/`, `new/`, `tmp/`) with one file per message |
+| **Concurrency / Locking** | Requires file-level `flock`/`fcntl` locks; prone to corruption over NFS or concurrent IMAP/MDA access | Lock-free atomic delivery (`tmp/` $\rightarrow$ `new/` via POSIX `rename()`) |
+| **Backup & Deletion** | Deleting one message rewrites the entire multi-GB file (`O(N)` I/O) | Incremental backups and `O(1)` `unlink()` deletion |
 | **Postfix / Dovecot Use** | Legacy | **Standard for virtual mailboxes** |
 
-### 3. Virtual Domains vs. Local UNIX Domains
-- **`mydestination` (Local):** Maps recipients to `/etc/passwd` system users. Poorly suited for multi-user/directory-backed mail servers.
-- **`virtual_mailbox_domains` (Virtual):** Decouples email addresses (`boaz@nusantara.id`) from OS accounts. All virtual mailboxes share a single dedicated unprivileged system owner (`vmail:vmail`, UID/GID `5000`).
+### 3. Engineering Trade-Off: Virtual Domains (`virtual_mailbox_domains`) vs. Local UNIX Domains (`mydestination`)
+- **`mydestination` (Local):** Maps recipients to `/etc/passwd` system users (`local(8)`). Requires creating OS accounts for every employee, mixing shell/OS identity with email identity.
+- **`virtual_mailbox_domains` (Virtual — Chosen):** Decouples email addresses (`boaz@nusantara.id`) from OS accounts. All virtual mailboxes share a single dedicated unprivileged system owner (`vmail:vmail`, UID/GID `5000`), while OpenLDAP controls who exists and belongs to the `mail` group.
 
 ---
 
@@ -86,7 +89,7 @@ Postfix is not a monolithic binary; `master` supervises specialized, privilege-s
 
 | Package (Debian 12) | Purpose | Key Binaries / Libraries |
 | :--- | :--- | :--- |
-| `postfix` | Core MTA daemon suite (`master`, `qmgr`, `smtpd`, `lmtp`) | `/usr/sbin/postfix`, `/usr/sbin/postconf`, `/usr/sbin/postmap` |
+| `postfix` | Core MTA daemon suite (`master`, `qmgr`, `smtpd`, `lmtp`) | `/usr/sbin/postfix`, `/usr/sbin/postconf`, `/usr/sbin/postmap`, `/usr/sbin/postqueue` |
 | `postfix-ldap` | Dynamic shared library (`postfix-ldap.so`) for `ldap:` lookup tables | `/usr/lib/postfix/postfix-ldap.so` |
 | `swaks` | Swiss Army Knife for SMTP — scripted TLS, AUTH, and header testing | `/usr/bin/swaks` |
 | `openssl` | TLS handshake inspection and certificate verification | `/usr/bin/openssl` |
@@ -110,80 +113,274 @@ Postfix is not a monolithic binary; `master` supervises specialized, privilege-s
 
 ---
 
-## G. Command Anatomy (Token-by-Token)
+## G. Command Anatomy
 
-### 1. `postconf` — Inspect and Modify `main.cf` Safely
-```bash
-postconf -e "virtual_mailbox_domains = nusantara.id"
+Each primary command in this milestone is analyzed using the **10-part Command Pedagogy (A–J)**.
+
+### Command 1: `postconf` — Inspect and Modify `main.cf` Safely
+
+#### A. Problem & Motivation
+Manually editing `/etc/postfix/main.cf` with `nano`/`vi` risks introducing duplicate keys (where the last one silently wins), typos in parameter names, or syntax errors. `postconf` parses Postfix's exact internal parameter table, preventing invalid parameter writes and allowing audits of non-default settings.
+
+#### B. Command Identity
+- **Binary:** `/usr/sbin/postconf` (package `postfix`)
+- **Role:** Postfix configuration reader, validator, and atomic editor for `main.cf` and `master.cf`.
+
+#### C. Syntax Grammar
+```text
+postconf [-d | -n | -M | -m] [-e "parameter = value" ...]
 ```
-| Token | Role | Explanation |
-| :--- | :--- | :--- |
-| `postconf` | Binary | `/usr/sbin/postconf` — Postfix configuration utility |
-| `-e` | Option (Edit) | Updates or appends the specified `parameter = value` in `/etc/postfix/main.cf` |
-| `"virtual_mailbox_domains = nusantara.id"` | Argument | Key-value pair; quotes prevent shell word splitting |
 
-Useful read-only flags: `postconf -n` (prints **only** non-default parameters in `main.cf`), `postconf -M` (prints `master.cf` services), `postconf -m` (lists supported lookup table types—confirm `ldap` appears!).
-
-### 2. `postmap` — Test Lookup Tables Without Sending Mail
+#### D. Token-by-Token Explanation
 ```bash
-postmap -q boaz@nusantara.id ldap:/etc/postfix/ldap-vmailbox.cf
+sudo postconf -e "virtual_mailbox_domains = nusantara.id"
 ```
-| Token | Role | Explanation |
+| Token | Role | Mechanism / Meaning |
 | :--- | :--- | :--- |
-| `postmap` | Binary | `/usr/sbin/postmap` — Postfix lookup table manager |
-| `-q` | Option (Query) | Queries the specified map for an exact key and prints the result to `stdout` |
-| `boaz@nusantara.id` | Search Key | Input email address passed as `%s` to the LDAP `query_filter` |
-| `ldap:/etc/postfix/ldap-vmailbox.cf` | Map Spec | Driver (`ldap:`) + path to LDAP map definition |
+| `sudo` | Privilege Wrapper | Required for `-e` because `/etc/postfix/main.cf` is owned by `root:root` (`0644`). |
+| `postconf` | Binary | Invokes `/usr/sbin/postconf`. |
+| `-e` | Edit Flag | Updates an existing `parameter = value` line in `/etc/postfix/main.cf` or appends it if absent. |
+| `"virtual_mailbox_domains = nusantara.id"` | Key-Value Argument | Quotes prevent the shell from splitting on spaces around `=`. |
 
-**Exit Codes:** `0` = match found; `1` = not found (or error—check `stderr` / `mail.log`).
+#### E. Engineering Decision Analysis
+- **`postconf -e` vs. manual `echo >> main.cf`:** Appending with `echo` creates duplicate entries if the parameter already exists (often set by Debian's `postfix` package installer, e.g., `mydestination`). `postconf -e` replaces in-place cleanly.
+- **Read-only inspection flags:** `postconf -n` shows **only** non-default parameters; `postconf -d` shows compiled-in defaults; `postconf -M` dumps `master.cf` services; `postconf -m` lists supported lookup table drivers (`ldap`, `hash`, `lmdb`, etc.).
 
-### 3. `swaks` — End-to-End Authenticated Submission Test
+#### F. I/O Semantics
+- **stdin:** Not read.
+- **stdout:** Prints queried parameters (for `-n`, `-d`, `-m`, `-M`) or nothing (for `-e`).
+- **stderr:** Prints warnings for unknown parameter names (`postconf: warning: ...: unknown parameter`) or permission errors.
+- **Exit Codes:** `0` = success; `1` = invalid option, unreadable config, or permission denied.
+
+#### G. Reproducible Execution & Observation
+```bash
+postconf -m | grep -w ldap
+sudo postconf -e "virtual_mailbox_domains = nusantara.id"
+postconf -n | grep virtual_mailbox_domains
+```
+Expected: `ldap` appears in `postconf -m`, and `postconf -n` prints `virtual_mailbox_domains = nusantara.id`.
+
+#### H. Variations & Counterexamples
+- **Shell `$` Expansion Pitfall:** Running `sudo postconf -e "myorigin = $mydomain"` (un-escaped `$mydomain` inside double quotes) causes Bash to expand `$mydomain` to an empty string! Always escape `\$mydomain` or use single quotes: `'myorigin = $mydomain'`.
+- **Counterexample (Forgetting Reload):** `postconf -e` writes to disk; running `master`/`smtpd` daemons do **not** see the change until `postfix reload` (or `systemctl reload postfix`).
+
+#### I. Verification & Troubleshooting
+- Always run `sudo postfix check` after `postconf -e` edits, then `postconf -n` to confirm effective values.
+
+#### J. Discovery & Transfer
+- `man 1 postconf`, `man 5 postconf` (lists every Postfix parameter and its default).
+
+---
+
+### Command 2: `postmap` — Test Lookup Tables Without Sending Mail
+
+#### A. Problem & Motivation
+Debugging LDAP `query_filter` syntax by sending test emails through `smtpd` $\rightarrow$ `cleanup` $\rightarrow$ `qmgr` is slow and noisy. `postmap -q` invokes Postfix's exact `postfix-ldap.so` driver directly from the CLI so you can test `boaz@nusantara.id` and negative cases in milliseconds.
+
+#### B. Command Identity
+- **Binary:** `/usr/sbin/postmap` (package `postfix`)
+- **Role:** Postfix lookup table builder (for `hash:`/`lmdb:` files) and query tester (`-q` for any map type including `ldap:`).
+
+#### C. Syntax Grammar
+```text
+postmap -q <search-key> <map-type>:<map-file>
+```
+
+#### D. Token-by-Token Explanation
+```bash
+sudo postmap -q boaz@nusantara.id ldap:/etc/postfix/ldap-vmailbox.cf
+```
+| Token | Role | Mechanism / Meaning |
+| :--- | :--- | :--- |
+| `sudo` | Privilege Wrapper | Needed because `/etc/postfix/ldap-vmailbox.cf` is `0640 root:postfix` (contains `bind_pw`). |
+| `postmap` | Binary | Invokes `/usr/sbin/postmap`. |
+| `-q` | Query Flag | Queries the specified table for an exact match of the key and prints the mapped value to `stdout`. |
+| `boaz@nusantara.id` | Search Key | Substituted into `%s` inside `query_filter` in `ldap-vmailbox.cf`. |
+| `ldap:/etc/postfix/ldap-vmailbox.cf` | Map Specifier | `ldap:` selects `/usr/lib/postfix/postfix-ldap.so`; the path points to the LDAP config. |
+
+#### E. Engineering Decision Analysis
+- **Why `postmap -q` instead of `ldapsearch` alone?** `ldapsearch` proves OpenLDAP works, but `postmap -q` proves *Postfix's* `postfix-ldap.so` library is installed, can read `ldap-vmailbox.cf`, and formats `result_format = %s/Maildir/` correctly.
+
+#### F. I/O Semantics
+- **stdin:** Not read (unless `-q -` is used for batch stdin queries).
+- **stdout:** Prints the resolved value (e.g., `boaz/Maildir/`) if found; empty if not found.
+- **stderr:** Prints LDAP bind/connection errors (e.g., `dict_ldap_connect: Unable to bind...`).
+- **Exit Codes:** `0` = key found; `1` = key not found (or lookup error).
+
+#### G. Reproducible Execution & Observation
+```bash
+sudo postmap -q boaz@nusantara.id ldap:/etc/postfix/ldap-vmailbox.cf
+# Output: boaz/Maildir/ (exit 0)
+sudo postmap -q nonexistent@nusantara.id ldap:/etc/postfix/ldap-vmailbox.cf
+echo $?
+# Output: 1 (no stdout)
+```
+
+#### H. Variations & Counterexamples
+- **Verbose LDAP Debugging:** `sudo postmap -v -q boaz@nusantara.id ldap:/etc/postfix/ldap-vmailbox.cf` prints the exact LDAP bind DN, search filter, and returned attributes.
+- **Counterexample (Running without `sudo`):** Fails with `open /etc/postfix/ldap-vmailbox.cf: Permission denied` because the file is `0640 root:postfix`.
+
+#### I. Verification & Troubleshooting
+- Exit code `1` with empty `stderr` means the LDAP query succeeded but matched 0 entries (check `memberOf` or `mail` attribute). Exit code `1` with `stderr` output means a bind/network/syntax error.
+
+#### J. Discovery & Transfer
+- `man 1 postmap`, `man 5 ldap_table`.
+
+---
+
+### Command 3: `postqueue` — Inspect and Control the Postfix Mail Queue
+
+#### A. Problem & Motivation
+When Dovecot LMTP is temporarily down or DNS fails, Postfix does not drop accepted messages—it moves them to the `deferred` queue. Engineers need a safe, non-destructive way to inspect queued messages, see *why* delivery was deferred, and force an immediate retry once the underlying fault is fixed.
+
+#### B. Command Identity
+- **Binary:** `/usr/sbin/postqueue` (package `postfix`; `mailq` is a symlink/alias to `postqueue -p`)
+- **Role:** Unprivileged user-facing interface to Postfix's queue manager (`qmgr` / `showq`).
+
+#### C. Syntax Grammar
+```text
+postqueue -p | -f | -i <queue-id> | -j
+```
+
+#### D. Token-by-Token Explanation
+```bash
+postqueue -p
+```
+| Token | Role | Mechanism / Meaning |
+| :--- | :--- | :--- |
+| `postqueue` | Binary | Invokes `/usr/sbin/postqueue` (connects to `showq` / `qmgr` sockets). |
+| `-p` | Print Flag | Prints the traditional `mailq`-style summary of all messages in `active`, `deferred`, and `hold` queues, including sender, recipient, and deferral reason. |
+
+#### E. Engineering Decision Analysis
+- **`postqueue -p` vs. `ls /var/spool/postfix/deferred`:** Queue files are binary-structured records (`qmgr` internal format) spread across hashed subdirectories. `postqueue -p` (or `postqueue -j` for JSON output) safely decodes sender, size, queue ID, and error reason via the `showq` daemon.
+
+#### F. I/O Semantics
+- **stdin:** Not read.
+- **stdout:** Prints `Mail queue is empty` or a table of Queue IDs, sizes, timestamps, and `(reason)`.
+- **stderr:** Errors if Postfix `master` is stopped (`postqueue: warning: Mail system is down`).
+- **Exit Codes:** `0` = queue queried/flushed; non-zero on fatal socket error.
+
+#### G. Reproducible Execution & Observation
+```bash
+postqueue -p
+# If deferred messages exist after fixing Dovecot LMTP:
+sudo postqueue -f
+```
+
+#### H. Variations & Counterexamples
+- **`postqueue -j`:** Outputs one JSON object per queued message—ideal for scripting/monitoring.
+- **`sudo postqueue -f`:** Flushes the entire queue (asks `qmgr` to retry all deferred mail immediately).
+- **Counterexample (`rm -rf /var/spool/postfix/deferred/*`):** Never manually `rm` queue files while Postfix is running; use `sudo postsuper -d <QUEUE_ID>` to delete a stuck message safely.
+
+#### I. Verification & Troubleshooting
+- After `sudo postqueue -f`, re-run `postqueue -p` and tail `journalctl -u postfix` to confirm `status=sent (250 2.0.0 ...)` via LMTP.
+
+#### J. Discovery & Transfer
+- `man 1 postqueue`, `man 1 postsuper`.
+
+---
+
+### Command 4: `swaks` — End-to-End Authenticated Submission Test
+
+#### A. Problem & Motivation
+Testing SMTP port 587 with raw `telnet` or `openssl s_client` requires manually base64-encoding `AUTH PLAIN` strings and typing SMTP commands under tight timeouts. `swaks` (*Swiss Army Knife for SMTP*) automates `EHLO` $\rightarrow$ `STARTTLS` $\rightarrow$ `AUTH PLAIN` $\rightarrow$ `MAIL FROM` $\rightarrow$ `RCPT TO` $\rightarrow$ `DATA` in one reproducible command and prints the exact protocol transcript.
+
+#### B. Command Identity
+- **Binary:** `/usr/bin/swaks` (package `swaks`, Perl-based)
+- **Role:** Scriptable SMTP/ESMTP diagnostic client.
+
+#### C. Syntax Grammar
+```text
+swaks --to <addr> --from <addr> --server <host> --port <port> [--tls] [--auth <mech> --auth-user <user> --auth-password <pass>]
+```
+
+#### D. Token-by-Token Explanation
 ```bash
 swaks --to budi@nusantara.id --from boaz@nusantara.id \
   --server int-mail.nusantara.id --port 587 --tls \
   --auth PLAIN --auth-user boaz --auth-password 'LabPassword'
 ```
-| Token | Role | Explanation |
+| Token | Role | Mechanism / Meaning |
 | :--- | :--- | :--- |
-| `swaks` | Binary | `/usr/bin/swaks` — SMTP transaction tester |
-| `--to budi@nusantara.id` | Envelope/Header | Sets `RCPT TO` and `To:` header |
-| `--from boaz@nusantara.id` | Envelope/Header | Sets `MAIL FROM` and `From:` header |
-| `--server int-mail.nusantara.id` | Target Host | Connects to the MSA host |
-| `--port 587` | Target Port | Targets SMTP Submission (port 587) instead of port 25 |
-| `--tls` | Security | Issues `STARTTLS` immediately after `EHLO` and upgrades to TLS |
-| `--auth PLAIN` | SASL Mechanism | Authenticates using `AUTH PLAIN` over the encrypted channel |
-| `--auth-user boaz` | Credential | Username passed to Dovecot SASL |
-| `--auth-password '...'` | Credential | Password for `boaz` |
+| `swaks` | Binary | Invokes `/usr/bin/swaks`. |
+| `--to budi@nusantara.id` | Envelope & Header | Sets SMTP `RCPT TO:<budi@nusantara.id>` and `To:` header. |
+| `--from boaz@nusantara.id` | Envelope & Header | Sets SMTP `MAIL FROM:<boaz@nusantara.id>` and `From:` header. |
+| `--server int-mail.nusantara.id` | Target Host | TCP destination hostname/IP. |
+| `--port 587` | Target Port | Connects to MSA Submission (587) instead of default port 25. |
+| `--tls` | Upgrade Flag | Issues `STARTTLS` after `EHLO`, performs TLS handshake, then re-issues `EHLO`. |
+| `--auth PLAIN` | SASL Mechanism | Sends `AUTH PLAIN <base64(\0user\0pass)>` over the encrypted TLS stream. |
+| `--auth-user boaz` | Credential | Username forwarded by Postfix to Dovecot SASL (`private/auth`). |
+| `--auth-password '...'` | Credential | Password for `boaz` (single-quoted to protect special characters like `!` from Bash). |
 
-### 4. `openssl s_client` — Inspect STARTTLS Negotiation & Certificate
+#### E. Engineering Decision Analysis
+- **Why `--tls` instead of `--tlsc`?** Port 587 (`submission`, RFC 6409) uses **explicit TLS** (`STARTTLS` upgrade after plaintext `EHLO`), whereas port 465 (`submissions`, RFC 8314) uses implicit TLS (`--tlsc`). Using `--tlsc` on port 587 hangs waiting for a ServerHello while Postfix waits for `EHLO`.
+
+#### F. I/O Semantics
+- **stdin:** Not read (unless `--body -` is passed).
+- **stdout:** Prints the full bidirectional SMTP transcript (`=== Trying...`, `<- 220`, `-> EHLO`, `-> STARTTLS`, `TLS started`, `-> AUTH PLAIN`, `<- 235 2.7.0 Authentication successful`, `<- 250 2.0.0 Ok: queued as ...`).
+- **Exit Codes:** `0` = message accepted (`250 Ok`); non-zero (e.g., `24` auth failed, `27` RCPT rejected, `29` TLS error) on protocol failure.
+
+#### G. Reproducible Execution & Observation
 ```bash
-openssl s_client -connect int-mail.nusantara.id:587 -starttls smtp -servername int-mail.nusantara.id
+swaks --to budi@nusantara.id --from boaz@nusantara.id \
+  --server int-mail.nusantara.id --port 587 --tls \
+  --auth PLAIN --auth-user boaz --auth-password 'LabPassword' \
+  --header "Subject: LKS M11 Test" --body "Postfix -> Dovecot LMTP OK"
 ```
-| Token | Role | Explanation |
-| :--- | :--- | :--- |
-| `openssl s_client` | Subcommand | TLS diagnostic client |
-| `-connect ...:587` | Target | TCP destination host and port |
-| `-starttls smtp` | Protocol Upgrade | Sends `EHLO` + `STARTTLS` before initiating the TLS handshake |
-| `-servername ...` | SNI | Sends Server Name Indication extension in ClientHello |
+Observe `235 2.7.0 Authentication successful` and `250 2.0.0 Ok: queued as <QUEUE_ID>`.
+
+#### H. Variations & Counterexamples
+- **TLS Certificate Inspection:** `openssl s_client -connect int-mail.nusantara.id:587 -starttls smtp -servername int-mail.nusantara.id </dev/null` verifies certificate chain and SNI independently of `swaks`.
+- **Counterexample (Omitting `--tls` on port 587):** Postfix rejects `AUTH` before `STARTTLS` because `master.cf` sets `-o smtpd_tls_auth_only=yes` and `-o smtpd_tls_security_level=encrypt` (`530 5.7.0 Must issue a STARTTLS command first`).
+
+#### I. Verification & Troubleshooting
+- If `swaks` fails at `AUTH PLAIN` with `535 5.7.8 Error: authentication failed`, check Dovecot `auth` (`doveadm auth test`) and `/var/spool/postfix/private/auth` permissions.
+
+#### J. Discovery & Transfer
+- `man 1 swaks`, `swaks --help`.
 
 ---
 
 ## H. Configuration Anatomy
 
-### 1. Grammar & Syntax Rules
-- **`/etc/postfix/main.cf`:** `parameter = value` pairs. Lines starting with `#` are comments. Lines starting with whitespace (spaces/tabs) are **continuation lines** of the previous parameter. Values may reference earlier parameters via `$parameter_name`.
-- **`/etc/postfix/master.cf`:** Fixed 8-column table:
-  `service  type  private  unpriv  chroot  wakeup  maxproc  command + args`
-  Indented lines immediately following a service line pass `-o parameter=value` overrides to that daemon only.
-- **`/etc/postfix/ldap-*.cf`:** `key = value` pairs consumed by `postfix-ldap`.
+Postfix configuration spans three files with distinct grammars: `/etc/postfix/main.cf`, `/etc/postfix/master.cf`, and `/etc/postfix/ldap-vmailbox.cf`.
 
-### 2. Scope & Precedence
-1. **Command-line `-o` overrides in `master.cf`** override **`main.cf`** for that specific service (e.g., `submission` sets `smtpd_tls_security_level=encrypt` while port 25 uses `may`).
-2. **`main.cf`** overrides **compiled-in Postfix defaults** (`postconf -d`).
-3. **Reload Behavior:**
-   - `postfix check`: Validates syntax and directory permissions without touching running daemons.
+### 1. Character-Level Grammar
+
+#### A. `/etc/postfix/main.cf` & `/etc/postfix/ldap-vmailbox.cf` (`key = value` format)
+| Character / Token | Syntax Role | Behavior & Common Pitfalls |
+| :--- | :--- | :--- |
+| `#` | Comment | Must be at the **start of a line** (`# comment`). Inline `#` at the end of a value line is treated as **part of the value**, NOT a comment! |
+| `=` | Assignment | Separates parameter name from value (`key = value`). Spaces around `=` are optional. |
+| Leading ` ` or `\t` | Line Continuation | Any line starting with whitespace is appended to the **previous** parameter's value. Never indent standalone parameters! |
+| `$` | Variable Expansion | `$mydomain` expands to the value of `mydomain` (lazy evaluation). In shell commands (`postconf -e`), escape as `\$mydomain`. |
+| `,` or ` ` | List Separator | Multi-value parameters (`smtpd_recipient_restrictions`) accept commas or whitespace. |
+| `%s` | LDAP Query Placeholder | In `ldap-vmailbox.cf`, `%s` is replaced by the full lookup key (`boaz@nusantara.id`) in `query_filter`, and by the `result_attribute` (`boaz`) in `result_format`. |
+
+#### B. `/etc/postfix/master.cf` (8-Column Fixed Positional Table)
+Each service line has **exactly 8 whitespace-separated columns**:
+```text
+# service   type  private  unpriv  chroot  wakeup  maxproc  command + args
+submission  inet  n        -       y       -       -        smtpd
+  -o syslog_name=postfix/submission
+  -o smtpd_tls_security_level=encrypt
+```
+| Character / Token | Syntax Role | Behavior & Common Pitfalls |
+| :--- | :--- | :--- |
+| `-` | Default Placeholder | Uses Postfix's compiled-in default for that column (`private=y`, `unpriv=y`, `chroot=y`, `wakeup=never`, `maxproc=100`). |
+| `y` / `n` | Boolean Flag | `n` in `private` is required for `inet` services; `y` in `chroot` confines `smtpd` to `/var/spool/postfix/`. |
+| Leading spaces + `-o` | Per-Service Override | Indented lines pass `-o param=value` to that daemon only. **No spaces** are allowed around `=` inside `-o param=value` (use commas or `${var}` if a value needs spaces). |
+
+### 2. Semantic Level: Parser Lifecycle, Scope, Precedence & Reload
+1. **Precedence Hierarchy (Highest to Lowest):**
+   - `master.cf` `-o param=value` overrides (scoped to that service, e.g., `submission` sets `smtpd_tls_security_level=encrypt` while port 25 uses `may`).
+   - `/etc/postfix/main.cf` (global; if a parameter appears twice, the **last** occurrence wins).
+   - Compiled-in Postfix defaults (`postconf -d`).
+2. **Validation:** `sudo postfix check` validates syntax, `master.cf` column counts, and queue directory permissions without touching running daemons.
+3. **Reload vs. Restart:**
    - `systemctl reload postfix` (`postfix reload`): Signals `master` to re-read `main.cf` and `master.cf` gracefully. Active `smtpd` workers finish their current session; new connections get the new config.
-   - `inet_interfaces` or `master.cf` port binding changes require `systemctl restart postfix`.
+   - Changing `inet_interfaces`, `inet_protocols`, or adding/removing `master.cf` port bindings requires `systemctl restart postfix`.
+4. **Security:** `/etc/postfix/ldap-vmailbox.cf` contains `bind_pw` in plaintext and **must** be `0640 root:postfix` so `proxymap`/`trivial-rewrite` can read it while unprivileged local users cannot.
 
 ### 3. Core `/etc/postfix/main.cf` Directives
 | Directive | Data Type | Lab Value | Purpose |
@@ -297,7 +494,7 @@ submission inet n       -       y       -       -       smtpd
   -o smtpd_recipient_restrictions=permit_sasl_authenticated,reject
   -o milter_macro_daemon_name=ORIGINATING
 ```
-Validate and reload:
+Validate and restart:
 ```bash
 sudo postfix check
 sudo systemctl enable --now postfix
@@ -330,7 +527,7 @@ sudo systemctl restart postfix
    ```
 5. **Queue & Log Inspection:**
    ```bash
-   mailq
+   postqueue -p
    journalctl -u postfix -n 30 --no-pager
    ```
 
@@ -410,4 +607,4 @@ Configure a **non-`mail` group user** in OpenLDAP (or test with a user outside `
 - **RFC 3207:** *SMTP Service Extension for Secure SMTP over Transport Layer Security (STARTTLS)* — [https://datatracker.ietf.org/doc/html/rfc3207](https://datatracker.ietf.org/doc/html/rfc3207)
 - **RFC 2033:** *Local Mail Transfer Protocol (LMTP)* — [https://datatracker.ietf.org/doc/html/rfc2033](https://datatracker.ietf.org/doc/html/rfc2033)
 - **Postfix Official Documentation:** `postconf(5)`, `master(5)`, `ldap_table(5)`, `VIRTUAL_README` — [https://www.postfix.org/documentation.html](https://www.postfix.org/documentation.html)
-- **Debian 12 Man Pages:** `man 5 postconf`, `man 8 master`, `man 1 postmap`, `man 1 swaks`
+- **Debian 12 Man Pages:** `man 5 postconf`, `man 8 master`, `man 1 postmap`, `man 1 postqueue`, `man 1 swaks`

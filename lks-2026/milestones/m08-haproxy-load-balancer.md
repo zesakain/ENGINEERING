@@ -33,30 +33,42 @@ By the end of this milestone, you will be able to:
 
 ## C. Topology & Addressing Scope
 
-Clients connect to `web-lb.nusantara.id` (`10.0.2.10`) on ports `80` and `443`. HAProxy redirects port `80` to `443`, terminates TLS, injects `via-proxy: web-lb.nusantara.id` on responses, and forwards plaintext HTTP/1.1 requests to `web-01` and `web-02` on port `8080`.
+Clients from **INT** (`vmbr3`, `10.0.1.0/24`), VPN, or **WAN** (`vmbr2`, via DNAT) connect to `web-lb.nusantara.id` (`10.0.2.10` in **DMZ**, `vmbr4`) on ports `80` and `443`. HAProxy redirects port `80` to `443`, terminates TLS, injects `via-proxy: web-lb.nusantara.id` on responses, and forwards plaintext HTTP/1.1 requests to `web-01` and `web-02` on port `8080`.
 
 ```mermaid
 flowchart LR
-    C["Client<br/>(INT / VPN / WAN DNAT)"] -->|"HTTP :80 (301/302 -> HTTPS)"| LB["web-lb.nusantara.id<br/>10.0.2.10<br/>HAProxy :80 & :443 (TLS)"]
+    C["Client<br/>(INT vmbr3 / VPN / WAN vmbr2 DNAT)"] -->|"HTTP :80 (301/302 -> HTTPS)"| LB["web-lb.nusantara.id<br/>10.0.2.10 (DMZ / vmbr4)<br/>HAProxy :80 & :443 (TLS)"]
     C -->|"HTTPS :443 (TLS)"| LB
-    LB -->|"HTTP :8080 (Round-Robin + httpchk)"| W1["web-01.nusantara.id<br/>10.0.2.11:8080"]
-    LB -->|"HTTP :8080 (Round-Robin + httpchk)"| W2["web-02.nusantara.id<br/>10.0.2.12:8080"]
+    LB -->|"HTTP :8080 (Round-Robin + httpchk)"| W1["web-01.nusantara.id<br/>10.0.2.11:8080 (DMZ / vmbr4)"]
+    LB -->|"HTTP :8080 (Round-Robin + httpchk)"| W2["web-02.nusantara.id<br/>10.0.2.12:8080 (DMZ / vmbr4)"]
 ```
 
-| Hostname | IPv4 | Role | Listening Ports | Upstream Targets |
-| :--- | :--- | :--- | :--- | :--- |
-| `web-lb.nusantara.id` | `10.0.2.10/24` | TLS Reverse Proxy / LB | `0.0.0.0:80`, `0.0.0.0:443` | `10.0.2.11:8080`, `10.0.2.12:8080` |
-| `web-01.nusantara.id` | `10.0.2.11/24` | Backend Origin 1 | `0.0.0.0:8080` | — |
-| `web-02.nusantara.id` | `10.0.2.12/24` | Backend Origin 2 | `0.0.0.0:8080` | — |
+| Hostname | Zone (Bridge) | IPv4 | Role | Listening Ports | Upstream Targets |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `web-lb.nusantara.id` | DMZ (`vmbr4`) | `10.0.2.10/24` | TLS Reverse Proxy / LB | `0.0.0.0:80`, `0.0.0.0:443` | `10.0.2.11:8080`, `10.0.2.12:8080` |
+| `web-01.nusantara.id` | DMZ (`vmbr4`) | `10.0.2.11/24` | Backend Origin 1 | `0.0.0.0:8080` | — |
+| `web-02.nusantara.id` | DMZ (`vmbr4`) | `10.0.2.12/24` | Backend Origin 2 | `0.0.0.0:8080` | — |
 
 ---
 
 ## D. Architecture & Design Reasoning
 
+### Progressive Mental Model
+1. **Level 1 — Intuitive Analogy (Security Checkpoint + Dispatcher)**: `web-lb` acts like an airport security checkpoint and gate dispatcher: it forces everyone through the encrypted HTTPS lane (`:80` → `:443`), unwraps TLS envelopes, stamps a `via-proxy` boarding pass on responses, and alternates passengers evenly between Gate `web-01` and Gate `web-02`.
+2. **Level 2 — `frontend` / `backend` + Active Health State Machine**: Traffic enters a `frontend` (`ft_http` or `ft_https`), passes through `http-request` rules, and is routed to a `backend` (`bk_web`). Independently, HAProxy's health checker probes `/healthz` every `3s` (`inter 3s`), driving each server through `UP` → `DOWN` (`fall 3`) → `UP` (`rise 2`).
+3. **Level 3 — Multi-Threaded `epoll` + FD-Passing Reloads**: HAProxy runs a single worker process with `nbthread` threads pinned to kernel `epoll` loops, and passes listening socket file descriptors over `/run/haproxy/admin.sock` (`expose-fd listeners`) during reloads so zero SYN packets are dropped.
+
 ### Why HAProxy in `mode http` (L7) Instead of `mode tcp` (L4)?
 - **TLS Termination & Inspection:** In `mode http`, HAProxy terminates TLS using OpenSSL, inspects/modifies HTTP headers (`X-Forwarded-For`, `via-proxy: web-lb.nusantara.id`), and performs HTTP-aware redirects (`http-request redirect scheme https`).
 - **Connection Multiplexing & Keep-Alive:** HAProxy maintains persistent TCP connections to clients while pooling or reusing connections to backend Nginx servers.
 - **Active L7 Health Checks:** Rather than merely checking if TCP port `8080` accepts a SYN (`L4` check), `option httpchk` sends `GET /healthz HTTP/1.1` and verifies an HTTP `200` status, catching wedged or misconfigured application workers.
+
+### Engineering Trade-Offs
+| Decision Axis | Option A | Option B | LKS 2026 Engineering Choice |
+| :--- | :--- | :--- | :--- |
+| **TLS Termination vs. Passthrough** | **TLS Termination (`mode http`)**: HAProxy decrypts `:443`, injects `via-proxy` / `X-Forwarded-For`, redirects `:80` → `:443`, and runs L7 `/healthz` checks. | **TLS Passthrough (`mode tcp`)**: HAProxy forwards encrypted bytes blindly based on SNI (`req.ssl_sni`); backends hold certs, no header injection or L7 health checks. | **TLS Termination (`mode http`)** — required for `via-proxy` header injection, `:80` → `:443` redirect, and centralized `web.pem` management. |
+| **Load-Balancing Algorithm** | **`balance roundrobin`**: Deterministic alternation (`web-01`, `web-02`, ...); supports dynamic weights. | **`balance leastconn`**: Routes to the server with fewest active connections; ideal for slow/uneven DB/API queries. | **`balance roundrobin`** for fast, uniform static Nginx backends and deterministic verification. |
+| **Redirect Status Code** | **`301 Moved Permanently`**: Cached aggressively by browsers; standard for production HTTPS enforcement. | **`302 Found`**: Not cached by browsers; safer during staging/lab changes. | **`301`** (with `302` noted as a reversible staging alternative). |
 
 ### Why a Combined PEM File (`web.pem`)?
 HAProxy's `crt /etc/haproxy/certs/web.pem` directive expects a single PEM file containing:
@@ -98,36 +110,75 @@ HAProxy's `crt /etc/haproxy/certs/web.pem` directive expects a single PEM file c
 
 ## G. Command Anatomy
 
-### 1. `sudo haproxy -c -f /etc/haproxy/haproxy.cfg`
-- `haproxy`: HAProxy daemon binary.
-- `-c`: **Check mode** — parses the configuration file, validates syntax, resolves backend addresses/certs, and exits `0` (valid) or `1` (error) without binding sockets.
-- `-f /etc/haproxy/haproxy.cfg`: Path to the configuration file to validate.
+The primary daemon command (`haproxy`) is analyzed below using the **10-part Command Pedagogy (A–J)**, followed by the supporting verification utilities.
 
-### 2. `sudo install -d -o root -g haproxy -m 0750 /etc/haproxy/certs`
-- `install`: Coreutils file/directory creator that atomically sets ownership and mode.
-- `-d`: Create directory (including parents if needed).
-- `-o root`: Set owner to `root`.
-- `-g haproxy`: Set group to `haproxy`.
-- `-m 0750`: Directory permissions (`rwxr-x---`), allowing `haproxy` to traverse and read files inside while blocking other unprivileged users.
+### 1. `haproxy`
 
-### 3. `curl -k -i -L https://10.0.2.10/`
-- `curl`: HTTP client.
-- `-k` (`--insecure`): Skips CA verification (use only when testing by IP before importing Nusantara Root CA; use `--cacert /etc/ssl/certs/nusantara-ca.crt` for full trust verification).
-- `-i`: Include response headers in output (shows `via-proxy: web-lb.nusantara.id`).
-- `-L`: Follow HTTP `301`/`302` `Location` redirects automatically.
+#### A. Problem & Motivation
+HAProxy configurations combine L4 socket bindings, TLS PEM bundles, ACL expressions, and backend health-check syntax. Reloading `haproxy.service` with a broken `haproxy.cfg` or an unreadable `web.pem` will fail `ExecStartPre` or crash the proxy. You need a dedicated pre-flight validator that parses the entire config, loads and verifies TLS certificates/keys, and resolves backend hostnames **before** touching the running daemon.
 
-### 4. `echo "show stat" | sudo socat stdio /run/haproxy/admin.sock | cut -d, -f1,2,18`
-- `echo "show stat"`: Sends the HAProxy Runtime API command `show stat` to `stdout`.
-- `socat stdio /run/haproxy/admin.sock`: Bridges standard input/output to the HAProxy admin Unix socket.
-- `cut -d, -f1,2,18`: Splits CSV output on `,` and extracts fields 1 (`pxname`), 2 (`svname`), and 18 (`status`: `UP`, `DOWN`, `OPEN`).
+#### B. Command Identity
+- **Binary**: `/usr/sbin/haproxy` (package `haproxy` on Debian 12 and RHEL 9).
+- **Privilege**: Requires `sudo` / `root` to read `/etc/haproxy/certs/web.pem` (`0640 root:haproxy`) and test privileged port bindings (`:80`, `:443`).
+
+#### C. Syntax Grammar
+```text
+haproxy -f <cfgfile|dir> [-c] [-q] [-V] [-db] [-Ws] [-x <unix_socket>] [-sf <pids...>]
+```
+
+#### D. Token-by-Token Explanation
+```bash
+sudo haproxy -c -f /etc/haproxy/haproxy.cfg
+```
+| Token | Role | Mechanics & Details |
+| :--- | :--- | :--- |
+| `sudo` | Privilege escalation | Grants `root` so `haproxy` can read `0640 root:haproxy` PEM files and chroot paths. |
+| `haproxy` | Daemon binary | Invokes the HAProxy 2.6 executable. |
+| `-c` | Check mode | Parses the config, validates all keywords, loads `crt` PEM files, and exits `0` (valid) or `1` (error) without binding sockets or forking. |
+| `-f /etc/haproxy/haproxy.cfg` | Config path | Specifies the configuration file (or directory of `*.cfg` files) to parse. |
+
+#### E. Engineering Decision Analysis
+- **`haproxy -c -f ...` vs `systemctl reload haproxy` directly**: `haproxy -c` prints exact `[ALERT]` file/line diagnostics (e.g., missing private key in `web.pem` or missing `timeout` in `defaults`) directly to your terminal, whereas `systemctl reload` only says `Job for haproxy.service failed`.
+- **`-Ws` (systemd master-worker) vs `-D` (legacy daemon)**: Debian 12's `haproxy.service` uses `-Ws` so systemd can track the master PID directly and pass listening FDs via `-x /run/haproxy/admin.sock` on reload.
+
+#### F. I/O Semantics
+- **Output (`stdout` / `stderr`)**: Prints `[NOTICE]`, `[WARNING]` (e.g., missing timeout), and `[ALERT]` (fatal parse/PEM errors) to `stderr`, followed by `Configuration file is valid` on `stdout` if exit `0`.
+- **Exit Codes**: `0` = valid; `1` = fatal `[ALERT]` error (syntax error, missing cert/key, unresolvable backend hostname).
+
+#### G. Reproducible Execution & Observation
+```bash
+sudo haproxy -c -f /etc/haproxy/haproxy.cfg
+# Expected output:
+# Configuration file is valid
+```
+
+#### H. Variations & Counterexamples
+- **Check + quiet (`-c -q`)**: Used in `ExecStartPre=/usr/sbin/haproxy -f $CONFIG -c -q` inside `haproxy.service`.
+- **Check version & OpenSSL build (`-vv`)**: `haproxy -vv` shows compiled OpenSSL version, `epoll` support, and PCRE2 regex engine.
+- **Counterexample**: Running `haproxy -c -f /etc/haproxy/haproxy.cfg` without `sudo` fails with `unable to load SSL private key from PEM file '/etc/haproxy/certs/web.pem'` if `web.pem` is `0640 root:haproxy`!
+
+#### I. Verification & Troubleshooting
+- Always run `sudo haproxy -c -f /etc/haproxy/haproxy.cfg` before `sudo systemctl reload haproxy`. Warnings (`[WARNING]`) still exit `0`—always read them!
+
+#### J. Discovery & Transfer
+- `man 1 haproxy`, `haproxy -h`, `haproxy -vv`.
+
+---
+
+### Supporting Utilities
+- **`sudo install -d -o root -g haproxy -m 0750 /etc/haproxy/certs`**: Atomically creates the cert directory with `root:haproxy` ownership and `0750` (`rwxr-x---`) mode so only `root` and `haproxy` can enter.
+- **`curl -k -i -L https://10.0.2.10/`**: `-k` skips CA check when testing raw IP (use `--cacert` or OS trust store with FQDN `https://web-lb.nusantara.id/`), `-i` prints response headers (`via-proxy`), `-L` follows `301`/`302` redirects.
+- **`echo "show stat" | sudo socat stdio /run/haproxy/admin.sock | cut -d, -f1,2,18`**: Queries HAProxy's Runtime API over the Unix socket and extracts CSV columns 1 (`pxname`), 2 (`svname`), and 18 (`status`: `UP`/`DOWN`).
 
 ---
 
 ## H. Configuration Anatomy
 
-### `/etc/haproxy/haproxy.cfg`
+HAProxy uses a **section-and-keyword line-oriented grammar** in `/etc/haproxy/haproxy.cfg`—completely different from Nginx's `{};` syntax!
 
+### 1. Character-Level Grammar
 ```haproxy
+# '#' begins a comment (valid at start of line or after whitespace).
 global
     log /dev/log local0
     log /dev/log local1 notice
@@ -138,7 +189,7 @@ global
     group haproxy
     daemon
 
-    # TLS hardening (TLS 1.2+ only)
+    # ':' separates TLS 1.3 ciphersuites in OpenSSL format
     ssl-default-bind-ciphersuites TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256
     ssl-default-bind-options ssl-min-ver TLSv1.2 no-tls-tickets
 
@@ -159,41 +210,57 @@ defaults
     errorfile 504 /etc/haproxy/errors/504.http
 
 frontend ft_http
-    bind *:80
+    bind *:80                                           # '*:' binds all IPv4 interfaces on port 80
     mode http
-    http-request redirect scheme https code 301 unless { ssl_fc }
+    http-request redirect scheme https code 301 unless { ssl_fc }  # '{ ... }' = inline anonymous ACL!
 
 frontend ft_https
     bind *:443 ssl crt /etc/haproxy/certs/web.pem
     mode http
     http-request set-header X-Forwarded-Proto https
-    http-request set-header X-Forwarded-For %[src]
+    http-request set-header X-Forwarded-For %[src]      # '%[...]' = sample fetch expression
     http-response set-header via-proxy web-lb.nusantara.id
     default_backend bk_web
 
 backend bk_web
     mode http
     balance roundrobin
-    option httpchk GET /healthz HTTP/1.1\r\nHost:\ web-lb.nusantara.id
+    option httpchk GET /healthz HTTP/1.1\r\nHost:\ web-lb.nusantara.id   # '\r\n' = CRLF; '\ ' = escaped space!
     http-check expect status 200
     server web-01 10.0.2.11:8080 check inter 3s fall 3 rise 2
     server web-02 10.0.2.12:8080 check inter 3s fall 3 rise 2
 ```
 
-| Section / Directive | Meaning & Behavior |
-| :--- | :--- |
-| `global` | Process-wide settings: syslog socket, `chroot`, `stats socket` (`expose-fd listeners` enables seamless reloads), unprivileged `user`/`group`, and minimum TLS 1.2. |
-| `defaults` | Inherited by all `frontend`/`backend` sections: `mode http`, `option httplog` (logs HTTP method, URI, status, timers), and mandatory `connect`/`client`/`server` timeouts. |
-| `frontend ft_http` | Listens on `:80`. `http-request redirect scheme https code 301` returns `301 Moved Permanently` (use `302` if temporary redirect is required). |
-| `frontend ft_https` | Listens on `:443` with TLS termination via `/etc/haproxy/certs/web.pem`. Injects `via-proxy: web-lb.nusantara.id` on every HTTP response returning to the client. |
-| `balance roundrobin` | Alternates new HTTP requests sequentially across healthy servers (`web-01`, `web-02`, `web-01`, ...). |
-| `option httpchk ...` | Sends `GET /healthz HTTP/1.1` every `3s` (`inter 3s`). Marks server `DOWN` after `3` consecutive failures (`fall 3`) and `UP` after `2` consecutive `200` responses (`rise 2`). |
+| Character / Token | Exact Syntactic Role | Common Trap |
+| :--- | :--- | :--- |
+| Newline (`\n`) | **Directive terminator** (HAProxy uses **no `;`**). | Adding `;` at the end of a line causes a syntax error (`unknown keyword` or `invalid argument`)! |
+| `{` and `}` | **Inline anonymous ACL delimiters** (`unless { ssl_fc }`). Must have spaces inside `{` and `}`! | Writing `{ssl_fc}` without spaces inside braces fails ACL parsing; using `{}` around `frontend`/`backend` blocks is invalid. |
+| `%[...]` | **Sample fetch / log-format expression** (`%[src]` extracts client IPv4). | Writing `$remote_addr` (Nginx syntax) sends literal text `$remote_addr`! |
+| `\r\n` and `\ ` | **Escaped CRLF and escaped literal space** inside `option httpchk`. | HAProxy tokenizes on unescaped spaces—forgetting `\ ` in `Host:\ web-lb.nusantara.id` splits `Host:` and `web-lb.nusantara.id` into separate arguments! |
+| `*:` | **Wildcard IPv4 bind** (`*:80`, `*:443`). | Writing `listen 80;` (Nginx syntax) is invalid; HAProxy uses `bind *:80`. |
+| `:` | **1. `IP:port` separator** (`10.0.2.11:8080`). **2. OpenSSL cipher delimiter** (`TLS_AES_128_...:TLS_AES_256_...`). | Putting spaces around `:` in cipher lists breaks TLS config. |
+| `#` | **Comment marker** (start of line or after whitespace). | Inline `#` inside a regex or string without escaping can truncate the line. |
+| Indentation | **Visual convention only**; section keywords (`global`, `defaults`, `frontend`, `backend`) start new scopes regardless of leading spaces. | Misleading indentation can trick humans into thinking a directive belongs to the previous section. |
+
+### 2. Semantic Level: Parser Lifecycle, Scope, Precedence & Security
+1. **Parser Lifecycle**: HAProxy parses `/etc/haproxy/haproxy.cfg` **top-to-bottom in a single pass**.
+2. **Scope & Precedence**:
+   - `global`: Process-wide settings (`user`, `chroot`, `stats socket`, TLS defaults).
+   - `defaults`: Inherited **only by `frontend`/`backend`/`listen` sections that appear *below* it** until the next `defaults` block. Putting `frontend` *above* `defaults` skips all timeouts!
+   - `http-request` / `http-response` rules: Evaluated **top-to-bottom**; terminating actions (`redirect`, `deny`) stop further rule evaluation.
+3. **Validation & Reload/Restart**:
+   - Validate with `sudo haproxy -c -f /etc/haproxy/haproxy.cfg`.
+   - Reload with `sudo systemctl reload haproxy` (`-Ws` + `-x /run/haproxy/admin.sock` `expose-fd listeners`) for zero-downtime FD handoff.
+4. **Security**:
+   - `chroot /var/lib/haproxy` + `user haproxy` confines the worker process.
+   - `/etc/haproxy/certs/web.pem` must be `0640 root:haproxy` (never `0644`).
+   - `ssl-min-ver TLSv1.2 no-tls-tickets` disables legacy SSLv3/TLS 1.0/1.1 and static session-ticket keys.
 
 ---
 
 ## I. Guided Implementation
 
-Perform all steps on **`web-lb.nusantara.id` (`10.0.2.10`)**.
+Perform all steps on **`web-lb.nusantara.id` (`10.0.2.10`, `vmbr4` DMZ)**.
 
 ### Lesson 1: Install HAProxy and `socat`
 ```bash
@@ -202,11 +269,14 @@ sudo apt-get install -y haproxy socat curl
 ```
 
 ### Lesson 2: Prepare `web.pem` for TLS Termination
+> [!IMPORTANT]
+> **PEM Ordering & Permissions**: HAProxy expects the leaf certificate **first** and the unencrypted private key **second** inside `/etc/haproxy/certs/web.pem`. Protect it with `0640 root:haproxy` so the unprivileged `haproxy` user can read it while other local users cannot.
+
 Create the restricted certificate directory:
 ```bash
 sudo install -d -o root -g haproxy -m 0750 /etc/haproxy/certs
 ```
-Combine the `web-lb.nusantara.id` certificate (signed by Nusantara Root CA) and its private key into `/etc/haproxy/certs/web.pem` (certificate **first**, private key **second**):
+Combine the `web-lb.nusantara.id` certificate (signed by Nusantara Root CA) and its private key into `/etc/haproxy/certs/web.pem`:
 ```bash
 # Replace source paths with your actual PKI artifact paths from earlier milestones
 sudo sh -c 'cat /etc/ssl/nusantara/web.crt /etc/ssl/nusantara/web.key > /etc/haproxy/certs/web.pem'

@@ -44,10 +44,16 @@ Public Key Infrastructure evolved from Whitfield Diffie and Martin Hellman's 197
 - **RFC 5280**: Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile.
 - **RFC 2986**: PKCS #10: Certification Request Syntax Specification (CSR format).
 - **RFC 6125 / RFC 2818**: Representation and Verification of Domain-Based Application Service Identity (SAN validation).
+- **RFC 8410**: Algorithm Identifiers for Ed25519, Ed448, X25519, and X448 for Use in X.509 Certificates.
 
 ---
 
 ## D. Core Concepts & Fundamentals
+
+### Progressive Mental Model
+1. **Level 1 — Intuitive Analogy (Passport & Embassy)**: A self-signed **Root CA** is like a sovereign passport office whose stamp everyone trusts in advance (installed in `/etc/ssl/certs/`). A **CSR** is your passport application containing your photo (public key) and identity, signed by you. The **Leaf Certificate** (`web.pem`) is the stamped passport issued by the CA, listing the exact border crossings (hostnames in **SAN**) where it is valid.
+2. **Level 2 — X.509 v3 Structure & Constraints**: Every certificate is an ASN.1 DER structure binding `Subject` + `Public Key` + `Validity` + `Extensions` (`basicConstraints`, `keyUsage`, `extendedKeyUsage`, `subjectAltName`), cryptographically signed by the `Issuer`'s private key.
+3. **Level 3 — Kernel & Library Verification Pipeline**: When `curl` or `openssl s_client` connects, the server sends its leaf certificate (and any intermediates) in the TLS `Certificate` message. The client walks the chain to a local Trust Anchor using $O(1)$ subject-hash symlinks (`<hash>.0`) in `/etc/ssl/certs/`, verifies each RSA/ECDSA signature, checks `Not Before`/`Not After` against the system clock, and matches the TLS SNI hostname against `subjectAltName`.
 
 ### 1. Chain of Trust
 A TLS client validates a server certificate by walking the signature chain up to a **Trust Anchor** (Root CA in `/etc/ssl/certs/`):
@@ -63,6 +69,13 @@ In RFC 5280, marking `basicConstraints = critical, CA:TRUE` and `keyUsage = crit
 - **`.pem` / `.crt`**: Base64-encoded X.509 certificate or key.
 - **`.key`**: Unencrypted or passphrase-encrypted PKCS #8 / RSA private key (`chmod 600`).
 - **`.csr`**: PKCS #10 Certificate Signing Request.
+
+### 4. Engineering Trade-Offs
+| Decision Axis | Option A | Option B | LKS 2026 Engineering Choice |
+| :--- | :--- | :--- | :--- |
+| **Asymmetric Algorithm** | **RSA (`2048`/`4096`-bit)**: Universal compatibility across all legacy TLS clients, Postfix, Dovecot, and OpenLDAP; larger keys and slower signing. | **ECDSA (`P-256`) / Ed25519**: 256-bit keys with ~128-bit security, tiny certs, and fast TLS handshakes; occasional compatibility gaps in older appliances. | **RSA-4096** (Root CA) + **RSA-2048** (leaf certs) for 100% compatibility across Debian 12 mail/web/LDAP stacks, generated via modern `openssl genpkey`. |
+| **Trust Model** | **Self-Signed Leaf Certs**: Quick to generate, but every client must pin every individual service cert. | **Internal Root CA + Leaf Certs**: Trust 1 Root CA (`ca.pem`) across all 6 hosts; rotate or add leaf certs anytime with zero client changes. | **Internal Root CA** (`Nusantara Root CA`) distributed to all 6 hosts' OS trust stores. |
+| **Leaf Validity** | **10 years (`3650` days)**: Rarely expires, but huge blast radius if a key leaks. | **~27 months (`825` days) or 398 days**: Aligns with modern TLS client limits (Apple/Chrome/NSS reject >825d/398d certs). | **`3650` days** for Root CA; **`825` days** for `web.pem` and `mail.pem`. |
 
 ---
 
@@ -100,138 +113,324 @@ flowchart TD
 
 ## G. Command Anatomy
 
-### 1. `openssl req` (Generate Root CA or CSR)
+Every OpenSSL subcommand below follows the **10-part Command Pedagogy (A–J)**.
+
+### 1. `openssl genpkey` (Generate Private Keys)
+
+#### A. Problem & Motivation
+Every X.509 certificate binds a **public key** to an identity, while the corresponding **private key** proves ownership during TLS handshakes or signs child certificates. You need a unified, modern command that seeds from the kernel CSPRNG (`getrandom(2)`) and generates PKCS #8 private keys across RSA, ECDSA, and Ed25519 without legacy algorithm-specific tools (`genrsa`, `ecparam`).
+
+#### B. Command Identity
+- **Binary**: `/usr/bin/openssl` (subcommand `genpkey`, package `openssl`).
+- **Output Format**: PKCS #8 PEM (`-----BEGIN PRIVATE KEY-----`) by default (unlike legacy `genrsa` which outputs PKCS #1 `-----BEGIN RSA PRIVATE KEY-----`).
+
+#### C. Syntax Grammar
+```text
+openssl genpkey -algorithm ALG [-pkeyopt opt:val ...] [-aes-256-cbc] [-out file.key]
+```
+
+#### D. Token-by-Token Explanation
+```bash
+sudo openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out /opt/grading/ca/private/ca.key
+```
+| Token | Role | Mechanics & Details |
+| :--- | :--- | :--- |
+| `openssl genpkey` | Subcommand | Unified private key generator (replaces deprecated `genrsa` and `gendsa`). |
+| `-algorithm RSA` | Key algorithm | Selects `RSA`, `EC`, or `ED25519`. |
+| `-pkeyopt rsa_keygen_bits:4096` | Algorithm parameter | Sets 4096-bit modulus for Root CA (use `2048` for leaf keys, or `ec_paramgen_curve:P-256` for ECDSA). |
+| `-out ...ca.key` | Output path | Writes PEM-encoded PKCS #8 key (if omitted, prints to `stdout`). |
+
+#### E. Engineering Decision Analysis
+- **`genpkey` vs `genrsa`**: `genpkey` is the official modern OpenSSL 1.1+/3.x interface supporting all algorithms and PKCS #8; `genrsa` still works for RSA-only scripts but is legacy.
+- **Passphrase (`-aes-256-cbc`) vs Unencrypted**: Encrypting `ca.key` adds defense-in-depth for offline CAs; server keys (`web.key`, `mail.key`) must be unencrypted so systemd daemons (`nginx`, `slapd`, `dovecot`) can boot unattended.
+
+#### F. I/O Semantics
+- **Input**: Reads entropy from kernel `getrandom(2)` / `/dev/urandom`.
+- **Output**: Writes PEM private key to `-out` (or `stdout`); prints progress dots (`.`/`+`) to `stderr` for RSA prime generation.
+- **Permissions Trap**: OpenSSL respects your shell `umask` (`0022` → `0644`!). Always run `umask 077` or `chmod 600` immediately after creating a key.
+
+#### G. Reproducible Execution & Observation
+```bash
+sudo openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out /opt/grading/ca/private/web.key
+sudo chmod 600 /opt/grading/ca/private/web.key
+head -n 1 /opt/grading/ca/private/web.key
+# Expected: -----BEGIN PRIVATE KEY-----
+```
+
+#### H. Variations & Counterexamples
+- **ECDSA P-256**: `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out ec.key`
+- **Ed25519**: `openssl genpkey -algorithm ED25519 -out ed.key`
+- **Counterexample**: Generating a key into `/opt/grading/ca/private/` without `chmod 600` leaves the key readable by `root` only if the parent dir is `chmod 700`, but if moved to `/etc/ssl/private/` with `0644`, any local user could steal the private key.
+
+#### I. Verification & Troubleshooting
+- Verify key integrity: `openssl pkey -in web.key -check -noout` (outputs `Key is valid`).
+
+#### J. Discovery & Transfer
+- `man 1 openssl-genpkey`, `man 1 openssl-pkey`.
+
+---
+
+### 2. `openssl req` (Generate Root CA or CSR)
+
+#### A. Problem & Motivation
+To obtain a signed certificate from a CA—or to bootstrap a self-signed Root CA—you must package your public key, Subject Distinguished Name (`/C=ID/O=Nusantara/CN=...`), and requested X.509 extensions into a standardized PKCS #10 CSR or self-signed X.509 v3 certificate.
+
+#### B. Command Identity
+- **Binary**: `/usr/bin/openssl` (subcommand `req`).
+- **Standards**: RFC 2986 (PKCS #10 CSR) and RFC 5280 (when `-x509` is specified).
+
+#### C. Syntax Grammar
+```text
+openssl req [-x509] [-new] [-nodes] -key keyfile [-sha256] [-days N]
+            [-config cnf] [-extensions sec] [-subj "/C=../O=../CN=.."] -out outfile
+```
+
+#### D. Token-by-Token Explanation
 ```bash
 openssl req -x509 -new -nodes -key ca.key -sha256 -days 3650 -config openssl-ca.cnf -extensions v3_ca -out /opt/grading/ca/ca.pem
 ```
-
 | Token | Role | Mechanics & Details |
 | :--- | :--- | :--- |
 | `openssl req` | Subcommand | PKCS #10 CSR and self-signed X.509 certificate generator. |
 | `-x509` | Self-sign mode | Outputs a self-signed X.509 certificate instead of a CSR. |
-| `-new` | New request | Prompts/reads `[ req_distinguished_name ]` from `-config` to build the Subject DN. |
-| `-nodes` | No DES encryption | Stores the private key unencrypted (if generating a key with `-newkey`). |
-| `-key ca.key` | Input private key | Signs the certificate using `ca.key`. |
-| `-sha256` | Digest algorithm | Uses SHA-256 for the certificate signature (never use deprecated SHA-1/MD5). |
-| `-days 3650` | Validity period | Sets `Not After` to 10 years from now. |
-| `-config openssl-ca.cnf` | Config file | Reads DN fields and extension sections. |
+| `-new` | New request | Reads `[ dn ]` / prompts for Subject DN fields. |
+| `-nodes` | No DES encryption | Stores any newly generated key unencrypted (no-op if `-key` is already provided). |
+| `-key ca.key` | Input private key | Signs the CSR or self-signed cert using `ca.key`. |
+| `-sha256` | Digest algorithm | Uses SHA-256 for the signature (never use deprecated SHA-1/MD5). |
+| `-days 3650` | Validity period | Sets `Not After` to 10 years from now (valid only with `-x509`). |
+| `-config openssl-ca.cnf` | Config file | Reads DN fields (`prompt = no`) and extension sections. |
 | `-extensions v3_ca` | Extension section | Embeds `[ v3_ca ]` (`basicConstraints`, `keyUsage`) into the X.509 v3 certificate. |
 | `-out /opt/grading/ca/ca.pem` | Output file | Writes the PEM-encoded certificate. |
 
-- **Discovery**: `man openssl-req`.
+#### E. Engineering Decision Analysis
+- **`-subj` vs `-config` with `prompt = no`**: `-subj "/C=ID/O=Nusantara/CN=www.nusantara.id"` is ideal for one-line leaf CSRs; `-config openssl-ca.cnf` is cleaner for Root CAs that need complex `v3_ca` extensions.
 
-### 2. `openssl x509` (Sign CSRs & Inspect Certificates)
-Sign a CSR with the Root CA:
+#### F. I/O Semantics
+- **Input**: Private key (`-key`) + config (`-config`).
+- **Output (`-out`)**: PEM `CERTIFICATE` (with `-x509`) or `CERTIFICATE REQUEST` (without `-x509`).
+
+#### G. Reproducible Execution & Observation
+```bash
+openssl req -new -key /opt/grading/ca/private/web.key -subj "/C=ID/O=Nusantara/CN=www.nusantara.id" -out /opt/grading/ca/web.csr
+openssl req -in /opt/grading/ca/web.csr -noout -subject
+# Expected: subject=C = ID, O = Nusantara, CN = www.nusantara.id
+```
+
+#### H. Variations & Counterexamples
+- **One-shot key + cert**: `openssl req -x509 -newkey rsa:2048 -nodes -keyout k.key -out c.pem -days 365 -subj "/CN=test"`
+- **Counterexample**: Omitting `-x509` when creating `ca.pem` produces a `.csr` (`-----BEGIN CERTIFICATE REQUEST-----`), which `update-ca-certificates` and `openssl verify` reject.
+
+#### I. Verification & Troubleshooting
+- Inspect CSR: `openssl req -in web.csr -noout -text -verify` (`verify OK` proves the CSR signature matches its embedded public key).
+
+#### J. Discovery & Transfer
+- `man 1 openssl-req`.
+
+---
+
+### 3. `openssl x509` (Sign CSRs & Inspect Certificates)
+
+#### A. Problem & Motivation
+A CSR is only an unsigned *request* from an applicant. The Root CA must sign it, assign a unique serial number, set validity dates, and explicitly attach X.509 v3 extensions (especially `subjectAltName`, which `openssl x509 -req` strips by default!). You also need to decode binary/PEM certificates into human-readable text during audits.
+
+#### B. Command Identity
+- **Binary**: `/usr/bin/openssl` (subcommand `x509`).
+- **Role**: Multi-purpose X.509 certificate signer, inspector, and format converter (PEM ↔ DER).
+
+#### C. Syntax Grammar
+```text
+# Signing mode:
+openssl x509 -req -in csr -CA ca.pem -CAkey ca.key [-CAcreateserial] -out cert.pem -days N -sha256 [-extfile cnf -extensions sec]
+# Inspection mode:
+openssl x509 -in cert.pem -noout [-text] [-subject] [-issuer] [-dates] [-ext subjectAltName]
+```
+
+#### D. Token-by-Token Explanation
 ```bash
 openssl x509 -req -in web.csr -CA /opt/grading/ca/ca.pem -CAkey ca.key -CAcreateserial -out /opt/grading/ca/web.pem -days 825 -sha256 -extfile web-ext.cnf -extensions v3_req
 ```
-
 | Token | Role | Mechanics & Details |
 | :--- | :--- | :--- |
 | `openssl x509` | Subcommand | X.509 certificate signing, conversion, and inspection utility. |
 | `-req` | CSR input mode | Indicates `-in` is a PKCS #10 CSR rather than an existing certificate. |
 | `-in web.csr` | Input CSR | The certificate signing request to sign. |
 | `-CA ... -CAkey ...` | Issuer credentials | Specifies the CA certificate and CA private key used to sign. |
-| `-CAcreateserial` | Serial tracker | Creates `ca.srl` (if missing) and assigns a unique random/incremented serial number. |
+| `-CAcreateserial` | Serial tracker | Creates `ca.srl` (if missing) and assigns a unique serial number. |
+| `-days 825` | Leaf lifetime | Valid for 825 days (~27 months). |
 | `-extfile web-ext.cnf` | Extension file | **Crucial**: `openssl x509 -req` does *not* copy SANs from a CSR by default; you must explicitly pass `-extfile` + `-extensions`. |
 | `-extensions v3_req` | Section name | Selects `[ v3_req ]` containing `subjectAltName`. |
 
-Inspect a certificate in human-readable form:
+#### E. Engineering Decision Analysis
+- **`openssl x509 -req` vs `openssl ca`**: `openssl ca` maintains a stateful `index.txt` database and `newcerts/` archive (overkill for small internal PKIs), whereas `openssl x509 -req` is stateless, scriptable, and deterministic for LKS 2026.
+
+#### F. I/O Semantics
+- **Input**: CSR (`-in`), CA cert (`-CA`), CA key (`-CAkey`), extension config (`-extfile`).
+- **Output**: Signed PEM certificate (`-out`), plus `ca.srl` side-effect file in the CA directory.
+
+#### G. Reproducible Execution & Observation
 ```bash
-openssl x509 -in /opt/grading/ca/web.pem -noout -text
+openssl x509 -in /opt/grading/ca/web.pem -noout -subject -issuer -ext subjectAltName
+# Expected:
+# subject=C = ID, O = Nusantara, CN = www.nusantara.id
+# issuer=C = ID, ST = DKI Jakarta, L = Jakarta, O = Nusantara, CN = Nusantara Root CA
+# X509v3 Subject Alternative Name:
+#     DNS:www.nusantara.id, DNS:www.int.nusantara.id
 ```
-- `-noout`: Suppresses printing the raw Base64 PEM block.
-- `-text`: Decodes Issuer, Subject, Validity, Public Key, and all X.509 v3 extensions (SAN, Basic Constraints, Key Usage).
 
-- **Discovery**: `man openssl-x509`.
+#### H. Variations & Counterexamples
+- **PEM to DER**: `openssl x509 -in ca.pem -outform DER -out ca.der`
+- **Counterexample**: Signing without `-extfile` produces a certificate with **no SAN**; modern `curl`, browsers, and Go/Python TLS clients reject it even if `CN` matches.
 
-### 3. `openssl verify` (Validate Chain of Trust)
+#### I. Verification & Troubleshooting
+- Check key-to-cert match (OpenSSL 3.x): compare `openssl x509 -in web.pem -noout -pubkey | sha256sum` with `openssl pkey -in web.key -pubout | sha256sum`.
+
+#### J. Discovery & Transfer
+- `man 1 openssl-x509`, `man 5 x509v3_config`.
+
+---
+
+### 4. `openssl verify` (Validate Chain of Trust)
+
+#### A. Problem & Motivation
+A certificate can look valid in `openssl x509 -text` yet still fail TLS verification due to a missing intermediate, wrong `basicConstraints`, expired dates, or an un-updated OS trust store. `openssl verify` runs the exact X.509 path-validation engine offline.
+
+#### B. Command Identity
+- **Binary**: `/usr/bin/openssl` (subcommand `verify`).
+
+#### C. Syntax Grammar
+```text
+openssl verify [-CAfile ca.pem] [-untrusted chain.pem] [-purpose sslserver] leaf.pem
+```
+
+#### D. Token-by-Token Explanation
 ```bash
 openssl verify -CAfile /opt/grading/ca/ca.pem /opt/grading/ca/web.pem
 ```
-
 | Token | Role | Mechanics & Details |
 | :--- | :--- | :--- |
 | `openssl verify` | Subcommand | Runs X.509 path building and signature verification. |
-| `-CAfile /opt/grading/ca/ca.pem` | Explicit Trust Anchor | Overrides the system trust store to test against `ca.pem` directly (omit `-CAfile` to test the OS trust store!). |
+| `-CAfile /opt/grading/ca/ca.pem` | Explicit Trust Anchor | Overrides the system trust store to test against `ca.pem` directly (omit `-CAfile` to test `/etc/ssl/certs/`!). |
 | `/opt/grading/ca/web.pem` | Target leaf cert | Certificate to validate. |
 
-- **Output**: `/opt/grading/ca/web.pem: OK` (exit `0`), or `error 20 at 0 depth lookup: unable to get local issuer certificate` (exit `2`).
-- **Discovery**: `man openssl-verify`.
+#### E. Engineering Decision Analysis
+- **With `-CAfile` vs Without `-CAfile`**: Run **with** `-CAfile` on the CA host right after signing to verify the math; run **without** `-CAfile` on all 6 hosts after `update-ca-certificates` to prove the OS trust store is wired correctly.
 
-### 4. `openssl s_client` (Live TLS Handshake & Trust Test)
+#### F. I/O Semantics
+- **Output (`stdout`)**: `/opt/grading/ca/web.pem: OK` (exit `0`).
+- **Errors (`stderr`)**: `error 20 at 0 depth lookup: unable to get local issuer certificate` (exit `2`).
+
+#### G. Reproducible Execution & Observation
+```bash
+openssl verify /opt/grading/ca/web.pem
+# Expected: /opt/grading/ca/web.pem: OK
+```
+
+#### H. Variations & Counterexamples
+- **Verify purpose**: `openssl verify -purpose sslserver /opt/grading/ca/web.pem`
+- **Counterexample**: `openssl verify` does **not** check the hostname (SAN) because it doesn't know what URL you are connecting to; use `openssl verify -verify_hostname www.int.nusantara.id web.pem` for SAN validation!
+
+#### I. Verification & Troubleshooting
+- Exit `0` = valid chain; Exit `2` = chain/trust/expiry error.
+
+#### J. Discovery & Transfer
+- `man 1 openssl-verify`.
+
+---
+
+### 5. `openssl s_client` (Live TLS Handshake & Trust Test)
+
+#### A. Problem & Motivation
+Offline `openssl verify` proves a file on disk is valid, but it cannot prove that a running daemon (`nginx`, `haproxy`, `slapd`, `dovecot`) is actually serving the right certificate, sending the right SNI response, and passing OS trust verification over the network.
+
+#### B. Command Identity
+- **Binary**: `/usr/bin/openssl` (subcommand `s_client`).
+
+#### C. Syntax Grammar
+```text
+openssl s_client -connect host:port [-servername sni] [-starttls smtp|imap|ldap] [-verify_return_error] </dev/null
+```
+
+#### D. Token-by-Token Explanation
 ```bash
 openssl s_client -connect www.int.nusantara.id:443 -servername www.int.nusantara.id -verify_return_error </dev/null
 ```
-
 | Token | Role | Mechanics & Details |
 | :--- | :--- | :--- |
 | `openssl s_client` | Subcommand | Diagnostic TLS/SSL client. |
 | `-connect host:port` | TCP target | Connects to `www.int.nusantara.id` on port `443`. |
 | `-servername ...` | SNI (Server Name Indication) | Sends the TLS SNI extension so virtual-hosted servers return the right certificate. |
-| `-verify_return_error` | Strict exit code | Causes `s_client` to exit non-zero if certificate verification fails (by default `s_client` prints the error but exits `0`!). |
+| `-verify_return_error` | Strict exit code | Forces `s_client` to exit non-zero if certificate verification fails (by default `s_client` prints the error but exits `0`!). |
 | `</dev/null` | EOF stdin | Closes input immediately after the handshake so `s_client` does not hang waiting for interactive typing. |
 
-- **Discovery**: `man openssl-s_client`.
+#### E. Engineering Decision Analysis
+- **Always add `-verify_return_error` in scripts**: Without it, `openssl s_client` returns exit `0` even on `Verify return code: 20 (unable to get local issuer certificate)`.
+
+#### F. I/O Semantics
+- **Output (`stdout`)**: Full certificate chain, negotiated TLS version (`TLSv1.3`), cipher suite, and `Verify return code: 0 (ok)`.
+
+#### G. Reproducible Execution & Observation
+```bash
+openssl s_client -connect int-mail.nusantara.id:389 -starttls ldap -verify_return_error </dev/null 2>/dev/null | grep "Verify return code"
+```
+
+#### H. Variations & Counterexamples
+- **StartTLS testing**: Add `-starttls ldap`, `-starttls smtp`, or `-starttls imap` for protocols that upgrade plaintext connections.
+- **Counterexample**: Omitting `-servername` when testing SNI-based HAProxy/Nginx virtual hosts causes the server to return its default certificate or fail the handshake.
+
+#### I. Verification & Troubleshooting
+- Look for `Verify return code: 0 (ok)` at the bottom of output. Non-zero codes (`18` = self-signed, `19` = self-signed in chain, `20` = missing issuer, `62` = hostname mismatch) pinpoint the exact fault.
+
+#### J. Discovery & Transfer
+- `man 1 openssl-s_client`.
 
 ---
 
 ## H. Configuration Anatomy: `openssl.cnf` Grammar
 
-OpenSSL uses an **INI-style** configuration grammar:
-- **Sections**: `[ section_name ]`
-- **Key-Value Pairs**: `key = value`
-- **Comments**: `# comment`
-- **Variable Expansion**: `$var` or `${ENV::VAR}` references keys in the current section or `[ default ]`.
-- **Section References**: A key can point to another section, e.g., `distinguished_name = req_distinguished_name` or `subjectAltName = @alt_names`.
+OpenSSL uses an **INI-style** configuration grammar with section-pointer indirection.
 
-### Annotated Root CA Config (`/opt/grading/ca/openssl-ca.cnf`)
+### 1. Character-Level Grammar
 ```ini
-[ req ]
-default_bits        = 4096
+# '#' starts a comment anywhere on a line
+[ req ]                          # '[' and ']' delimit section headers
+default_bits        = 4096       # '=' assigns key-value; surrounding spaces ignored
 prompt              = no
 default_md          = sha256
-distinguished_name  = dn
-x509_extensions     = v3_ca
-
-[ dn ]
-C  = ID
-ST = DKI Jakarta
-L  = Jakarta
-O  = Nusantara
-CN = Nusantara Root CA
+distinguished_name  = dn         # Value 'dn' points to section [ dn ]
+x509_extensions     = v3_ca      # Value 'v3_ca' points to section [ v3_ca ]
 
 [ v3_ca ]
 subjectKeyIdentifier   = hash
-authorityKeyIdentifier = keyid:always,issuer
-basicConstraints       = critical, CA:TRUE
+authorityKeyIdentifier = keyid:always,issuer   # ':' separates option modifiers; ',' separates list items
+basicConstraints       = critical, CA:TRUE    # 'critical' is a comma-separated flag
 keyUsage               = critical, keyCertSign, cRLSign
+
+[ v3_req ]
+subjectAltName         = @alt_names           # '@' dereferences a named sub-section
+
+[ alt_names ]
+DNS.1 = www.nusantara.id         # '.' creates indexed keys because INI keys must be unique!
+DNS.2 = www.int.nusantara.id
 ```
 
-### Annotated SAN Extension Files
-- **`web-ext.cnf`** (for `web.pem`):
-  ```ini
-  [ v3_req ]
-  basicConstraints = critical, CA:FALSE
-  keyUsage         = critical, digitalSignature, keyEncipherment
-  extendedKeyUsage = serverAuth
-  subjectAltName   = @alt_names
+| Character / Token | Exact Syntactic Role | Common Trap |
+| :--- | :--- | :--- |
+| `[` and `]` | **Section header delimiters** (`[ req ]`, `[ v3_req ]`). | Typo in section name causes silent fallback or `error loading section`. |
+| `=` | **Key-value assignment**. Whitespace around `=` is stripped. | Missing `=` causes syntax error on config load. |
+| `#` | **Comment marker**. Everything after `#` on the line is ignored. | Using `#` inside a DN value without quoting. |
+| `@` | **Section reference prefix** (`subjectAltName = @alt_names`). Tells OpenSSL to read all keys in `[ alt_names ]`. | Writing `subjectAltName = alt_names` (missing `@`) treats `alt_names` as a literal string and fails! |
+| `.` | **Indexed key suffix** (`DNS.1`, `DNS.2`, `IP.1`). Required because INI parsers overwrite duplicate keys (`DNS = a` then `DNS = b` keeps only `b`). | Writing `DNS = host1` and `DNS = host2` silently drops `host1`! |
+| `,` | **List separator** for multi-value extensions (`critical, CA:TRUE` or `digitalSignature, keyEncipherment`). | Missing `,` after `critical` (`critical CA:TRUE`) fails X.509v3 parsing. |
+| `:` | **Type/modifier separator** (`CA:TRUE`, `keyid:always`, `DNS:www.nusantara.id`). | Using `=` instead of `:` inside extension values (`CA=TRUE` is invalid). |
+| `/` | **Subject DN delimiter** in CLI `-subj "/C=ID/O=Nusantara/CN=..."`. | Must start with `/` and escape literal `/` as `\/`. |
+| `$` / `${ENV::VAR}` | **Variable expansion** from current section, `[ default ]`, or environment. | Unset `$VAR` aborts OpenSSL unless defined in `[ default ]`. |
 
-  [ alt_names ]
-  DNS.1 = www.nusantara.id
-  DNS.2 = www.int.nusantara.id
-  ```
-- **`mail-ext.cnf`** (for `mail.pem`):
-  ```ini
-  [ v3_req ]
-  basicConstraints = critical, CA:FALSE
-  keyUsage         = critical, digitalSignature, keyEncipherment
-  extendedKeyUsage = serverAuth
-  subjectAltName   = @alt_names
-
-  [ alt_names ]
-  DNS.1 = int-mail.nusantara.id
-  ```
+### 2. Semantic Level: Parser Lifecycle, Scope & Security
+1. **Parser Lifecycle**: OpenSSL loads the `-config` file (or `/etc/ssl/openssl.cnf` by default), reads the command-specific section (`[ req ]`), follows pointer keys (`distinguished_name`, `x509_extensions`), and encodes each extension into ASN.1 DER OIDs.
+2. **Scope & Precedence**: CLI flags (`-days`, `-sha256`, `-extensions`, `-subj`) **override** values in `openssl.cnf`. Crucially, `openssl x509 -req` **ignores** extensions embedded in a CSR unless you explicitly pass `-extfile` and `-extensions`.
+3. **Validation**: Always inspect generated artifacts with `openssl req -text -noout` and `openssl x509 -text -noout` to confirm SANs and `critical` flags actually landed in the DER output.
+4. **Reload/Restart**: `openssl` CLI reads config once per invocation. However, **daemons** (`nginx`, `haproxy`, `slapd`, `dovecot`, `postfix`) cache certificates in memory at startup—after rotating `.pem`/`.key` files, you must **reload or restart** the daemon.
+5. **Security**: Private key directories (`/opt/grading/ca/private`) must be `chmod 700` and keys `chmod 600`. Leaf certificates must always carry `basicConstraints = critical, CA:FALSE`.
 
 ---
 
@@ -244,9 +443,12 @@ sudo chmod 700 /opt/grading/ca/private
 ```
 
 ### Lesson 2: Generate Nusantara Root CA (`/opt/grading/ca/ca.pem`)
+> [!NOTE]
+> **Design Choice**: We use `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096` for the Root CA (10-year `3650`-day lifetime) and `2048`-bit RSA for leaf certificates (`825`-day lifetime). RSA ensures 100% compatibility across Postfix, Dovecot, OpenLDAP, Nginx, and HAProxy on Debian 12.
+
 Create `/opt/grading/ca/openssl-ca.cnf` (from Section H), then generate the 4096-bit key and self-signed Root CA:
 ```bash
-sudo openssl genrsa -out /opt/grading/ca/private/ca.key 4096
+sudo openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out /opt/grading/ca/private/ca.key
 sudo chmod 600 /opt/grading/ca/private/ca.key
 
 sudo openssl req -x509 -new -nodes \
@@ -260,7 +462,7 @@ sudo openssl req -x509 -new -nodes \
 ### Lesson 3: Issue the Web Certificate (`/opt/grading/ca/web.pem`)
 Create `/opt/grading/ca/web-ext.cnf` (from Section H), then generate key, CSR, and signed certificate:
 ```bash
-sudo openssl genrsa -out /opt/grading/ca/private/web.key 2048
+sudo openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out /opt/grading/ca/private/web.key
 sudo chmod 600 /opt/grading/ca/private/web.key
 
 sudo openssl req -new \
@@ -282,7 +484,7 @@ sudo openssl x509 -req \
 ### Lesson 4: Issue the Mail Certificate (`/opt/grading/ca/mail.pem`)
 Create `/opt/grading/ca/mail-ext.cnf` (from Section H), then generate key, CSR, and signed certificate:
 ```bash
-sudo openssl genrsa -out /opt/grading/ca/private/mail.key 2048
+sudo openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out /opt/grading/ca/private/mail.key
 sudo chmod 600 /opt/grading/ca/private/mail.key
 
 sudo openssl req -new \
@@ -302,6 +504,9 @@ sudo openssl x509 -req \
 ```
 
 ### Lesson 5: Install `ca.pem` into the OS Trust Store on All 6 Hosts
+> [!IMPORTANT]
+> **Debian 12 Pitfall**: `update-ca-certificates` **strictly ignores** files without a `.crt` extension in `/usr/local/share/ca-certificates/`. Always rename `ca.pem` → `nusantara-ca.crt`.
+
 Copy `/opt/grading/ca/ca.pem` to every host in the topology (Gateway, `int-mail`, `web-lb`, `web-01`, `web-02`, and internal client) using `scp` or Ansible, saving it with a **`.crt`** extension on Debian:
 ```bash
 # On each Debian 12 host:

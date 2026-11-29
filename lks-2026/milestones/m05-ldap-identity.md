@@ -59,10 +59,16 @@ LDAP (Lightweight Directory Access Protocol) was developed at the University of 
 - **RFC 4510–4519**: LDAPv3 Technical Specification, Protocol, Schema, String Representation of DNs (RFC 4514), Search Filters (RFC 4515).
 - **RFC 2849**: The LDAP Data Interchange Format (LDIF) — Technical Specification.
 - **RFC 2798**: Definition of the `inetOrgPerson` Object Class.
+- **RFC 4513 / RFC 4532**: LDAP Authentication Methods (StartTLS, SASL) and "Who Am I?" Extended Operation.
 
 ---
 
 ## D. Core Concepts & Fundamentals
+
+### Progressive Mental Model
+1. **Level 1 — Intuitive Analogy (Corporate Phonebook & Filesystem)**: Think of an LDAP directory as a strictly typed, read-optimized corporate phonebook organized like a filesystem tree (`dc=id` → `dc=nusantara` → `ou=users` → `uid=boaz`), except paths are written **leaf-to-root** (`uid=boaz,ou=users,dc=nusantara,dc=id`).
+2. **Level 2 — Typed X.500 Tree (Schema & ObjectClass Enforcement)**: Unlike a filesystem where any file can hold arbitrary text, every LDAP node is an **entry** governed by `objectClass` rules. An entry's **structural** `objectClass` acts like a database table definition, enforcing `MUST` (required) and `MAY` (optional) attributes.
+3. **Level 3 — Protocol & Storage Engine (BER + LMDB)**: Over the wire, clients exchange binary **ASN.1 BER** (Basic Encoding Rules) messages over TCP 389/636 or `ldapi://`. Inside `slapd`, attributes are indexed and persisted in **LMDB** (`data.mdb`), a memory-mapped copy-on-write B+tree engine optimized for lockless concurrent reads.
 
 ### 1. Directory vs. Relational Database
 LDAP is optimized for **high-frequency reads, hierarchical lookups, and rare writes** (authentication, address books, group membership), unlike an RDBMS optimized for ACID transactions and arbitrary joins.
@@ -85,6 +91,13 @@ Prefix notation enclosed in parentheses:
 - `base`: Inspects only the exact target `baseDN` entry itself.
 - `one`: Inspects only immediate children of `baseDN` (depth = 1).
 - `sub`: Inspects `baseDN` and the entire subtree beneath it (default).
+
+### 5. Engineering Trade-Offs
+| Decision Axis | Option A | Option B | LKS 2026 Engineering Choice |
+| :--- | :--- | :--- | :--- |
+| **Transport Encryption** | **StartTLS (`TCP 389`)**: Starts plaintext, upgrades via RFC 4511 `StartTLS` extended op before Bind. Single port, RFC-preferred. | **LDAPS (`TCP 636`)**: Implicit TLS from byte 0 (legacy/non-standard port, but simpler for stateless/port-based firewall ACLs). | Use `TCP 389` on internal `INT` (`vmbr3`) during initial provisioning; upgrade to **StartTLS (`-Z`/`-ZZ`)** or **LDAPS (`636`)** once M06 PKI certificates are issued. |
+| **Authentication Mechanism** | **Simple Bind (`-x`)**: Sends DN + password (cleartext unless wrapped in TLS). Required by most service clients (Postfix/Dovecot). | **SASL `EXTERNAL` (`-Y EXTERNAL` over `ldapi://`)**: Kernel `SO_PEERCRED` proves `uid=0` without a password. | **SASL `EXTERNAL`** for local `cn=config` administration; **Simple Bind** with dedicated `uid=svc-mail` for mail services. |
+| **Configuration Backend** | **OLC (`cn=config`)**: Live updates via `ldapmodify`, no daemon restart, schema-checked. | **Static `slapd.conf`**: Human-readable flat file, requires daemon restart, deprecated in Debian. | **OLC (`cn=config`)** — Debian 12 default; never hand-edit `/etc/ldap/slapd.d/*.ldif` directly. |
 
 ---
 
@@ -116,85 +129,247 @@ flowchart LR
 
 ## G. Command Anatomy
 
-### 1. `ldapadd`
-Connects to a running `slapd` over LDAP and adds new entries from an LDIF file.
+Every primary OpenLDAP command below is analyzed through the **10-part Command Pedagogy (A–J)** so you understand not just *what* flags to type, but *why* they exist, how the kernel/protocol handles them, and how to debug them under pressure.
 
+### 1. `ldapadd`
+
+#### A. Problem & Motivation
+Once `slapd` is running, its LMDB database is locked in memory by the daemon (`mmap()`). You cannot safely write raw database pages from disk while `slapd` is active. You need an **online** client that parses human-readable LDIF records, encodes them into LDAPv3 `AddRequest` protocol messages, authenticates over TCP or `ldapi://`, and lets `slapd` validate schemas, enforce ACLs, and update LMDB indexes atomically.
+
+#### B. Command Identity
+- **Binary**: `/usr/bin/ldapadd` (package: `ldap-utils` on Debian 12; `openldap-clients` on RHEL 9).
+- **Internal Identity**: Hardlink/wrapper equivalent to `ldapmodify -a` (add mode).
+- **Privilege**: Unprivileged binary; authorization is enforced remotely by `slapd` ACLs based on your Bind DN (`-D`) or SASL identity (`-Y`).
+
+#### C. Syntax Grammar
+```text
+ldapadd [-x | -Y mech] [-H ldap_uri] [-D bind_dn] [-W | -w passwd | -y passfile]
+        [-Z | -ZZ] [-c] [-n] [-v] [-f ldif_file]
+```
+
+#### D. Token-by-Token Explanation
 ```bash
 ldapadd -x -D "cn=admin,dc=nusantara,dc=id" -W -H ldap://127.0.0.1 -f base.ldif
 ```
-
 | Token | Role | Mechanics & Details |
 | :--- | :--- | :--- |
-| `ldapadd` | Binary (`/usr/bin/ldapadd`) | Hardlink/wrapper around `ldapmodify -a` (add mode). |
-| `-x` | Simple authentication | Disables SASL and uses Simple Bind (DN + cleartext password over the wire/TLS). |
-| `-D "cn=admin,dc=nusantara,dc=id"` | Bind DN | The identity authenticating to `slapd`. Must have write ACL permission. |
-| `-W` | Prompt for password | Prompts interactively on `stderr` so the password does not appear in `ps aux` or shell history (contrast `-w Skill39!` for non-interactive scripts). |
-| `-H ldap://127.0.0.1` | LDAP URI | Target server URI (`ldap://`, `ldaps://`, or `ldapi:///%2Fvar%2Frun%2Fslapd%2Fldapi`). |
+| `ldapadd` | Binary | Invokes OpenLDAP client in add-only mode (`changetype: add` assumed if omitted). |
+| `-x` | Simple Bind | Disables SASL negotiation and sends a Simple Bind (`DN` + password). |
+| `-D "cn=admin,dc=nusantara,dc=id"` | Bind DN | Identity presented to `slapd`. Must match `olcRootDN` or have `write` ACL on the target parent DN. |
+| `-W` | Interactive password prompt | Reads password from `/dev/tty` (`stderr` prompt) so secrets never leak into `ps aux` or `~/.bash_history`. |
+| `-H ldap://127.0.0.1` | Target URI | Protocol + host + port (`ldap://`, `ldaps://`, or `ldapi:///%2Fvar%2Frun%2Fslapd%2Fldapi`). |
 | `-f base.ldif` | Input file | Reads LDIF entries from `base.ldif` instead of `stdin`. |
 
-- **Exit Codes**: `0` = success; `49` = invalid credentials (`Invalid credentials`); `68` = entry already exists (`Already exists`); `32` = parent DN does not exist (`No such object`); `65` = schema/objectClass violation (`Object class violation`).
-- **Discovery**: `man ldapadd`, `ldapadd -h`.
+#### E. Engineering Decision Analysis
+- **`-W` vs `-w 'Skill39!'` vs `-y passfile`**: Use `-W` in interactive admin sessions, `-y /root/.ldap.pw` (`chmod 600`) in automation, and `-w 'Skill39!'` only in ephemeral lab scripts (always single-quoted so Bash does not expand `!` as history).
+- **`ldapadd` (online) vs `slapadd` (offline)**: `ldapadd` enforces schema + ACLs + replication sync while `slapd` runs. `slapadd` bypasses `slapd` and **corrupts LMDB** if `slapd` is running.
+- **`-H ldap://127.0.0.1` vs `-H ldapi:///`**: Loopback TCP avoids network exposure during initial setup; `ldapi:///` uses UNIX domain sockets for local IPC.
 
-### 2. `ldapsearch`
-Queries the DIT using a base DN, scope, filter, and optional attribute projection.
+#### F. I/O Semantics
+- **Input (`stdin` or `-f`)**: RFC 2849 LDIF stream. Blank line (`\n\n`) flushes one entry to an `AddRequest`.
+- **Output (`stdout`)**: `adding new entry "ou=users,dc=nusantara,dc=id"` per entry.
+- **Errors (`stderr`)**: LDAP result code + diagnostic message (e.g., `ldap_add: Already exists (68)`).
+- **Side Effects**: Mutates `/var/lib/ldap/data.mdb` and updates B+tree attribute indexes inside `slapd`.
 
+#### G. Reproducible Execution & Observation
 ```bash
-ldapsearch -x -H ldap://10.0.1.10 -D "uid=svc-mail,ou=services,dc=nusantara,dc=id" -w 'Skill39!' -b "dc=nusantara,dc=id" -s sub "(uid=boaz)" mail cn
+ldapadd -x -D "cn=admin,dc=nusantara,dc=id" -w 'Skill39!' -H ldap://127.0.0.1 -f 01-ous.ldif
+# Expected stdout:
+# adding new entry "ou=users,dc=nusantara,dc=id"
+# adding new entry "ou=groups,dc=nusantara,dc=id"
+# adding new entry "ou=services,dc=nusantara,dc=id"
 ```
 
-| Token | Role | Mechanics & Details |
-| :--- | :--- | :--- |
-| `ldapsearch` | Binary (`/usr/bin/ldapsearch`) | Part of `ldap-utils`. |
-| `-x` | Simple auth | Uses Simple Bind. |
-| `-H ldap://10.0.1.10` | Target URI | Connects to `int-mail.nusantara.id` on `TCP 389`. |
-| `-D "uid=svc-mail,..."` | Bind DN | Authenticates as the `svc-mail` service account. |
-| `-w 'Skill39!'` | Inline password | Supplies the lab password directly (single-quoted to prevent bash `!` history expansion!). |
-| `-b "dc=nusantara,dc=id"` | Search Base DN | Starting node in the DIT for the search. |
-| `-s sub` | Scope | `base`, `one`, or `sub` (subtree). |
-| `"(uid=boaz)"` | RFC 4515 Filter | Selects entries matching `uid=boaz`. |
-| `mail cn` | Requested attributes | Positional list of attributes to return (omit for all non-operational attributes; add `+` for operational attributes like `entryUUID`). |
+#### H. Variations & Counterexamples
+- **Dry-run validation (`-n -v`)**: `ldapadd -n -v -x -D ... -f file.ldif` parses LDIF syntax without writing to `slapd`.
+- **Continue on error (`-c`)**: Useful for idempotent re-runs when some entries already exist (`68`).
+- **Counterexample (missing `-x` or `-Y`)**: Omitting both triggers default SASL negotiation, which fails on Simple-Bind-only setups with `ldap_sasl_interactive_bind_s: Unknown authentication method (-6)`.
 
-- **Output**: LDIF-formatted entries followed by `# numResponses` and `# numEntries`.
-- **Discovery**: `man ldapsearch`.
+#### I. Verification & Troubleshooting
+- **Exit Codes**: `0` = success; `32` = `No such object` (parent OU missing); `49` = `Invalid credentials`; `65` = `Object class violation` (missing `MUST` attribute or structural conflict); `68` = `Already exists`.
+- Verify immediately with `ldapsearch -x -H ldap://127.0.0.1 -b "dc=nusantara,dc=id" dn`.
 
-### 3. `ldapwhoami`
-Verifies authentication and prints the effective authorization DN (`authzID`) seen by `slapd`.
-
-```bash
-ldapwhoami -x -H ldap://10.0.1.10 -D "uid=boaz,ou=users,dc=nusantara,dc=id" -w 'Skill39!'
-```
-
-| Token | Role | Mechanics & Details |
-| :--- | :--- | :--- |
-| `ldapwhoami` | Binary (`/usr/bin/ldapwhoami`) | Issues the LDAP Who Am I? extended operation (RFC 4532). |
-| `-x -D ... -w ...` | Credentials | Tests whether the DN and password hash match in `slapd`. |
-
-- **Output**: `dn:uid=boaz,ou=users,dc=nusantara,dc=id` on success (exit `0`), or `ldap_bind: Invalid credentials (49)` on failure.
-- **Discovery**: `man ldapwhoami`.
-
-### 4. `slapcat`
-Dumps an entire `slapd` backend database directly from disk to LDIF without going through the LDAP network protocol or ACLs.
-
-```bash
-sudo slapcat -b "dc=nusantara,dc=id"
-```
-
-| Token | Role | Mechanics & Details |
-| :--- | :--- | :--- |
-| `slapcat` | Binary (`/usr/sbin/slapcat`) | Reads LMDB directly; bypasses `slapd` ACLs. |
-| `-b "dc=nusantara,dc=id"` | Suffix selector | Selects the database matching `dc=nusantara,dc=id` (use `-n 0` for `cn=config`). |
-
-- **Permissions**: Must run as `root` or `openldap` to read `/var/lib/ldap/`.
-- **Discovery**: `man slapcat`.
+#### J. Discovery & Transfer
+- `man 1 ldapadd`, `man 1 ldapmodify`, `ldapadd -h`. Same flags (`-x`, `-D`, `-W`/`-w`, `-H`, `-Z`/`-ZZ`) transfer identically across `ldapmodify`, `ldapdelete`, `ldapsearch`, and `ldapwhoami`.
 
 ---
 
-## H. Configuration Anatomy: LDIF Character-by-Character
+### 2. `ldapsearch`
 
-LDIF (RFC 2849) is a line-oriented text format used to represent directory entries and changes.
+#### A. Problem & Motivation
+You need a deterministic way to query entries, verify attribute values, inspect `cn=config` runtime state, and simulate how downstream services (Postfix, Dovecot, NSS/PAM) resolve users and groups using RFC 4515 search filters.
 
-### 1. Anatomy of an LDIF Entry
+#### B. Command Identity
+- **Binary**: `/usr/bin/ldapsearch` (`ldap-utils` / `openldap-clients`).
+- **Protocol Operation**: Issues LDAPv3 `SearchRequest` (`baseObject`, `scope`, `derefAliases`, `sizeLimit`, `timeLimit`, `typesOnly`, `filter`, `attributes`).
+
+#### C. Syntax Grammar
+```text
+ldapsearch [-x | -Y mech] [-H ldap_uri] [-D bind_dn] [-W | -w passwd]
+           [-b searchbase] [-s base|one|sub|children] [-LLL] [filter] [attrs...]
+```
+
+#### D. Token-by-Token Explanation
+```bash
+ldapsearch -x -H ldap://10.0.1.10 -D "uid=svc-mail,ou=services,dc=nusantara,dc=id" -w 'Skill39!' -b "dc=nusantara,dc=id" -s sub "(uid=boaz)" mail cn
+```
+| Token | Role | Mechanics & Details |
+| :--- | :--- | :--- |
+| `ldapsearch` | Binary | Sends LDAP `SearchRequest` and renders `SearchResultEntry` responses as LDIF. |
+| `-x` | Simple Bind | Authenticates with DN + password (omit `-D`/`-w` for anonymous bind). |
+| `-H ldap://10.0.1.10` | Target URI | Connects to `int-mail.nusantara.id` on `TCP 389`. |
+| `-D "uid=svc-mail,..."` | Bind DN | Authenticates as the read-only service account. |
+| `-w 'Skill39!'` | Inline password | Single-quoted to prevent shell `!` history expansion. |
+| `-b "dc=nusantara,dc=id"` | Search Base DN | Root node where the search begins. |
+| `-s sub` | Search Scope | `base` (target only), `one` (immediate children), `sub` (entire subtree, default). |
+| `"(uid=boaz)"` | RFC 4515 Filter | Prefix-notation filter; quoted to protect parentheses from Bash subshell parsing. |
+| `mail cn` | Attribute Projection | Returns only `mail` and `cn` (plus `dn:`). Use `*` for all user attrs, `+` for operational attrs (`entryUUID`, `creatorsName`). |
+
+#### E. Engineering Decision Analysis
+- **Anonymous vs Service Bind (`svc-mail`)**: Production ACLs restrict `mail` or `userPassword` or limit anonymous `sizelimit`. Always test with the exact service Bind DN (`svc-mail`) that Postfix/Dovecot will use.
+- **`-LLL` flag**: Strips LDIF comments (`# numResponses`) and version headers for clean scripting/piping.
+- **`-s base` vs `-s sub`**: Using `-s base` on a known DN is $O(1)$ tree lookup; `-s sub` requires index traversal.
+
+#### F. I/O Semantics
+- **Output (`stdout`)**: Valid LDIF entries separated by blank lines, followed by `# search result` (`result: 0 Success`) and `# numResponses` / `# numEntries`.
+- **Errors (`stderr`)**: Bind errors (`49`), invalid filter syntax (`Bad search filter`), or missing base DN (`32`).
+
+#### G. Reproducible Execution & Observation
+```bash
+ldapsearch -x -LLL -H ldap://10.0.1.10 -D "uid=svc-mail,ou=services,dc=nusantara,dc=id" -w 'Skill39!' \
+  -b "dc=nusantara,dc=id" -s sub "(uid=boaz)" mail cn
+# Expected stdout:
+# dn: uid=boaz,ou=users,dc=nusantara,dc=id
+# cn: Boaz Salossa
+# mail: boaz.salossa@nusantara.id
+```
+
+#### H. Variations & Counterexamples
+- **Inspecting `cn=config` locally**: `sudo ldapsearch -Y EXTERNAL -H ldapi:/// -b "cn=config" -s one dn`
+- **Operational attributes**: `ldapsearch -x -H ldap://127.0.0.1 -b "uid=boaz,ou=users,dc=nusantara,dc=id" -s base "(objectClass=*)" +`
+- **Counterexample (unquoted filter)**: `ldapsearch ... (uid=boaz)` fails in Bash with `syntax error near unexpected token '('`.
+
+#### I. Verification & Troubleshooting
+- Exit `0` with `# numEntries: 0` means the **query succeeded** (base DN exists and ACL allowed search), but **no entry matched the filter** or ACL hid attributes.
+- Exit `32` (`No such object`) means the `-b` Base DN itself does not exist.
+
+#### J. Discovery & Transfer
+- `man 1 ldapsearch`, `man 5 ldap.conf` (default `BASE` and `URI` settings in `/etc/ldap/ldap.conf`).
+
+---
+
+### 3. `ldapwhoami`
+
+#### A. Problem & Motivation
+When debugging authentication failures, you must isolate **authentication** (did `slapd` accept the Bind DN and password?) from **authorization/search** (do ACLs allow reading entries?). `ldapwhoami` tests only the Bind + RFC 4532 "Who Am I?" extended operation.
+
+#### B. Command Identity
+- **Binary**: `/usr/bin/ldapwhoami` (`ldap-utils` / `openldap-clients`).
+- **Protocol Operation**: Sends `BindRequest` followed by Extended Operation OID `1.3.6.1.4.1.4203.1.11.3` ("Who Am I?").
+
+#### C. Syntax Grammar
+```text
+ldapwhoami [-x | -Y mech] [-H ldap_uri] [-D bind_dn] [-W | -w passwd] [-Z | -ZZ]
+```
+
+#### D. Token-by-Token Explanation
+```bash
+ldapwhoami -x -H ldap://10.0.1.10 -D "uid=boaz,ou=users,dc=nusantara,dc=id" -w 'Skill39!'
+```
+| Token | Role | Mechanics & Details |
+| :--- | :--- | :--- |
+| `ldapwhoami` | Binary | Asks `slapd` to echo the authenticated `authzID`. |
+| `-x` | Simple Bind | Uses DN + password authentication. |
+| `-H ldap://10.0.1.10` | Target URI | Connects to `int-mail.nusantara.id`. |
+| `-D "uid=boaz,..."` | Bind DN | User identity being verified. |
+| `-w 'Skill39!'` | Password | Verified against `userPassword` hash (`{SSHA}`) stored in LMDB. |
+
+#### E. Engineering Decision Analysis
+- **`ldapwhoami` vs `ldapsearch`**: `ldapwhoami` requires zero read ACLs on the DIT, making it the cleanest possible canary for credential verification and SASL `EXTERNAL` identity mapping.
+
+#### F. I/O Semantics
+- **Output (`stdout`)**: `dn:uid=boaz,ou=users,dc=nusantara,dc=id` (or `anonymous` if `-x` without `-D`).
+- **Errors (`stderr`)**: `ldap_bind: Invalid credentials (49)` if DN does not exist or password hash mismatches.
+
+#### G. Reproducible Execution & Observation
+```bash
+sudo ldapwhoami -Y EXTERNAL -H ldapi:///
+# Expected stdout:
+# dn:gidNumber=0+uidNumber=0,cn=peercred,cn=external,cn=auth
+```
+
+#### H. Variations & Counterexamples
+- **Enforce StartTLS**: `ldapwhoami -x -ZZ -H ldap://ldap.nusantara.id -D "..." -W` (`-ZZ` aborts if TLS upgrade fails, unlike `-Z` which continues in plaintext).
+- **Counterexample**: Running `ldapwhoami -Y EXTERNAL -H ldapi:///` as a non-root user returns `dn:gidNumber=1000+uidNumber=1000,cn=peercred,cn=external,cn=auth`, which lacks `cn=config` write ACLs.
+
+#### I. Verification & Troubleshooting
+- Exit `0` proves both network reachability to `slapd` and exact credential/SASL acceptance. Exit `49` isolates the problem to Bind DN spelling or `userPassword` hash.
+
+#### J. Discovery & Transfer
+- `man 1 ldapwhoami`, RFC 4532.
+
+---
+
+### 4. `slapcat`
+
+#### A. Problem & Motivation
+When `slapd` is down, ACLs block your view, or you need a complete disaster-recovery backup of either `cn=config` or `dc=nusantara,dc=id` (including operational attributes like `entryUUID`, `createTimestamp`, and `{SSHA}` `userPassword` hashes), you need a local server-side tool that reads LMDB directly from disk.
+
+#### B. Command Identity
+- **Binary**: `/usr/sbin/slapcat` (`slapd` package; note `/usr/sbin`, administrative binary).
+- **Privilege**: Must run as `root` (via `sudo`) or `openldap` to read `/var/lib/ldap/data.mdb` and `/etc/ldap/slapd.d/`.
+
+#### C. Syntax Grammar
+```text
+slapcat [-b suffix | -n dbnum] [-F slapd_conf_dir] [-l out.ldif] [-a filter]
+```
+
+#### D. Token-by-Token Explanation
+```bash
+sudo slapcat -b "dc=nusantara,dc=id"
+```
+| Token | Role | Mechanics & Details |
+| :--- | :--- | :--- |
+| `sudo slapcat` | Admin binary | Opens LMDB read-only directly on disk, bypassing `slapd` network listener and ACLs. |
+| `-b "dc=nusantara,dc=id"` | Database suffix | Selects the backend database serving `dc=nusantara,dc=id` (equivalent to `-n 1` on standard Debian installs). |
+
+#### E. Engineering Decision Analysis
+- **`slapcat` vs `ldapsearch` for backups**: `slapcat` is atomic on LMDB, includes operational attributes (`entryCSN`, `entryUUID`) needed for exact restore with `slapadd`, and ignores `olcSizeLimit` and ACLs. `ldapsearch` is safer for remote/unprivileged exports of non-operational data.
+- **Online safety**: With `mdb` (LMDB), `slapcat` is safe to run while `slapd` is active because LMDB supports lockless MVCC readers. (Legacy `bdb`/`hdb` required stopping `slapd` first.)
+
+#### F. I/O Semantics
+- **Input**: Reads `/etc/ldap/slapd.d/` to locate database paths, then reads `/var/lib/ldap/data.mdb`.
+- **Output (`stdout` or `-l file.ldif`)**: Full LDIF dump of every entry in the selected database.
+
+#### G. Reproducible Execution & Observation
+```bash
+sudo slapcat -b "dc=nusantara,dc=id" | grep "^dn:"
+# Expected stdout:
+# dn: dc=nusantara,dc=id
+# dn: cn=admin,dc=nusantara,dc=id
+# dn: ou=users,dc=nusantara,dc=id
+# ...
+```
+
+#### H. Variations & Counterexamples
+- **Dump `cn=config` (`-n 0`)**: `sudo slapcat -n 0 -l /root/cn-config-backup.ldif`
+- **Counterexample**: Running `slapcat` without `sudo` fails with `permission denied` on `/etc/ldap/slapd.d` or `/var/lib/ldap/data.mdb`.
+
+#### I. Verification & Troubleshooting
+- If `slapcat` fails with `bdb/mdb_db_open: database ... cannot be opened`, check ownership (`chown -R openldap:openldap /var/lib/ldap`) and disk space.
+
+#### J. Discovery & Transfer
+- `man 8 slapcat`, `man 8 slapadd`, `man 8 slaptest`.
+
+---
+
+## H. Configuration Anatomy: LDIF & `cn=config`
+
+OpenLDAP uses **LDIF (RFC 2849)** for both directory data imports/exports and its dynamic **`cn=config`** (`slapd.d`) configuration database. Understanding LDIF at the **character level** prevents 90% of syntax errors.
+
+### 1. Character-Level LDIF Grammar
 ```ldif
+# Comment: '#' MUST be in column 1; inline '#' after values is literal text!
 dn: uid=boaz,ou=users,dc=nusantara,dc=id
 objectClass: top
 objectClass: person
@@ -205,34 +380,51 @@ cn: Boaz Salossa
 sn: Salossa
 givenName: Boaz
 mail: boaz.salossa@nusantara.id
-userPassword: Skill39!
+description: Senior Systems Engineer working on
+  LKS 2026 OpenLDAP infrastructure
+userPassword: {SSHA}k8X2v...
+
+dn: uid=budi,ou=users,dc=nusantara,dc=id
 ```
 
-| Syntax Element | Exact Rule |
-| :--- | :--- |
-| `dn: <value>` | **Must** be the first line of every entry. Contains the full Distinguished Name. |
-| `attr: value` | Single colon + **one space** (`: `) separates attribute name from ASCII value. |
-| `attr:: base64` | **Double colon** (`:: `) indicates the value is Base64-encoded (mandatory for non-ASCII UTF-8 characters, binary data like `jpegPhoto`, or values with leading/trailing spaces). |
-| `attr:< file:///path` | (`:< `) reads the attribute value from an external file URL. |
-| **Blank line** | An empty line (`\n\n`) **terminates** the current entry and begins the next entry. Missing a blank line merges two entries and causes a syntax error; trailing spaces on a "blank" line break parsing! |
-| **Line folding** | Lines > 76 characters may be wrapped by starting the continuation line with **exactly one space** (` `). |
-| `# comment` | Lines beginning with `#` in column 1 are comments. |
+| Character / Token | Exact Syntactic Role | Common Trap |
+| :--- | :--- | :--- |
+| `:` + ` ` (`: `) | **ASCII attribute-value separator**. Single colon followed by **exactly one space** (optional, but canonical). | Omitting `:` or using `=` inside LDIF attribute lines (`uid=boaz` is invalid as an attribute line; use `uid: boaz`). |
+| `::` + ` ` (`:: `) | **Base64 value marker**. Mandatory when the value contains non-ASCII UTF-8, binary data (`jpegPhoto`), or **leading/trailing spaces**. | Pasting UTF-8 accents directly after `: ` causes `invalid per syntax` or encoding corruption. |
+| `:<` + ` ` (`:< `) | **External file URL marker** (`attr:< file:///path/to/blob`). Reads raw bytes from disk. | Relative paths fail; must be a valid `file://` URI. |
+| `=` | **RDN key-value assignment** inside a DN (`uid=boaz`) and inside `cn=config` DNs (`olcDatabase={1}mdb`). | Confusing DN syntax (`=`) with LDIF attribute syntax (`: `). |
+| `,` | **RDN separator** in a DN (`uid=boaz,ou=users,dc=nusantara,dc=id`). | An unescaped literal comma inside an RDN value (e.g., `cn=PT Nusantara, Tbk`) breaks DN parsing; escape with `\,`. |
+| `\` | **RFC 4514 DN escape character** for `, + " \ < > ;` and leading `#` or spaces. | Forgetting to escape `+` or `,` in organization names. |
+| `{` and `}` | **1. Password scheme prefix** (`{SSHA}`, `{ARGON2}`). **2. `cn=config` ordering index** (`{0}config`, `{1}mdb`, `{0}to * by ...`). | Removing `{0}`/`{1}` prefixes in `cn=config` breaks deterministic rule ordering. |
+| `#` (column 1) | **Comment line** ignored by LDIF parsers. | Putting `# comment` at the end of a value line (`uid: boaz # admin`) makes `# admin` part of the `uid`! |
+| Leading ` ` (1 space) | **Line folding (continuation)**: joins the current line to the previous line (the leading space itself is stripped). | Using 2 spaces strips only 1 space and injects a literal space; using a Tab fails. |
+| Blank line (`\n\n`) | **Entry boundary terminator**: ends the current entry and starts the next `dn:`. | **Trailing spaces** on an otherwise empty line (`   \n`) do **not** terminate the entry and crash `ldapadd`! |
+| `changetype:` | **Modification mode** (`add`, `modify`, `delete`, `modrdn`) used by `ldapmodify` (separated by `-` between sub-operations). | Using `changetype: modify` without the `-` delimiter between `add:`/`replace:`/`delete:` blocks. |
 
-### 2. DN & RDN Escaping Rules (RFC 4514)
-If an RDN value contains any of `, + " \ < > ;` or a leading `#` or leading/trailing space, it **must** be escaped with a backslash `\`:
-- Example: `cn=PT Nusantara\, Tbk,ou=users,dc=nusantara,dc=id`
-
-### 3. `slapd` `cn=config` Hierarchy (`/etc/ldap/slapd.d/`)
-- `cn=config.ldif`: Global daemon settings (`olcLogLevel`, TLS paths).
-- `olcDatabase={0}config.ldif`: Controls who can edit `cn=config` (default: `gidNumber=0+uidNumber=0,cn=peercred,cn=external,cn=auth`).
-- `olcDatabase={1}mdb.ldif`: The `dc=nusantara,dc=id` database, rootDN (`cn=admin,dc=nusantara,dc=id`), indexes (`olcDbIndex`), and ACLs (`olcAccess`).
+### 2. Semantic Level: `cn=config` (`/etc/ldap/slapd.d/`)
+1. **Parser Lifecycle**:
+   - **Data LDIF**: `ldapadd`/`ldapmodify` parses LDIF client-side → encodes ASN.1 BER → `slapd` validates schema (`MUST`/`MAY`), structural `objectClass` uniqueness, and `olcAccess` ACLs → commits to LMDB.
+   - **Config (`cn=config`)**: On startup, `slapd` reads `/etc/ldap/slapd.d/cn=config.ldif` and `cn=config/*.ldif` into memory.
+2. **Hierarchy, Scope & Precedence**:
+   - `cn=config`: Global daemon settings (`olcLogLevel`, `olcTLSCertificateFile`, `olcTLSCertificateKeyFile`).
+   - `cn=schema,cn=config`: Loaded schemas (`{0}core`, `{1}cosine`, `{2}nis`, `{3}inetorgperson`).
+   - `olcDatabase={-1}frontend,cn=config`: Global default ACLs/limits inherited by all databases unless overridden.
+   - `olcDatabase={0}config,cn=config`: Governs who can modify `cn=config` itself (default: `gidNumber=0+uidNumber=0,cn=peercred,cn=external,cn=auth`).
+   - `olcDatabase={1}mdb,cn=config`: The `dc=nusantara,dc=id` database (`olcSuffix`, `olcRootDN`, `olcRootPW`, `olcDbIndex`, `olcAccess`).
+   - **ACL Precedence**: `olcAccess: {0}...`, `{1}...` are evaluated **top-to-bottom, first-match-wins** (both on the `to <what>` target clause and the `by <who> <access>` clause).
+3. **Validation & Reload/Restart**:
+   - Validate offline config tree: `sudo slaptest -u` (checks syntax without starting daemon).
+   - **Live Reload**: Changes applied to `cn=config` via `ldapmodify -Y EXTERNAL -H ldapi:///` take effect **immediately without restarting `slapd`**.
+   - **Golden Rule**: **Never** edit files inside `/etc/ldap/slapd.d/` with `nano`/`vi` directly; `slapd` maintains CRC32 checksums and in-memory state.
+4. **Security**:
+   - Ensure `olcAccess: {0}to attrs=userPassword by self write by anonymous auth by * none` is present so `userPassword` hashes are never readable via `ldapsearch`, even by authenticated users.
 
 ---
 
 ## I. Guided Implementation
 
 ### Lesson 1: Install OpenLDAP and Utilities
-On `int-mail.nusantara.id` (`10.0.1.10`):
+On `int-mail.nusantara.id` (`10.0.1.10`, `vmbr3` INT VLAN):
 ```bash
 sudo apt-get update
 sudo apt-get install -y slapd ldap-utils
@@ -248,10 +440,14 @@ During installation, when prompted by `debconf` (or via `sudo dpkg-reconfigure s
 ### Lesson 2: Verify Base DIT and `cn=config`
 ```bash
 sudo slapcat -b "dc=nusantara,dc=id"
+sudo ldapwhoami -Y EXTERNAL -H ldapi:///
 ```
-Confirm `dc=nusantara,dc=id` and `cn=admin,dc=nusantara,dc=id` exist.
+Confirm `dc=nusantara,dc=id` and `cn=admin,dc=nusantara,dc=id` exist, and local SASL `EXTERNAL` works for `root`.
 
 ### Lesson 3: Create the Organizational Units (`01-ous.ldif`)
+> [!NOTE]
+> **Design Choice**: Separating `ou=users`, `ou=groups`, and `ou=services` prevents service accounts (`svc-mail`) from appearing in user mailbox searches (`-b "ou=users,dc=nusantara,dc=id"`) and allows distinct `olcAccess` ACLs per branch.
+
 ```ldif
 dn: ou=users,dc=nusantara,dc=id
 objectClass: top
@@ -274,7 +470,9 @@ ldapadd -x -D "cn=admin,dc=nusantara,dc=id" -w 'Skill39!' -H ldap://127.0.0.1 -f
 ```
 
 ### Lesson 4: Create Users & Service Account (`02-users.ldif`)
-Generate a salted SSHA hash for `Skill39!` using `slappasswd -s 'Skill39!'`, or supply `userPassword` (and let `slapd` or `ldappasswd` hash it). Using `slappasswd` output is best practice:
+> [!TIP]
+> **Security Trade-Off**: Supplying cleartext `userPassword: Skill39!` in an LDIF relies on `slapd`'s default `olcPasswordHash` (`{SSHA}`) or stores cleartext if unconfigured. Best practice is generating a salted `{SSHA}` hash beforehand with `slappasswd -s 'Skill39!'` so plaintext passwords never touch disk in LDIF files.
+
 ```bash
 slappasswd -s 'Skill39!'
 # Example output: {SSHA}xxxxxxxxxxxxxxxxxxxxxxxxxxxx

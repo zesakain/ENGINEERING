@@ -22,14 +22,14 @@ Proxmox VE implements Layer 2 virtual switches using standard Linux kernel bridg
 
 | Bridge | Security Zone | Subnet / CIDR | Physical Uplink | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| **`vmbr0`** | **MGMT** | `172.20.0.0/24` | Physical NIC (Mode 2) or Host-only (Mode 1) | Proxmox Web UI (`:8006`), SSH, and out-of-band VM management (`TCP 9000` / SSH). |
-| **`vmbr1`** | **INT** | `10.0.1.0/24` | None (Internal VM-only bridge) | Corporate LAN hosting `int-mail` (`10.0.1.10`) and `client` (`10.0.1.50`), routed via `fw` (`10.0.1.1`). |
-| **`vmbr2`** | **DMZ** | `10.0.2.0/24` | None (Internal VM-only bridge) | Demilitarized Zone hosting `web-lb` (`10.0.2.10`), `web-01` (`10.0.2.11`), and `web-02` (`10.0.2.12`), routed via `fw` (`10.0.2.1`). |
-| **`vmbr3`** | **WAN** | `200.200.200.0/24` | None (Simulated WAN bridge) | Simulated public Internet segment connected to `fw` (`200.200.200.2`) and external test/WAN client (`200.200.200.50`). |
-| **`vmbr4`** | **UPLINK / AUX** | Host-defined (e.g., `192.168.x.0/24` or DHCP) | Physical NIC (`enp*` / `eth*`) | Optional dedicated internet-facing NAT/routed uplink in **Deployment Mode 2** (keeps `vmbr0` MGMT and `vmbr3` simulated WAN cleanly separated). |
+| **`vmbr0`** | **UPLINK** | `192.168.100.22/24` (GW `192.168.100.1`) | Physical NIC (`enp1s0`) | Proxmox Web UI (`:8006`), hypervisor SSH, and optional NAT/routed internet uplink for `apt` during initial build. |
+| **`vmbr1`** (`INT-MGMT`) | **MGMT** | `172.20.0.0/24` (Host: `172.20.0.1/24`) | None (Internal VM-only bridge) | Out-of-band VM management & TCP `9000` assessment (`fw` `.12`, `int-mail` `.11`, `web-lb` `.13`, `web-01` `.14`, `web-02` `.15`, `client` `.16`). |
+| **`vmbr2`** (`NET-WAN`) | **WAN** | `200.200.200.0/24` (Host: `200.200.200.1/24`) | None (Simulated WAN bridge) | Simulated public Internet segment connected to `fw` (`200.200.200.254/24`) and `client` (`200.200.200.100/24`). |
+| **`vmbr3`** (`NET-INT`) | **INT** | `10.0.1.0/24` (No host IP) | None (Internal VM-only bridge) | Internal corporate LAN hosting `int-mail` (`10.0.1.10/24`), routed via `fw` (`10.0.1.254/24`). |
+| **`vmbr4`** (`NET-DMZ`) | **DMZ** | `10.0.2.0/24` (No host IP) | None (Internal VM-only bridge) | Demilitarized Zone hosting `web-lb` (`10.0.2.10/24`), `web-01` (`10.0.2.11/24`), and `web-02` (`10.0.2.12/24`), routed via `fw` (`10.0.2.254/24`). |
 
 > [!WARNING]
-> Do **not** attach physical NICs to `vmbr1`, `vmbr2`, or `vmbr3`. Because `200.200.200.0/24` is a simulated WAN block (not owned by your lab), leaking it onto a physical campus or corporate LAN can cause routing conflicts or spoofed-source drops.
+> Do **not** attach physical NICs to `vmbr1`, `vmbr2`, `vmbr3`, or `vmbr4`. Because `200.200.200.0/24` (`vmbr2`) is a simulated WAN block (not owned by your lab), leaking it onto a physical campus or corporate LAN can cause routing conflicts or spoofed-source drops.
 
 ---
 
@@ -69,11 +69,11 @@ Understanding the Linux kernel virtualization datapath is essential when debuggi
 |  vhost-net kernel thread <---> tap<VMID>i<NIC> (e.g., tap103i0)       |
 |                                        |                              |
 |                                        v                              |
-|                           Linux Bridge (vmbr2 - MAC learning table)   |
+|                           Linux Bridge (vmbr4 - MAC learning table)   |
 |                            /                        \                 |
 |     (East-West / DMZ-to-DMZ)                         (If bridged)     |
 |            v                                              v           |
-|      tap102i0 (web-lb)                        Physical NIC (enp3s0)   |
+|      tap102i0 (web-lb)                        Physical NIC (enp1s0)   |
 +-----------------------------------------------------------------------+
 ```
 
@@ -82,12 +82,12 @@ flowchart LR
     G["Guest Socket & TCP/IP"] --> VN["virtio_net (ens18)"]
     VN -->|"vring shared memory"| VH["Host vhost-net"]
     VH --> TAP["Host TAP (tap103i0)"]
-    TAP --> BR["Linux Bridge (vmbr2)"]
+    TAP --> BR["Linux Bridge (vmbr4)"]
     BR -->|"Intra-zone"| PEER["Peer TAP (tap102i0)"]
-    BR -->|"Uplinked bridge"| PHY["Physical NIC (enp3s0)"]
+    BR -->|"Uplinked bridge (vmbr0)"| PHY["Physical NIC (enp1s0)"]
 ```
 
-- **Troubleshooting Insight**: If `tcpdump -i ens18` inside `web-01` sees outbound packets, but `tcpdump -i ens18` inside `web-lb` does not, inspect `tap103i0` and `vmbr2` on the Proxmox host (`bridge fdb show br vmbr2`) to verify MAC learning and bridge port state (`UP`).
+- **Troubleshooting Insight**: If `tcpdump -i ens18` inside `web-01` sees outbound packets, but `tcpdump -i ens18` inside `web-lb` does not, inspect `tap103i0` and `vmbr4` on the Proxmox host (`bridge fdb show br vmbr4`) to verify MAC learning and bridge port state (`UP`).
 
 ---
 
@@ -95,46 +95,55 @@ flowchart LR
 
 All 6 VMs run **Debian 12 (Bookworm)** minimal netinst (no GUI on servers; optional lightweight X11/XFCE or CLI+SSH+OpenVPN on `client`).
 
-| VMID | Hostname | OS | vNIC 0 (`vmbr0` MGMT) | vNIC 1 (`vmbr1` INT) | vNIC 2 (`vmbr2` DMZ) | vNIC 3 (`vmbr3` WAN) | Default GW | Primary Services / Roles |
+| VMID | Hostname | OS | `vmbr1` (`INT-MGMT`) | `vmbr2` (`NET-WAN`) | `vmbr3` (`NET-INT`) | `vmbr4` (`NET-DMZ`) | Default GW | Primary Services / Roles |
 | :---: | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **100** | `fw` | Debian 12 | `172.20.0.10/24` | `10.0.1.1/24` | `10.0.2.1/24` | `200.200.200.2/24` | `200.200.200.1` (sim WAN) | IPv4 Router, `nftables` Firewall/NAT/DNAT, OpenVPN Server (`UDP 1194`, `tun0` `10.0.10.0/24`) |
-| **101** | `int-mail` | Debian 12 | `172.20.0.11/24` | `10.0.1.10/24` | — | — | `10.0.1.1` | BIND9 DNS (`nusantara.id`), OpenLDAP (`dc=nusantara,dc=id`), Root CA, Postfix (`:587`), Dovecot (`:993`), Roundcube (`https://int-mail.nusantara.id`) |
-| **102** | `web-lb` | Debian 12 | `172.20.0.12/24` | — | `10.0.2.10/24` | — | `10.0.2.1` | HAProxy Reverse Proxy (`:80` -> `:443` TLS termination, `via-proxy` header, LB to `web-01`/`web-02`) |
-| **103** | `web-01` | Debian 12 | `172.20.0.13/24` | — | `10.0.2.11/24` | — | `10.0.2.1` | Nginx Web Backend (`:8080`) |
-| **104** | `web-02` | Debian 12 | `172.20.0.14/24` | — | `10.0.2.12/24` | — | `10.0.2.1` | Nginx Web Backend (`:8080`); `ansible` DNS `A` record target (`10.0.2.12`) |
-| **105** | `client` | Debian 12 | `172.20.0.15/24` | `10.0.1.50/24` | — | (`200.200.200.50/24`*) | `10.0.1.1` | User `boaz` (`sudo`), OpenVPN client profile, CA trust store (`ca.pem`), E2E test workstation |
+| **100** | `fw` | Debian 12 | `172.20.0.12/24` | `200.200.200.254/24` | `10.0.1.254/24` | `10.0.2.254/24` | `200.200.200.1` (sim WAN) | IPv4 Router, `nftables` Firewall/NAT/DNAT, OpenVPN Server (`UDP 1194`, `tun0` `10.0.10.0/24`) |
+| **101** | `int-mail` | Debian 12 | `172.20.0.11/24` | — | `10.0.1.10/24` | — | `10.0.1.254` | BIND9 DNS (`nusantara.id`), OpenLDAP (`dc=nusantara,dc=id`), Root CA, Postfix (`:587`), Dovecot (`:993`), Roundcube (`https://int-mail.nusantara.id`) |
+| **102** | `web-lb` | Debian 12 | `172.20.0.13/24` | — | — | `10.0.2.10/24` | `10.0.2.254` | HAProxy Reverse Proxy (`:80` -> `:443` TLS termination, `via-proxy` header, LB to `web-01`/`web-02`) |
+| **103** | `web-01` | Debian 12 | `172.20.0.14/24` | — | — | `10.0.2.11/24` | `10.0.2.254` | Nginx Web Backend (`:8080`) |
+| **104** | `web-02` | Debian 12 | `172.20.0.15/24` | — | — | `10.0.2.12/24` | `10.0.2.254` | Nginx Web Backend (`:8080`); `ansible` DNS `A` record target (`10.0.2.12`) |
+| **105** | `client` (`client.nusantara.id`) | Debian 12 | `172.20.0.16/24` | `200.200.200.100/24` | — | — | `200.200.200.254` | User `boaz` (`sudo`), OpenVPN client profile, CA trust store (`ca.pem`), E2E test workstation |
 
-*\*Note on `client` WAN testing*: During internal LAN tests (M01–M11, M14), `client` operates on `vmbr1` (`10.0.1.50/24`). To test external DNAT and OpenVPN (`UDP 1194`) from the simulated WAN without a 7th VM, temporarily move `client`'s data NIC to `vmbr3` (`200.200.200.50/24`, gw `200.200.200.2`) or attach a secondary test interface on `vmbr3` when executing M12/M15 WAN tests.
+*Note on `client.nusantara.id` WAN placement*: `client` resides on `vmbr2` (`NET-WAN`, `200.200.200.100/24`, default gateway `200.200.200.254`) so it acts as a true external/remote workstation for testing DNAT, external HTTPS, and OpenVPN (`UDP 1194`) across `fw` without needing a 7th VM, while maintaining out-of-band management access on `vmbr1` (`172.20.0.16/24`).
 
 ---
 
 ## 6. Deployment Modes & Security Consequences
 
 ### Mode 1: Fully Isolated Proxmox Lab (Recommended for Assessment)
-- **Design**: `vmbr1`, `vmbr2`, and `vmbr3` have no physical NIC attached. Packages are installed from a local Debian 12 DVD/ISO (`apt-cdrom`) or an offline `apt-mirror` / `apt-cacher-ng` on `vmbr0`.
+- **Design**: `vmbr1`, `vmbr2`, `vmbr3`, and `vmbr4` have no physical NIC attached. Packages are installed from a local Debian 12 DVD/ISO (`apt-cdrom`) or an offline `apt-mirror` / `apt-cacher-ng` on `vmbr1`.
 - **Advantages**: Zero external attack surface; impossible to leak `200.200.200.0/24` or lab-only credentials onto a real network; deterministic packet captures.
 
 ### Mode 2: Internet-Connected via NAT / Routed Physical NIC (For Initial Build)
-- **Design**: Proxmox host connects to the internet via `vmbr4` (or `vmbr0` behind a trusted private lab router with masquerade NAT) solely to run `apt update && apt install` during VM provisioning. Once packages are installed, detach the internet gateway or disable forwarding to `vmbr1`–`vmbr3`.
-- **Host NAT Example** (on Proxmox `/etc/network/interfaces` for an isolated build bridge `vmbr4`):
+- **Design**: Proxmox host connects to the internet via `vmbr0` (`enp1s0`, `192.168.100.22/24`, Gateway `192.168.100.1`) solely to run `apt update && apt install` during VM provisioning (e.g., via temporary masquerade NAT from `vmbr1` `172.20.0.0/24` out `vmbr0`). Once packages are installed, remove the NAT masquerade rule or disable forwarding so `vmbr1`–`vmbr4` remain isolated.
+- **Host Uplink & Temporary NAT Example** (on Proxmox `/etc/network/interfaces`):
   ```text
-  auto vmbr4
-  iface vmbr4 inet static
-      address 192.168.100.1/24
+  auto vmbr0
+  iface vmbr0 inet static
+      address 192.168.100.22/24
+      gateway 192.168.100.1
+      bridge-ports enp1s0
+      bridge-stp off
+      bridge-fd 0
+
+  auto vmbr1
+  iface vmbr1 inet static
+      address 172.20.0.1/24
       bridge-ports none
       bridge-stp off
       bridge-fd 0
+      # Optional temporary NAT for initial apt provisioning only:
       post-up   echo 1 > /proc/sys/net/ipv4/ip_forward
-      post-up   iptables -t nat -A POSTROUTING -s '192.168.100.0/24' -o eno1 -j MASQUERADE
-      post-down iptables -t nat -D POSTROUTING -s '192.168.100.0/24' -o eno1 -j MASQUERADE
+      post-up   iptables -t nat -A POSTROUTING -s '172.20.0.0/24' -o vmbr0 -j MASQUERADE
+      post-down iptables -t nat -D POSTROUTING -s '172.20.0.0/24' -o vmbr0 -j MASQUERADE
   ```
 
 ### Security Consequences: Management Plane Isolation
 > [!CAUTION]
-> **NEVER expose `MGMT` (`172.20.0.0/24` / `vmbr0`) to the public Internet.**
-> - `vmbr0` carries the Proxmox VE Web UI (`TCP 8006`), hypervisor `root` SSH, and out-of-band VM management (`TCP 9000` / SSH).
+> **NEVER expose `INT-MGMT` (`172.20.0.0/24` / `vmbr1`) or the Proxmox host uplink (`vmbr0`) to untrusted networks.**
+> - `vmbr0` (`192.168.100.22/24`) carries the Proxmox VE Web UI (`TCP 8006`) and hypervisor `root` SSH, while `vmbr1` (`172.20.0.0/24`) carries out-of-band VM management and TCP `9000` assessment.
 > - Exposing `MGMT` allows attackers to bypass `fw`'s `nftables` perimeter entirely, compromise the hypervisor kernel, and read VM memory/disks.
-> - In production and in this lab, `MGMT` must remain strictly segregated from `WAN` (`vmbr3`) and `DMZ` (`vmbr2`), accessible only from a dedicated admin jump host or local physical console.
+> - In production and in this lab, `MGMT` (`vmbr1`) must remain strictly segregated from `WAN` (`vmbr2`), `INT` (`vmbr3`), and `DMZ` (`vmbr4`), accessible only from a dedicated admin jump host or local physical console.
 
 ---
 

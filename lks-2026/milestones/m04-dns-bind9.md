@@ -1,6 +1,6 @@
 # Milestone 04: Authoritative & Recursive DNS with BIND 9 (`bind9`)
 
-**Target Host**: `int-mail.nusantara.id` (`10.0.1.10/24`, INT VLAN)  
+**Target Host**: `int-mail.nusantara.id` (`10.0.1.10/24`, `NET-INT` `vmbr3`)  
 **Primary OS**: Debian 12 (Bookworm) — with RHEL 9 / Rocky 9 equivalents noted  
 **Service**: `named` (`bind9` package) on `UDP/TCP 53` and `TCP 953` (`rndc`)
 
@@ -15,33 +15,33 @@ By the end of this milestone, you will be able to architect, deploy, validate, a
 ## B. Prerequisites & Topology Context
 
 ### Prerequisites
-- Completed **Milestone 01–03**: Linux networking (`ip`, `ss`), firewalling (`nftables`), and inter-VLAN routing across the LKS 2026 topology.
-- Understanding of IPv4 CIDR subnetting (`/24`), UDP vs. TCP transport semantics, and `/etc/resolv.conf` / `systemd-resolved` stub resolution.
+- Completed **Milestones 00–03**: Multi-homed routing on `fw.nusantara.id` (`vmbr1`–`vmbr4`), Linux networking (`ip`, `ss`), and inter-zone reachability across `NET-INT`, `NET-DMZ`, and `NET-WAN`.
+- Understanding of IPv4 CIDR subnetting (`/24`), UDP vs. TCP transport semantics, and `/etc/resolv.conf` / `/etc/nsswitch.conf` resolution order.
 
 ### LKS 2026 Network & DNS Topology
 
-```
-                   [ WAN / Internet ]
-                    200.200.200.254 (www.nusantara.id)
-                           |
-                    +------+------+
-                    |  gw / router |
-                    +------+------+
-             +-------------+-------------+
-             | INT (10.0.1.0/24)         | DMZ (10.0.2.0/24)
-             |                           |
-   +---------+---------+       +---------+---------+
-   | int-mail          |       | web-lb            | 10.0.2.10
-   | 10.0.1.10         |       +-------------------+
-   | Roles:            |       | web-01            | 10.0.2.11
-   | - BIND9 (DNS)     |       +-------------------+
-   | - OpenLDAP        |       | web-02 / ansible  | 10.0.2.12
-   | - Root CA         |       +-------------------+
+```text
+                   [ NET-WAN (vmbr2: 200.200.200.0/24) ]
+                    client (200.200.200.100)  |  fw WAN (200.200.200.254 = www.nusantara.id)
+                                              |
+                                       +------+------+
+                                       |     fw      | (VM 100)
+                                       +------+------+
+             +--------------------------------+--------------------------------+
+             | NET-INT (vmbr3: 10.0.1.0/24)                                    | NET-DMZ (vmbr4: 10.0.2.0/24)
+             | gw: 10.0.1.254                                                  | gw: 10.0.2.254
+   +---------+---------+                                             +---------+---------+
+   | int-mail (VM 101) |                                             | web-lb (VM 102)   | 10.0.2.10
+   | 10.0.1.10         |                                             +-------------------+
+   | Roles:            |                                             | web-01 (VM 103)   | 10.0.2.11
+   | - BIND9 (DNS)     |                                             +-------------------+
+   | - OpenLDAP        |                                             | web-02 (VM 104)   | 10.0.2.12
+   | - Root CA         |                                             +-------------------+
    | - Postfix/Dovecot |
    +-------------------+
 ```
 
-All internal hosts in the INT (`10.0.1.0/24`) and DMZ (`10.0.2.0/24`) segments query `10.0.1.10` (`int-mail.nusantara.id`) for authoritative resolution of `nusantara.id` and reverse lookups.
+All internal hosts in `NET-INT` (`10.0.1.0/24`) and `NET-DMZ` (`10.0.2.0/24`) query `10.0.1.10` (`int-mail.nusantara.id`) for authoritative resolution of `nusantara.id` and reverse lookups.
 
 ---
 
@@ -137,94 +137,201 @@ On Debian 12 (`bind9`), configuration is modularized under `/etc/bind/`:
 
 ## G. Command Anatomy
 
-Every operational command below is dissected token-by-token.
+Every primary command in this milestone is analyzed across the **10-Part Command Pedagogy (A–J)**.
 
-### 1. `named-checkconf`
-Validates the syntax and semantic integrity of `named.conf` and all `include`d files.
+### Command 1: `named-checkconf` (BIND 9 Configuration & Zone-Load Validator)
 
-```bash
-named-checkconf -z /etc/bind/named.conf
+#### A. Problem & Motivation
+Restarting or reloading `named` with a missing semicolon (`;`) or unclosed brace (`}`) in `named.conf` causes the daemon to abort startup or reject the reload—taking down DNS resolution for the entire `NET-INT` and `NET-DMZ` infrastructure. `named-checkconf` runs BIND's own parser *before* touching the live daemon.
+
+#### B. Command Identity
+- **Binary**: `/usr/sbin/named-checkconf` (part of `bind9-utils` / `bind9` on Debian; `bind` on RHEL).
+- **Mechanism**: Links against `libisc` / `libisccfg` / `libdns`—the exact same parser and zone-compiler libraries used by `named` itself.
+- **Privilege**: Requires read permission on `/etc/bind/named.conf` and (when `-z` is used) on all zone files (`root` or `bind` group).
+
+#### C. Syntax Grammar
+```text
+named-checkconf [-h] [-j] [-p] [-t DIRECTORY] [-v] [-z] [filename]
 ```
 
-| Token | Role | Mechanics & Details |
-| :--- | :--- | :--- |
-| `named-checkconf` | Binary (`/usr/sbin/named-checkconf`) | Part of `bind9-utils` / `bind9`; uses the exact same configuration parser library (`libisc`/`libdns`) as `named`. |
-| `-z` | Option flag (load zones) | Instructs `named-checkconf` to also parse and validate every `type primary` (`master`) zone file referenced in `named.conf`. Without `-z`, only `named.conf` syntax is checked. |
-| `/etc/bind/named.conf` | Positional argument (file path) | Explicit path to the root configuration file. Defaults to `/etc/bind/named.conf` on Debian if omitted. |
-
-- **Input/Output**: Reads `named.conf` and included files; outputs nothing on success (unless `-z` prints `zone <name>/IN: loaded serial <N>`), or prints `file:line: error` to `stderr`.
-- **Exit Codes**: `0` = valid config (and all zones loaded cleanly if `-z` used); `1` = syntax, file-not-found, or zone load error.
-- **Permissions**: Read access to `/etc/bind/named.conf` and zone files (typically `root` or `bind` group).
-- **Discovery**: `man named-checkconf`, `named-checkconf -h`.
-
-### 2. `named-checkzone`
-Validates a single zone file against RFC 1035 and BIND 9 semantic rules (e.g., `CNAME` conflicts, out-of-zone records, missing trailing dots, SOA sanity).
-
+#### D. Token-by-Token Explanation
 ```bash
-named-checkzone -k fail -m fail nusantara.id /etc/bind/zones/db.nusantara.id
+sudo named-checkconf -z /etc/bind/named.conf
 ```
 
-| Token | Role | Mechanics & Details |
+| Token / Character | Category | Meaning & Shell / Kernel Effect |
 | :--- | :--- | :--- |
-| `named-checkzone` | Binary (`/usr/sbin/named-checkzone`) | Standalone zone file compiler/validator. |
-| `-k fail` | Option + argument (`check-names`) | Enforces RFC hostname character rules (`[a-zA-Z0-9-]`); `fail` turns invalid hostnames (like underscores in `A` records) into fatal errors rather than warnings. |
-| `-m fail` | Option + argument (`check-mx`) | Verifies that `MX` targets are valid hostnames (and not IP addresses); `fail` aborts with exit code `1` if violated. |
-| `nusantara.id` | Positional arg 1 (`zonename`) | The zone origin (`$ORIGIN`) to assume when parsing relative names and `@` in the file. **Must** match the `zone "..."` name in `named.conf`. |
-| `/etc/bind/zones/db.nusantara.id` | Positional arg 2 (`filename`) | Path to the master zone file on disk. |
+| `sudo` | Privilege Wrapper | Ensures read access to `root:bind` `0640` zone files. |
+| `named-checkconf` | Binary | Invokes `/usr/sbin/named-checkconf`. |
+| `-z` | Zone-Load Flag | Forces `named-checkconf` to also parse and compile every `type primary` (`master`) zone file referenced in `named.conf`. Without `-z`, only `named.conf` syntax is checked! |
+| `/etc/bind/named.conf` | File Path Arg | Root configuration file (`/` separates directories). Defaults to `/etc/bind/named.conf` on Debian (`/etc/named.conf` on RHEL) if omitted. |
 
-- **Output**: Prints `zone nusantara.id/IN: loaded serial 2026010101` followed by `OK` on `stdout`.
-- **Exit Codes**: `0` = zone is valid; `1` = syntax or semantic error.
-- **Discovery**: `man named-checkzone`.
+#### E. Engineering Decision Analysis
+- **Why `-z` is non-negotiable**: A `named.conf` file can be 100% syntactically valid while pointing to a missing or broken zone file (`db.nusantara.id`). Without `-z`, `named-checkconf` exits `0`, and `named` still fails to serve the zone.
 
-### 3. `dig` (Domain Information Groper)
-Sends raw DNS queries over UDP/TCP and decodes the full DNS wire message (Header, Question, Answer, Authority, Additional).
+#### F. I/O Semantics
+- **Stdout**: Silent on success without `-z`; with `-z`, prints `zone nusantara.id/IN: loaded serial 2026010101` for each loaded zone.
+- **Stderr**: Exact `filename:line: error` diagnostics (e.g., `/etc/bind/named.conf.local:12: missing ';' before '}'`).
+- **Exit Codes**: `0` = valid config (and all zones loaded cleanly if `-z`); `1` = syntax, file-not-found, or zone load error.
 
+#### G. Reproducible Execution & Observation
+```bash
+sudo named-checkconf -z /etc/bind/named.conf
+```
+Expected: Three `loaded serial` lines for `nusantara.id`, `1.0.10.in-addr.arpa`, and `2.0.10.in-addr.arpa` (plus default zones) and exit code `0`.
+
+#### H. Variations & Counterexamples
+- **Dump effective merged config**: `sudo named-checkconf -p` (prints the entire `include`-expanded configuration with comments stripped—great for auditing).
+- **Counterexample**: Running `named-checkconf` *without* `-z` after editing `db.nusantara.id` will exit `0` even if `db.nusantara.id` has a fatal `CNAME` collision.
+
+#### I. Verification & Troubleshooting
+- Always run `sudo named-checkconf -z` before `sudo rndc reload` or `sudo systemctl reload named`.
+
+#### J. Discovery & Transfer
+- `man named-checkconf`, `named-checkconf -h`
+
+---
+
+### Command 2: `named-checkzone` (RFC 1035 Zone File Semantic Validator)
+
+#### A. Problem & Motivation
+Zone files contain subtle semantic traps—missing trailing dots (`.`), `CNAME` + `A` collisions, invalid characters (`_`) in hostnames, or `MX` records pointing to IPs—that violate RFC 1035/1912/2181. `named-checkzone` validates a single zone file in isolation with strict RFC enforcement before `named` loads it.
+
+#### B. Command Identity
+- **Binary**: `/usr/sbin/named-checkzone` (part of `bind9-utils` on Debian; `bind` on RHEL).
+- **Mechanism**: Compiles the ASCII zone file into an in-memory `dns_db` Red-Black Tree using the supplied `$ORIGIN` and runs semantic checks.
+
+#### C. Syntax Grammar
+```text
+named-checkzone [-d] [-k fail|warn|ignore] [-m fail|warn|ignore] [-n fail|warn|ignore] <zonename> <filename>
+```
+
+#### D. Token-by-Token Explanation
+```bash
+sudo named-checkzone -k fail -m fail nusantara.id /etc/bind/zones/db.nusantara.id
+```
+
+| Token / Character | Category | Meaning & Shell / Kernel Effect |
+| :--- | :--- | :--- |
+| `named-checkzone` | Binary | Invokes `/usr/sbin/named-checkzone`. |
+| `-k fail` | Check-Names Flag | Enforces RFC 1123 hostname character rules (`[a-zA-Z0-9-]`) on `A`/`AAAA`/`MX` owner names; `fail` turns violations (like underscores) into exit code `1` instead of a warning. |
+| `-m fail` | Check-MX Flag | Verifies `MX` targets are valid hostnames (not raw IPs); `fail` aborts with exit `1` on violation. |
+| `nusantara.id` | Positional Arg 1 | The `zonename` (`$ORIGIN`) used to expand `@` and relative names. **Must match `zone "..."` in `named.conf`.** |
+| `/etc/bind/zones/db.nusantara.id` | Positional Arg 2 | Path to the master zone file on disk. |
+
+#### E. Engineering Decision Analysis
+- **Why `-k fail -m fail`?**: By default, `named-checkzone` only *warns* on certain `check-names` / `MX` issues. Turning warnings into hard failures (`fail`) catches broken mail/TLS hostnames in CI/CD or pre-reload checks.
+
+#### F. I/O Semantics
+- **Stdout**: `zone nusantara.id/IN: loaded serial 2026010101` followed by `OK`.
+- **Stderr / Stdout Errors**: `dns_master_load: ...: CNAME and other data` or `has no address records (A or AAAA)`.
+- **Exit Codes**: `0` = valid zone; `1` = syntax or semantic error.
+
+#### G. Reproducible Execution & Observation
+```bash
+sudo named-checkzone -k fail -m fail nusantara.id /etc/bind/zones/db.nusantara.id
+```
+Expected: `OK` and exit code `0`.
+
+#### H. Variations & Counterexamples
+- **Reverse zone check**: `sudo named-checkzone 1.0.10.in-addr.arpa /etc/bind/zones/db.10.0.1`
+- **Counterexample**: Passing `int-mail.nusantara.id` instead of `nusantara.id` as `<zonename>` causes `@` to expand to `int-mail.nusantara.id.`, producing false out-of-zone errors for `web-lb`.
+
+#### I. Verification & Troubleshooting
+- If `named-checkzone` reports `NS '...' has no address records (A or AAAA)`, check for a missing trailing `.` on the `NS` target or missing `A` record.
+
+#### J. Discovery & Transfer
+- `man named-checkzone`, `named-checkzone -h`
+
+---
+
+### Command 3: `dig` (Domain Information Groper)
+
+#### A. Problem & Motivation
+Tools like `ping` or `curl` use `glibc`'s `/etc/nsswitch.conf` (`hosts: files dns`), which hides whether an answer came from `/etc/hosts`, a stale cache, or BIND 9—and hides DNS header flags (`aa`, `rd`, `ra`), `RCODE` (`NXDOMAIN` vs `REFUSED` vs `SERVFAIL`), and `AUTHORITY`/`ADDITIONAL` sections. `dig` bypasses `nsswitch.conf` and decodes the raw DNS wire packet.
+
+#### B. Command Identity
+- **Binary**: `/usr/bin/dig` (part of `bind9-dnsutils` on Debian; `bind-utils` on RHEL).
+- **Mechanism**: Constructs raw DNS wire queries (`RFC 1035` + `EDNS0`), sends them over `UDP/53` (or `TCP/53` with `+tcp`), and parses the binary response.
+- **Privilege**: Unprivileged.
+
+#### C. Syntax Grammar
+```text
+dig [@server] [name] [type] [+queryopt...] [-x addr]
+```
+
+#### D. Token-by-Token Explanation
 ```bash
 dig @10.0.1.10 www.int.nusantara.id A +noall +answer +authority
 ```
 
-| Token | Role | Mechanics & Details |
+| Token / Character | Category | Meaning & Shell / Kernel Effect |
 | :--- | :--- | :--- |
-| `dig` | Binary (`/usr/bin/dig`) | From `bind9-dnsutils` (Debian) / `bind-utils` (RHEL). |
-| `@10.0.1.10` | Target nameserver | Overrides `/etc/resolv.conf` and sends the query directly to `10.0.1.10:53`. |
-| `www.int.nusantara.id` | `QNAME` (Query Name) | The domain name being queried. |
-| `A` | `QTYPE` (Query Type) | Requests IPv4 `A` records (other types: `NS`, `MX`, `CNAME`, `PTR`, `SOA`, `ANY`). |
-| `+noall` | Display modifier | Suppresses all output sections (`HEADER`, `QUESTION`, `ANSWER`, `AUTHORITY`, `ADDITIONAL`, `STATS`). |
-| `+answer` | Display modifier | Re-enables only the `ANSWER SECTION`. |
-| `+authority` | Display modifier | Re-enables the `AUTHORITY SECTION` (useful to inspect `NS` or `SOA` on `NXDOMAIN`). |
+| `dig` | Binary | Invokes `/usr/bin/dig`. |
+| `@10.0.1.10` | Target Server (`@`) | `@` overrides `/etc/resolv.conf` and sends the query directly to `10.0.1.10:53`. |
+| `www.int.nusantara.id` | `QNAME` | The domain name being queried. |
+| `A` | `QTYPE` | Requests IPv4 `A` records (also `NS`, `MX`, `CNAME`, `PTR`, `SOA`, `TXT`). |
+| `+noall` | Display Modifier (`+`) | Suppresses all output sections (`HEADER`, `QUESTION`, `ANSWER`, `AUTHORITY`, `ADDITIONAL`, `STATS`). |
+| `+answer` | Display Modifier | Re-enables only the `ANSWER SECTION`. |
+| `+authority` | Display Modifier | Re-enables the `AUTHORITY SECTION` (reveals `NS` or `SOA` on `NXDOMAIN`). |
 
-Key additional `dig` flags:
-- `-x 10.0.2.10`: Shorthand for reverse lookup; `dig` automatically rewrites `10.0.2.10` to `10.2.0.10.in-addr.arpa` with `QTYPE=PTR`.
-- `+short`: Prints only the `RDATA` values (ideal for shell scripts).
-- `+tcp`: Forces `TCP/53` instead of `UDP/53`.
-- `+trace`: Performs an iterative trace starting from the root servers (`.`).
+#### E. Engineering Decision Analysis
+- **Why `dig` instead of `nslookup` or `host`?**: `dig` exposes exact DNS header flags (`qr aa rd ra`), `EDNS0` UDP buffer size, `RCODE`, and `AUTHORITY` SOA records, making it the industry standard for root-cause DNS debugging.
+- **Why `@10.0.1.10`?**: Proves the BIND 9 server itself works independently of `/etc/resolv.conf` on the client.
 
-- **Exit Codes**: `0` = query succeeded (even if DNS `RCODE` is `NXDOMAIN` or `SERVFAIL`!); `1` = usage error; `9` = no reply / network timeout (`connection timed out; no servers could be reached`); `10` = internal error.
-- **Discovery**: `man dig`, `dig -h`.
+#### F. I/O Semantics
+- **Stdout**: Formatted DNS packet sections (or raw `RDATA` with `+short`).
+- **Stderr**: Network/socket errors (`;; connection timed out; no servers could be reached`).
+- **Exit Codes**: `0` = DNS response received (**even if `RCODE` is `NXDOMAIN`, `SERVFAIL`, or `REFUSED`!**); `1` = usage error; `9` = no reply / network timeout; `10` = internal error.
+
+#### G. Reproducible Execution & Observation
+```bash
+dig @10.0.1.10 www.int.nusantara.id A +noall +answer +authority
+```
+Expected: `www.int.nusantara.id. 3600 IN CNAME web-lb.nusantara.id.` followed by `web-lb.nusantara.id. 3600 IN A 10.0.2.10`.
+
+#### H. Variations & Counterexamples
+- **Reverse lookup**: `dig @10.0.1.10 -x 10.0.2.10 +short` (rewrites IP to `10.2.0.10.in-addr.arpa` `PTR`).
+- **Force TCP/53**: `dig @10.0.1.10 nusantara.id AXFR +tcp`
+- **Counterexample**: Checking `$? -eq 0` in a script after `dig` does **not** prove the domain resolved—`dig` exits `0` on `NXDOMAIN` and `REFUSED`! Use `dig +short` and check non-empty output.
+
+#### I. Verification & Troubleshooting
+- Always inspect `flags:` (`aa` = authoritative) and `status:` (`NOERROR`, `NXDOMAIN`, `REFUSED`, `SERVFAIL`).
+
+#### J. Discovery & Transfer
+- `man dig`, `dig -h`
 
 ---
 
 ## H. Configuration Anatomy
 
 ### 1. `named.conf` Grammar (C-Style Block Syntax)
-BIND 9 uses a semicolon-terminated, brace-delimited grammar:
-- **Comments**: `// line comment`, `# shell comment`, `/* block comment */`.
-- **Statements**: Always end with `;`, including after closing braces: `options { ... };`.
-- **ACL & List Syntax**: Semicolon-separated elements inside braces: `{ 127.0.0.1; 10.0.1.0/24; 10.0.2.0/24; };`.
-- **Scope & Precedence**: `options` sets global defaults; individual `zone` blocks override global settings (e.g., `allow-query`) for that specific zone.
+
+#### Character-Level Anatomy
+BIND 9 uses a semicolon-terminated, brace-delimited C-style grammar:
+- `{` and `}`: Enclose block statements (`options { ... };`, `acl "name" { ... };`, `zone "name" { ... };`).
+- `;` (semicolon): **Mandatory** terminator after **every** statement, every element inside a list `{ 127.0.0.1; 10.0.1.0/24; }`, **and** after every closing brace `};`. Forgetting `;` after `}` is the #1 syntax error!
+- `"..."` (double quotes): Enclose strings containing dots, slashes, or spaces (`"nusantara.id"`, `"/etc/bind/zones/db.nusantara.id"`).
+- `//`, `#`, `/* ... */`: All three comment styles are valid (`//` and `#` to end of line; `/* ... */` multi-line).
+- `/` in `10.0.1.0/24`: CIDR prefix delimiter inside `acl` and `allow-*` address match lists.
+
+#### Semantic-Level Anatomy
+- **Parser Lifecycle**: `named` reads `/etc/bind/named.conf` and recursively processes `include` directives at startup and on `rndc reload` / `SIGHUP`.
+- **Scope & Precedence**: Top-level `acl` blocks define named IP lists usable anywhere below them. `options { ... };` sets global defaults; individual `zone "..." { ... };` blocks inherit global options and can override them locally (e.g., `allow-query { any; };` on `nusantara.id` overrides `allow-query { internal-nets; };` in `options`).
+- **Validation & Security**: Validate with `named-checkconf -z`. Restricting `allow-recursion { internal-nets; };` prevents open-resolver amplification attacks, and `allow-transfer { none; };` prevents unauthorized `AXFR` zone dumping.
 
 #### `/etc/bind/named.conf.options` (Annotated)
 ```bind
 acl "internal-nets" {
     127.0.0.0/8;
-    10.0.1.0/24;    // INT VLAN
-    10.0.2.0/24;    // DMZ VLAN
+    10.0.1.0/24;    // NET-INT (vmbr3)
+    10.0.2.0/24;    // NET-DMZ (vmbr4)
 };
 
 options {
     directory "/var/cache/bind";
 
-    // Bind to localhost and INT interface IP
+    // Bind to localhost and NET-INT interface IP
     listen-on port 53 { 127.0.0.1; 10.0.1.10; };
     listen-on-v6 { none; };
 
@@ -236,7 +343,7 @@ options {
     // Disable zone transfers by default (least privilege)
     allow-transfer { none; };
 
-    // Upstream forwarder (e.g. gateway or lab upstream DNS)
+    // Upstream forwarder (fw WAN or lab upstream DNS)
     forwarders {
         200.200.200.254;
     };
@@ -268,30 +375,31 @@ zone "2.0.10.in-addr.arpa" {
 ```
 *(Note: In BIND 9.16+, `type primary;` is the modern alias for `type master;`.)*
 
-### 2. RFC 1035 Zone File Grammar
+### 2. RFC 1035 Zone File Grammar (`db.nusantara.id`, `db.10.0.1`, `db.10.0.2`)
 
-Every master zone file follows strict RFC 1035 rules:
-1. **Directives**:
-   - `$TTL <seconds>`: Default Time-To-Live for all subsequent RRs that omit an explicit TTL.
-   - `$ORIGIN <fqdn>`: Sets the domain suffix appended to any **relative** name (a name *without* a trailing dot `.`). If omitted, BIND sets `$ORIGIN` to the `zone "..."` name from `named.conf`.
-2. **Special Symbols**:
-   - `@`: Expands to the current `$ORIGIN`.
-   - `.` (trailing dot): Marks a name as **absolute (FQDN)**. **Critical trap**: Omitting the trailing dot on `int-mail.nusantara.id` inside `nusantara.id` causes BIND to append `$ORIGIN`, producing `int-mail.nusantara.id.nusantara.id.`!
-   - Leading whitespace (space/tab) in column 1: Inherits the owner name from the previous RR.
-   - `;`: Begins a comment to end of line.
-3. **SOA Record Fields**:
-   ```bind
-   @   IN  SOA int-mail.nusantara.id. hostmaster.nusantara.id. (
-               2026010101  ; Serial (YYYYMMDDnn — MUST increment on every edit)
-               3600        ; Refresh (how often secondaries poll)
-               900         ; Retry (wait after failed refresh)
-               604800      ; Expire (secondary stops serving if primary unreachable)
-               300 )       ; Minimum / Negative Cache TTL (RFC 2308)
-   ```
-   *(Note: In `RNAME`, `hostmaster.nusantara.id.` represents `hostmaster@nusantara.id` because `@` is reserved for `$ORIGIN`.)*
+#### Character-Level Anatomy
+| Character / Token | Lexical Role | Exact Rule & Pitfall |
+| :--- | :--- | :--- |
+| `$` (`$TTL`, `$ORIGIN`) | Directive Prefix | Begins zone-file parser directives (must start in column 1). |
+| `@` | Origin Macro | Expands to the current `$ORIGIN` (e.g., `nusantara.id.`). |
+| `.` (trailing dot) | Root Zone Anchor | Marks a name as **absolute (FQDN)**. **Critical trap**: Omitting the trailing `.` on `int-mail.nusantara.id` inside `nusantara.id` causes BIND to append `$ORIGIN`, producing `int-mail.nusantara.id.nusantara.id.`! |
+| Leading whitespace (` ` / `\t`) | Owner Inheritance | A record starting with space/tab inherits the owner name from the previous RR. |
+| `;` | Comment | **Unlike `named.conf`**, in zone files `;` begins a comment to end of line! |
+| `(` and `)` | Multi-Line Grouping | Allows an `SOA` (or `TXT`) record to span multiple lines until the closing `)`. |
 
-4. **Runtime Reload Behavior**:
-   - Editing a zone file does **not** take effect until `rndc reload` (or `systemctl reload named`) is executed **and** the SOA `Serial` is incremented (for secondaries/cache consistency).
+#### Semantic-Level Anatomy
+- **Parser Lifecycle**: Loaded into an in-memory Red-Black Tree at startup or `rndc reload`.
+- **SOA Record Fields**:
+  ```bind
+  @   IN  SOA int-mail.nusantara.id. hostmaster.nusantara.id. (
+              2026010101  ; Serial (YYYYMMDDnn — MUST increment on every edit)
+              3600        ; Refresh (how often secondaries poll)
+              900         ; Retry (wait after failed refresh)
+              604800      ; Expire (secondary stops serving if primary unreachable)
+              300 )       ; Minimum / Negative Cache TTL (RFC 2308)
+  ```
+  *(Note: In `RNAME`, `hostmaster.nusantara.id.` represents `hostmaster@nusantara.id` because `@` is reserved for `$ORIGIN`.)*
+- **Runtime Reload Behavior**: Editing a zone file on disk has **zero effect** until `sudo rndc reload` (or `sudo systemctl reload named`) is executed **and** the SOA `Serial` is incremented for cache/secondary consistency.
 
 ---
 
@@ -386,17 +494,17 @@ sudo systemctl status named --no-pager
 ```
 
 ### Lesson 6: Point Local Resolver to `10.0.1.10`
-Ensure `/etc/resolv.conf` (or Netplan/NetworkManager/ifupdown) on `int-mail` and all internal hosts uses `nameserver 10.0.1.10` and `search nusantara.id`.
+Ensure `/etc/resolv.conf` (or `/etc/network/interfaces` `dns-nameservers 10.0.1.10` + `dns-search nusantara.id`) on `int-mail` and all internal hosts uses `nameserver 10.0.1.10` and `search nusantara.id`.
 
 ---
 
 ## J. Verification & Validation
 
-Run all checks from `int-mail` and from a DMZ host (e.g., `web-01`):
+Run all checks from `int-mail` and from a `NET-DMZ` host (e.g., `web-01`):
 
 1. **Socket Binding**:
    ```bash
-   ss -tulnp | grep :53
+   sudo ss -tulnp | grep :53
    ```
    Expected: `named` listening on `10.0.1.10:53` and `127.0.0.1:53` for both `udp` and `tcp`.
 
@@ -446,14 +554,14 @@ Practice diagnosing these realistic faults in a controlled lab:
 ### 10-Step Structured Engineering Diagnostic Method
 1. **Define the Symptom**: Distinguish between timeout (network/firewall), `REFUSED` (ACL), `SERVFAIL` (broken zone/DNSSEC/forwarder), and `NXDOMAIN` (missing record).
 2. **Verify Process State**: `systemctl status named` and `journalctl -u named -n 50 --no-pager`.
-3. **Validate Config & Zones**: `named-checkconf -z /etc/bind/named.conf`.
-4. **Verify Socket Listener**: `ss -tulnp | grep :53` (ensure `named` is bound to `10.0.1.10`, not only `127.0.0.1`).
+3. **Validate Config & Zones**: `sudo named-checkconf -z /etc/bind/named.conf`.
+4. **Verify Socket Listener**: `sudo ss -tulnp | grep :53` (ensure `named` is bound to `10.0.1.10`, not only `127.0.0.1`).
 5. **Test Localhost Loopback**: `dig @127.0.0.1 nusantara.id SOA`.
 6. **Test Interface IP Locally**: `dig @10.0.1.10 nusantara.id SOA`.
-7. **Test from Remote Subnet**: `dig @10.0.1.10 nusantara.id SOA` from DMZ (`10.0.2.11`).
-8. **Inspect Firewall / ACLs**: `nft list ruleset` (ensure `UDP/53` and `TCP/53` allowed) and `allow-query` in `named.conf.options`.
-9. **Check AppArmor / File Permissions**: `dmesg | grep -i apparmor` or `aa-status`, plus `ls -l /etc/bind/zones/`.
-10. **Capture Wire Traffic**: `tcpdump -ni eth0 port 53` to confirm packets arrive and responses leave.
+7. **Test from Remote Subnet**: `dig @10.0.1.10 nusantara.id SOA` from `NET-DMZ` (`10.0.2.11`).
+8. **Inspect Firewall / ACLs**: `sudo nft list ruleset` (ensure `UDP/53` and `TCP/53` allowed) and `allow-query` in `named.conf.options`.
+9. **Check AppArmor / File Permissions**: `dmesg | grep -i apparmor` or `sudo aa-status`, plus `ls -l /etc/bind/zones/`.
+10. **Capture Wire Traffic**: `sudo tcpdump -ni ens19 port 53` to confirm packets arrive and responses leave.
 
 ---
 
@@ -469,10 +577,10 @@ Practice diagnosing these realistic faults in a controlled lab:
 
 ## N. Practical Challenge
 
-**Scenario**: A new DMZ monitoring host `monitor.nusantara.id` is deployed at `10.0.2.20`, and an alias `prom.nusantara.id` must point to `monitor.nusantara.id`.
+**Scenario**: A new `NET-DMZ` monitoring host `monitor.nusantara.id` is deployed at `10.0.2.20`, and an alias `prom.nusantara.id` must point to `monitor.nusantara.id`.
 1. Add the `A`, `CNAME`, and `PTR` records to the appropriate zone files.
 2. Increment the SOA serials properly (`YYYYMMDDnn`).
-3. Validate with `named-checkconf -z` and `named-checkzone`, reload `named` without restarting the daemon (`rndc reload`), and verify both forward and reverse resolution with `dig`.
+3. Validate with `named-checkconf -z` and `named-checkzone`, reload `named` without restarting the daemon (`sudo rndc reload`), and verify both forward and reverse resolution with `dig`.
 
 ---
 
@@ -481,7 +589,7 @@ Practice diagnosing these realistic faults in a controlled lab:
 - [ ] `named.service` is `active (running)` and enabled at boot on `int-mail.nusantara.id`.
 - [ ] `named-checkconf -z /etc/bind/named.conf` exits `0` with all 3 zones (`nusantara.id`, `1.0.10.in-addr.arpa`, `2.0.10.in-addr.arpa`) loaded.
 - [ ] All 6 `A` records, `NS`, `MX`, 2 `CNAME` records, and 4 `PTR` records resolve accurately with the `aa` (authoritative) flag set.
-- [ ] Queries from both INT (`10.0.1.0/24`) and DMZ (`10.0.2.0/24`) succeed over UDP and TCP port 53.
+- [ ] Queries from both `NET-INT` (`10.0.1.0/24`) and `NET-DMZ` (`10.0.2.0/24`) succeed over UDP and TCP port 53.
 
 ---
 

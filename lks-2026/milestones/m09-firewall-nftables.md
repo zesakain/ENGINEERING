@@ -33,19 +33,31 @@ By the end of this milestone, you will be able to:
 
 ## C. Topology & Addressing Scope
 
-`fw.nusantara.id` is the central L3 router and security boundary connecting four physical/virtual interfaces plus the `tun0` VPN interface (configured in Milestone 10).
+`fw.nusantara.id` is the central L3 router and security boundary connecting four Proxmox bridge interfaces (`vmbr1`–`vmbr4`) plus the `tun0` VPN interface (configured in Milestone 10).
 
-| Zone | Interface Variable (Example) | Subnet | `fw` IPv4 | Key Hosts |
-| :--- | :--- | :--- | :--- | :--- |
-| **WAN** | `IF_WAN` (e.g., `eth0` / `ens3`) | `200.200.200.0/24` | `200.200.200.254` | External / WAN clients |
-| **INT** | `IF_INT` (e.g., `eth1` / `ens4`) | `10.0.1.0/24` | `10.0.1.254` | `dns` (`10.0.1.10`), internal hosts |
-| **DMZ** | `IF_DMZ` (e.g., `eth2` / `ens5`) | `10.0.2.0/24` | `10.0.2.254` | `web-lb` (`10.0.2.10`), `web-01` (`10.0.2.11`), `web-02` (`10.0.2.12`) |
-| **MGMT** | `IF_MGMT` (e.g., `eth3` / `ens6`) | `172.20.0.0/24` | `172.20.0.12` | Lab orchestration / TCP `9000` across all servers |
-| **VPN** | `IF_VPN` (`tun0`) | `10.0.10.0/24` | `10.0.10.1` | OpenVPN road-warrior clients (`boaz`) |
+| Zone | Proxmox Bridge | Interface Variable (Example) | Subnet | `fw` IPv4 | Key Hosts |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **MGMT** | `vmbr1` | `IF_MGMT` (e.g., `eth3` / `ens6`) | `172.20.0.0/24` | `172.20.0.12` | Lab orchestration / TCP `9000` across all servers |
+| **WAN** | `vmbr2` | `IF_WAN` (e.g., `eth0` / `ens3`) | `200.200.200.0/24` | `200.200.200.254` | External / WAN clients |
+| **INT** | `vmbr3` | `IF_INT` (e.g., `eth1` / `ens4`) | `10.0.1.0/24` | `10.0.1.254` | `dns` (`10.0.1.10`), internal hosts |
+| **DMZ** | `vmbr4` | `IF_DMZ` (e.g., `eth2` / `ens5`) | `10.0.2.0/24` | `10.0.2.254` | `web-lb` (`10.0.2.10`), `web-01` (`10.0.2.11`), `web-02` (`10.0.2.12`) |
+| **VPN** | — | `IF_VPN` (`tun0`) | `10.0.10.0/24` | `10.0.10.1` | OpenVPN road-warrior clients (`boaz`) |
 
 ---
 
 ## D. Architecture & Design Reasoning
+
+### Progressive Mental Model
+1. **Level 1 — Intuitive Analogy (Security Guard + Mailroom Address Stamper)**: Imagine `fw` as a building with a front desk (`prerouting` DNAT) that re-addresses incoming mail from `200.200.200.254:443` to `10.0.2.10:443`, a security guard (`forward`) who checks if the destination is allowed, and an outgoing mailroom (`postrouting` masquerade) that stamps the building's public return address (`200.200.200.254`) on outbound letters.
+2. **Level 2 — Netfilter Hook Pipeline**: Packets never skip hooks. Transit traffic traverses `prerouting` (priority `-100`) → **Kernel Routing Decision** → `forward` (priority `0`) → `postrouting` (priority `100`). Because routing happens *after* `prerouting`, `forward` always sees the **post-DNAT** destination IP (`10.0.2.10`, not `200.200.200.254`).
+3. **Level 3 — `nf_tables` Bytecode VM + `nf_conntrack`**: Rules in `/etc/nftables.conf` compile into kernel bytecode evaluated per packet. `nf_conntrack` tracks 5-tuples in a hash table so `nat` only runs on the **first (`NEW`)** packet of a flow, and `ct state established,related accept` fast-paths all return packets.
+
+### Engineering Trade-Offs
+| Decision Axis | Option A | Option B | LKS 2026 Engineering Choice |
+| :--- | :--- | :--- | :--- |
+| **Stateful vs. Stateless Filtering** | **Stateful (`ct state established,related`)**: Tracks connections in `nf_conntrack`; automatically permits valid return traffic without exposing ephemeral ports (`1024–65535`). | **Stateless (`notrack`)**: Zero `conntrack` memory/CPU overhead at extreme PPS, but requires manual bidirectional rules and cannot perform NAT. | **Stateful (`inet filter` + `nf_conntrack`)** — required for NAT and clean default-deny `forward` policies. |
+| **SNAT vs. `masquerade`** | **`snat to 200.200.200.254`**: Static source IP rewrite; slightly faster and preserves `conntrack` entries across link flaps. | **`masquerade`**: Dynamically reads the egress interface's primary IP; portable across DHCP/lab topologies and auto-purges stale flows on IP change. | **`masquerade`** on `oifname $IF_WAN` for portability across student `fw` VMs. |
+| **`nftables` vs. Legacy `iptables`** | **`nftables` (`inet` family)**: Dual-stack `IPv4+IPv6` tables, inline sets `{ 80, 443 }`, atomic `flush ruleset` swaps. | **`iptables` / `ip6tables`**: Separate tools for v4/v6, linear rule chains, non-atomic reloads. | **`nftables`** — Debian 12 native backend. |
 
 ### Netfilter Hook Traversal Overview
 Understanding the order in which Linux Netfilter hooks fire is essential because **DNAT happens in `prerouting` (before routing)**, whereas **filtering happens in `forward` (after routing)**, and **SNAT/Masquerade happens in `postrouting` (after routing)**.
@@ -144,58 +156,145 @@ flowchart LR
 
 ## G. Command Anatomy
 
-### 1. `sudo nft -c -f /etc/nftables.conf`
-- `nft`: `nftables` user-space control utility.
-- `-c` (`--check`): **Dry-run** mode. Parses `/etc/nftables.conf`, validates syntax and interface/table references, and exits `0` or `1` without touching kernel netfilter state.
-- `-f /etc/nftables.conf`: Reads ruleset from the specified file.
+The two primary commands in this milestone (`nft` and `conntrack`) are analyzed below using the **10-part Command Pedagogy (A–J)**.
 
-### 2. `sudo nft -f /etc/nftables.conf`
-- Atomically loads `/etc/nftables.conf` into the kernel. Because the file begins with `flush ruleset`, old and new rules are swapped in a single atomic kernel transaction.
+### 1. `nft`
 
-### 3. `sudo nft list ruleset`
-- Queries the kernel via netlink and prints all active tables, chains, sets, and rules (add `-a` to display rule **handles** for targeted deletion/insertion).
+#### A. Problem & Motivation
+Modifying a live perimeter firewall without dry-run validation risks locking out SSH, severing MGMT TCP `9000`, or leaving a half-applied ruleset between `flush` and `add`. You need a single netlink tool that validates `/etc/nftables.conf` offline (`-c`), commits the entire ruleset atomically (`-f`), and inspects live kernel tables and packet counters (`list ruleset`).
 
-### 4. `sudo conntrack -L` (from `conntrack` package)
-- Lists live entries in `nf_conntrack`, showing original tuple, reply tuple (including NAT translations), and connection state.
+#### B. Command Identity
+- **Binary**: `/usr/sbin/nft` (package `nftables` on Debian 12 and RHEL 9).
+- **Privilege**: Requires `sudo` / `root` (`CAP_NET_ADMIN`) to read or modify kernel `nf_tables` state via netlink.
+
+#### C. Syntax Grammar
+```text
+nft [-c] [-a] [-n] [-f filename | subcommand ...]
+# Common subcommands: list ruleset | list chain inet filter forward | flush ruleset | delete rule ... handle N
+```
+
+#### D. Token-by-Token Explanation
+```bash
+sudo nft -c -f /etc/nftables.conf
+```
+| Token | Role | Mechanics & Details |
+| :--- | :--- | :--- |
+| `sudo` | Privilege escalation | Grants `CAP_NET_ADMIN` required for `nf_tables` netlink operations. |
+| `nft` | CLI & compiler | Parses `nftables` grammar and compiles rules into kernel bytecode. |
+| `-c` (`--check`) | Dry-run mode | Validates syntax, `define` substitutions, and `iif` interface lookups without modifying kernel netfilter state. |
+| `-f /etc/nftables.conf` | File input | Reads the declarative ruleset (atomic swap when the file starts with `flush ruleset`). |
+
+#### E. Engineering Decision Analysis
+- **`nft -c -f` before `nft -f`**: Never load an untested firewall file directly; `-c` catches typos, missing braces, and undefined `$IF_*` variables before `flush ruleset` runs.
+- **`nft -f` (atomic) vs `nft add rule` (imperative)**: Imperative CLI edits are lost on reboot unless saved; editing `/etc/nftables.conf` and applying with `nft -f` keeps disk and kernel 100% synchronized.
+
+#### F. I/O Semantics
+- **Output (`stdout` / `stderr`)**: `-c -f` prints nothing on success (`exit 0`); syntax errors print exact file, line, and caret (`^^^^`) pointer to `stderr` (`exit 1`). `nft list ruleset` prints active kernel state to `stdout`.
+
+#### G. Reproducible Execution & Observation
+```bash
+sudo nft -c -f /etc/nftables.conf && sudo nft -f /etc/nftables.conf
+sudo nft -a list chain inet filter forward
+# '-a' prints '# handle N' at the end of each rule for targeted inspection/deletion
+```
+
+#### H. Variations & Counterexamples
+- **Numeric output (`-n`)**: `sudo nft -n list ruleset` skips `/etc/services` port-name translation (shows `443` instead of `https`).
+- **Counterexample**: Using `iif "tun0"` instead of `iifname "tun0"` in `/etc/nftables.conf` causes `nft -f` at boot to **fail** with `Interface does not exist` if OpenVPN has not created `tun0` yet!
+
+#### I. Verification & Troubleshooting
+- Exit `0` from `nft -c -f` + `nft list ruleset` confirms kernel rules match `/etc/nftables.conf`.
+
+#### J. Discovery & Transfer
+- `man 8 nft`, `nft -h`.
+
+---
+
+### 2. `conntrack`
+
+#### A. Problem & Motivation
+`nft list ruleset` shows static policy rules, but it cannot tell you *why* a specific live TCP/UDP flow is being translated or dropped—or whether a rule change affected an existing session. You need direct visibility into the kernel's `nf_conntrack` state table.
+
+#### B. Command Identity
+- **Binary**: `/usr/sbin/conntrack` (package `conntrack` on Debian 12; `conntrack-tools` on RHEL 9).
+- **Privilege**: Requires `sudo` / `root` (`CAP_NET_ADMIN`) to query `/proc/net/nf_conntrack` / `nfnetlink_conntrack`.
+
+#### C. Syntax Grammar
+```text
+conntrack [-L | -E | -F] [-p tcp|udp|icmp] [-s src_ip] [-d dst_ip] [--dport port]
+```
+
+#### D. Token-by-Token Explanation
+```bash
+sudo conntrack -L -p tcp --dport 443
+```
+| Token | Role | Mechanics & Details |
+| :--- | :--- | :--- |
+| `sudo conntrack` | Netlink tool | Queries or mutates the Linux `nf_conntrack` hash table. |
+| `-L` | List mode | Dumps all active connection tracking entries (original 5-tuple + reply 5-tuple + state + TTL). |
+| `-p tcp` | Protocol filter | Filters entries by `tcp`, `udp`, or `icmp`. |
+| `--dport 443` | Port filter | Shows only flows targeting destination port `443`. |
+
+#### E. Engineering Decision Analysis
+- **`conntrack -L` vs `tcpdump`**: `tcpdump` shows packets on a single NIC; `conntrack -L` shows the **kernel's stateful NAT mapping** (both original `src`/`dst` and translated reply `src`/`dst`) in one view.
+- **`conntrack -E` (Event stream)**: Streams real-time `[NEW]`, `[UPDATE]`, and `[DESTROY]` events—ideal for watching NAT flows live.
+
+#### F. I/O Semantics
+- **Output (`stdout`)**: One line per tracked flow, e.g. `tcp 6 431999 ESTABLISHED src=200.200.200.1 dst=200.200.200.254 sport=54321 dport=443 src=10.0.2.10 dst=200.200.200.1 sport=443 dport=54321 [ASSURED]`.
+
+#### G. Reproducible Execution & Observation
+```bash
+sudo conntrack -L | grep 10.0.2.10
+# Confirms WAN -> 200.200.200.254:443 is DNAT'd to 10.0.2.10:443
+```
+
+#### H. Variations & Counterexamples
+- **Flush stale entries (`-F`)**: `sudo conntrack -F` clears all tracked flows (use if testing a new `drop` rule that would otherwise be bypassed by `ct state established`!).
+- **Counterexample**: Testing a newly added `drop` rule for an already-open SSH/HTTP session without flushing `conntrack` or closing the socket will appear to "fail" because `ct state established,related accept` at the top of `forward` matches before your new `drop` rule!
+
+#### I. Verification & Troubleshooting
+- Look for `[ASSURED]` (bidirectional traffic seen) vs `[UNREPLIED]` (SYN sent, no reply returned—classic sign of missing return route or missing `forward` rule).
+
+#### J. Discovery & Transfer
+- `man 8 conntrack`.
 
 ---
 
 ## H. Configuration Anatomy
 
-### `/etc/nftables.conf`
+`/etc/nftables.conf` is a **declarative Netfilter script** parsed by `/usr/sbin/nft -f`.
 
-> **Important:** Run `ip -br link` on `fw.nusantara.id` and set the `define IF_*` variables at the top of `/etc/nftables.conf` to match your actual NIC names!
-
+### 1. Character-Level Grammar
 ```nft
-#!/usr/sbin/nft -f
+#!/usr/sbin/nft -f                 # Shebang: allows direct execution (`chmod +x`) or `nft -f`
 
-flush ruleset
+flush ruleset                       # Atomic reset of all existing tables before loading below
 
-# --- Interface Definitions (adjust to match `ip -br link` on fw) ---
-define IF_WAN  = "eth0"
+# '#' begins a comment to end-of-line
+define IF_WAN  = "eth0"             # '=' assigns preprocessor variable; quotes wrap string literals
 define IF_INT  = "eth1"
 define IF_DMZ  = "eth2"
 define IF_MGMT = "eth3"
 define IF_VPN  = "tun0"
 
-table inet filter {
-    chain input {
-        type filter hook input priority filter; policy drop;
+table inet filter {                 # '{' opens table block
+    chain input {                   # '{' opens chain block
+        type filter hook input priority filter; policy drop;  # ';' separates same-line statements!
 
         iif "lo" accept
         ct state invalid drop
-        ct state established,related accept
+        ct state established,related accept   # ',' separates multiple flags in a match
 
         # ICMP for diagnostics
         ip protocol icmp icmp type { echo-request, destination-unreachable, time-exceeded } accept
 
         # Preserve MGMT TCP 9000 & SSH
-        iifname $IF_MGMT tcp dport { 22, 9000 } accept
+        iifname $IF_MGMT tcp dport { 22, 9000 } accept  # '$' expands define var; '{ ... }' = anonymous set!
         iifname $IF_INT tcp dport 22 accept
 
         # OpenVPN server (Milestone 10) on WAN
         iifname $IF_WAN udp dport 1194 accept
-    }
+    }                               # '}' closes chain block
 
     chain forward {
         type filter hook forward priority filter; policy drop;
@@ -246,14 +345,24 @@ table ip nat {
 }
 ```
 
-| Construct | Meaning & Behavior |
-| :--- | :--- |
-| `define IF_WAN = "eth0"` | Preprocessor variable substituted at parse time. |
-| `table inet filter` | Dual-stack (`IPv4` + `IPv6`) filter table. |
-| `policy drop;` | Default verdict if a packet reaches the end of the chain without matching a terminal statement (`accept`/`drop`/`reject`). |
-| `meta l4proto { tcp, udp } th dport 53` | Transport-header (`th`) port match across both TCP and UDP in a single rule. |
-| `table ip nat` | IPv4 NAT table containing `prerouting` (`dstnat` = `-100`) and `postrouting` (`srcnat` = `100`). |
-| `iifname` vs `iif` | `iifname` matches interface name string dynamically (required for `tun0`, which may not exist at boot); `iif` resolves interface index at load time. |
+| Character / Token | Exact Syntactic Role | Common Trap |
+| :--- | :--- | :--- |
+| `{` and `}` | **Dual role**: **1. Block delimiters** (`table ... { ... }`, `chain ... { ... }`). **2. Anonymous set delimiters** (`{ 80, 443 }`, `{ $IF_INT, $IF_DMZ }`). | Forgetting spaces inside `{ 80, 443 }` or omitting `{}` around multiple ports (`tcp dport 80, 443` fails without `{}`!). |
+| `;` | **Same-line statement separator** (`type filter hook forward priority filter; policy drop;`). Optional at end of line. | Writing `type filter hook forward priority filter policy drop` without `;` fails syntax parsing. |
+| `$` | **Preprocessor variable expansion** (`$IF_WAN`, `$IF_DMZ`). | Defining `IF_WAN` without quotes when it contains special chars, or mistyping `$IF_WAN`. |
+| `=` | **Variable assignment** (`define IF_WAN = "eth0"`). | Using `=` inside rules (`tcp dport = 80` is invalid; `nftables` uses `tcp dport 80`). |
+| `,` | **Set element / flag separator** (`{ 80, 443 }`, `established,related`). | Using spaces without `,` inside `{ 80 443 }` fails. |
+| `#` | **Comment marker** (except line 1 `#!` shebang). | — |
+| `"` | **String literal** (`"lo"`, `"eth0"`). | Optional for simple names in `nft`, but good practice for interface strings. |
+
+### 2. Semantic Level: Parser Lifecycle, Scope, Precedence & Security
+1. **Parser Lifecycle**: `nft -f` parses `/etc/nftables.conf` top-to-bottom, expands `define` macros, and sends an atomic Netlink batch (`flush ruleset` + table/chain/rule creation) to the kernel `nf_tables` subsystem.
+2. **Scope & Precedence**:
+   - **Hook Priority**: Across tables, lower `priority` integers execute first: `dstnat` (`-100`) → `filter` (`0`) → `srcnat` (`100`).
+   - **Rule Evaluation**: Within a chain, rules execute **top-to-bottom**. Terminal verdicts (`accept`, `drop`, `reject`, `dnat`, `masquerade`) stop evaluation of that chain; non-terminal statements (`counter`, `log`) record metrics and continue.
+   - **Chain `policy`**: Applied only if a packet reaches the end of the chain without hitting a terminal verdict.
+3. **Validation & Reload**: Validate with `sudo nft -c -f /etc/nftables.conf`; apply atomically with `sudo nft -f /etc/nftables.conf` (existing `conntrack` sessions stay alive).
+4. **Security**: `policy drop` on `input` and `forward`; `ct state invalid drop` before `established,related`; `iifname` for dynamic `tun0`; explicit MGMT `9000` preservation.
 
 ---
 
@@ -268,6 +377,9 @@ sudo apt-get install -y nftables conntrack tcpdump
 ```
 
 ### Lesson 2: Verify Interface Names and Enable IPv4 Forwarding
+> [!NOTE]
+> **Design Choice**: Linux will not route packets between `vmbr1` (MGMT), `vmbr2` (WAN), `vmbr3` (INT), and `vmbr4` (DMZ) unless `net.ipv4.ip_forward = 1` is enabled in the kernel. Persisting it under `/etc/sysctl.d/` ensures it survives reboots.
+
 Identify which interface holds each IP:
 ```bash
 ip -4 -br addr show
@@ -279,9 +391,12 @@ sudo sysctl -p /etc/sysctl.d/99-nusantara-router.conf
 ```
 
 ### Lesson 3: Author `/etc/nftables.conf`
-Write `/etc/nftables.conf` from **Section H**, updating `IF_WAN`, `IF_INT`, `IF_DMZ`, and `IF_MGMT` to match your `ip -4 -br addr show` output.
+Write `/etc/nftables.conf` from **Section H**, updating `IF_WAN` (`vmbr2`), `IF_INT` (`vmbr3`), `IF_DMZ` (`vmbr4`), and `IF_MGMT` (`vmbr1`) to match your `ip -4 -br addr show` output.
 
 ### Lesson 4: Dry-Run, Load, and Enable at Boot
+> [!IMPORTANT]
+> **Safety Gate**: Always run `sudo nft -c -f /etc/nftables.conf` before `sudo nft -f /etc/nftables.conf`. Because `/etc/nftables.conf` starts with `flush ruleset`, running `nft -f` with a broken rule mid-file would leave the firewall flushed or aborted!
+
 ```bash
 sudo nft -c -f /etc/nftables.conf
 sudo nft -f /etc/nftables.conf

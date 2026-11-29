@@ -1,6 +1,6 @@
 # Milestone 12: Dovecot IMAPS, LDAP `passdb`/`userdb`, SASL & LMTP
 
-- **Target Host:** `int-mail.nusantara.id`
+- **Target Host:** `int-mail.nusantara.id` (`vmbr3=INT`)
 - **Primary Lab OS:** Debian 12 (Bookworm)
 - **Domain:** `nusantara.id`
 - **Prerequisite Milestones:** M11 (Postfix MTA with `vmail` UID/GID `5000` and `/var/mail/vhosts/nusantara.id/`, OpenLDAP `dc=nusantara,dc=id`, `mail.pem`)
@@ -15,7 +15,7 @@ By the end of this milestone, you will deploy and verify **Dovecot** on `int-mai
 2. Implement LDAP **`passdb`** and **`userdb`** lookups using `uid=svc-mail,ou=services,dc=nusantara,dc=id`, allowing login by `uid` (`boaz`, `budi`) or `mail` attribute (`boaz@nusantara.id`), while restricting access strictly to members of the `mail` group.
 3. Map all virtual users to UID/GID `5000` (`vmail`) and Maildir path `/var/mail/vhosts/%d/%n/Maildir`.
 4. Expose `/var/spool/postfix/private/auth` (SASL) and `/var/spool/postfix/private/dovecot-lmtp` (LMTP) so Postfix (M11) completes end-to-end authenticated submission and local delivery.
-5. Validate authentication, user attributes, and mailbox contents using `doveadm` and `openssl s_client`.
+5. Validate authentication, user attributes, and mailbox contents using `doveadm`, `doveconf`, and `openssl s_client`.
 
 ---
 
@@ -23,7 +23,7 @@ By the end of this milestone, you will deploy and verify **Dovecot** on `int-mai
 
 | Component | Expected State | Verification |
 | :--- | :--- | :--- |
-| **`vmail` User & Group** | UID `5000`, GID `5000`, owns `/var/mail/vhosts/nusantara.id` | `id vmail` |
+| **`vmail` User & Group** | UID `5000`, GID `5000`, owns `/var/mail/vhosts/nusantara.id` on `int-mail` (`vmbr3=INT`) | `id vmail` |
 | **Postfix MTA (M11)** | Configured for `virtual_transport = lmtp:unix:private/dovecot-lmtp` and `smtpd_sasl_path = private/auth` | `postconf -n \| grep -E 'virtual_transport\|sasl'` |
 | **OpenLDAP** | `uid=svc-mail,ou=services,dc=nusantara,dc=id` can search `ou=users,dc=nusantara,dc=id`; `boaz` and `budi` have `mail` attribute (`boaz@nusantara.id`, `budi@nusantara.id`) and belong to `cn=mail,ou=groups,dc=nusantara,dc=id` | `ldapsearch -x -H ldap://ldap.nusantara.id -D "uid=svc-mail,ou=services,dc=nusantara,dc=id" -W -b "ou=users,dc=nusantara,dc=id" "(uid=boaz)" mail memberOf` |
 | **TLS Certificate** | `/etc/ssl/mail/mail.pem` present | `ls -l /etc/ssl/mail/mail.pem` |
@@ -32,24 +32,31 @@ By the end of this milestone, you will deploy and verify **Dovecot** on `int-mai
 
 ## C. Core Concepts & Protocol Fundamentals
 
-### 1. IMAP vs. IMAPS vs. POP3
-- **IMAP (Port 143):** Plaintext TCP initially, upgraded via `STARTTLS`. Allows server-side folder management, partial message fetching, and multi-device synchronization.
-- **IMAPS (Port 993):** Implicit TLS from byte zero (no `STARTTLS` negotiation needed). Standard for modern mail clients and Roundcube.
-- **POP3 (Port 110 / 995):** Legacy download-and-delete protocol; not enabled in this lab.
+### Progressive Mental Model: Authentication vs. Storage vs. IPC
+1. **Level 1 (Two Distinct Questions at Login):** When `boaz` connects to IMAPS port 993, Dovecot must answer two separate questions: *Is this password valid?* (`passdb`) and *Where on disk does this user's mailbox live, and under which OS UID/GID should I read/write it?* (`userdb`).
+2. **Level 2 (Centralized Auth Broker):** Postfix (port 587) also needs to verify `boaz`'s password for SMTP AUTH, and it needs to deliver accepted messages into `boaz`'s Maildir. Instead of duplicating LDAP password-bind logic inside Postfix, Dovecot exposes two UNIX domain sockets inside Postfix's chroot (`/var/spool/postfix/private/auth` for SASL and `private/dovecot-lmtp` for LMTP).
+3. **Level 3 (Least-Privilege Filesystem Isolation):** All virtual mailboxes live under `/var/mail/vhosts/nusantara.id/` owned by `vmail:vmail` (`5000:5000`). Even though Dovecot's master process starts as `root`, individual `imap` and `lmtp` worker processes drop privileges to UID/GID `5000` before touching any email file.
 
-### 2. Dovecot `passdb` vs. `userdb`
-Dovecot cleanly separates **authentication** from **mailbox environment resolution**:
-- **`passdb` (Password Database):** Verifies *who you are* (checks `uid`/username and password via LDAP bind or password hash comparison).
-- **`userdb` (User Database):** Determines *where your mail lives and under what OS UID/GID* (`home`, `mail_location`, `uid=5000`, `gid=5000`).
+### 1. Engineering Trade-Off: LDAP Auth (`auth-ldap.conf.ext`) vs. Local `/etc/passwd` (`auth-system.conf.ext`)
+| Dimension | Local System Auth (`/etc/passwd` + PAM) | OpenLDAP (`auth_bind = yes` — **Chosen**) |
+| :--- | :--- | :--- |
+| **Identity Source** | Per-host `/etc/passwd` & `/etc/shadow` | Centralized `dc=nusantara,dc=id` directory |
+| **Access Control** | Any local user with a shell/password | Restricted via LDAP `memberOf=cn=mail,ou=groups,...` |
+| **Password Verification** | Local hash check | Dovecot re-binds to OpenLDAP as the user's DN (`auth_bind = yes`), so password hashes never leave OpenLDAP |
+| **Scaling** | Does not scale across multiple servers | Single source of truth for mail, webmail, and other services |
 
-### 3. Dovecot Template Variables (`%u`, `%n`, `%d`)
-Understanding Dovecot's variable expansion is critical when users log in with `uid` (`boaz`) vs. email (`boaz@nusantara.id`):
-- **`%u`**: Full username as supplied (or rewritten by `passdb`/`userdb`), e.g., `boaz@nusantara.id`.
-- **`%n`**: User part before `@`, e.g., `boaz`.
-- **`%d`**: Domain part after `@`, e.g., `nusantara.id` (empty if the user logged in as `boaz` without `@domain` unless `auth_default_realm` or LDAP `user_attrs` sets `%u` to `mail`!).
+### 2. Engineering Trade-Off: IMAPS (993) vs. IMAP+STARTTLS (143) vs. POP3 (110/995)
+- **IMAPS (Port 993 — Chosen):** Implicit TLS from byte zero (RFC 8314). Eliminates plaintext downgrade attacks and works natively with Roundcube (`ssl://int-mail.nusantara.id:993`). Disabling port 143 (`port = 0`) reduces attack surface.
+- **IMAP (Port 143):** Starts plaintext and upgrades via `STARTTLS`. Unnecessary when modern clients support implicit TLS on 993.
+- **POP3 (Port 110 / 995):** Legacy download-and-delete protocol; lacks server-side folder synchronization required by webmail and multi-device clients.
+
+### 3. Dovecot `passdb` vs. `userdb` & Template Variables (`%u`, `%n`, `%d`)
+- **`%u`:** Full username as supplied (or rewritten by `passdb`/`userdb`), e.g., `boaz@nusantara.id`.
+- **`%n`:** User part before `@`, e.g., `boaz`.
+- **`%d`:** Domain part after `@`, e.g., `nusantara.id`.
 
 > [!IMPORTANT]
-> If a user logs in with `uid` (`boaz` — no `@nusantara.id`), `%d` is empty unless you set `auth_default_realm = nusantara.id` **or** map `mail=user` in `user_attrs` / `pass_attrs` so Dovecot normalizes the username to `boaz@nusantara.id`! Doing **both** (`auth_default_realm = nusantara.id` and `pass_attrs = mail=user`) guarantees `%d` always resolves to `nusantara.id` and `%n` to `boaz`.
+> If a user logs in with `uid` (`boaz` — no `@nusantara.id`), `%d` is empty unless you set `auth_default_realm = nusantara.id` **or** map `mail=user` in `pass_attrs` / `user_attrs` so Dovecot normalizes the username to `boaz@nusantara.id`! Doing **both** guarantees `%d` always resolves to `nusantara.id` and `%n` to `boaz`.
 
 ---
 
@@ -81,7 +88,7 @@ sequenceDiagram
 
 | Package (Debian 12) | Purpose | Key Files / Binaries |
 | :--- | :--- | :--- |
-| `dovecot-core` | Core Dovecot master, auth, LMTP, `doveadm` CLI | `/usr/sbin/dovecot`, `/usr/bin/doveadm` |
+| `dovecot-core` | Core Dovecot master, auth, LMTP, `doveadm` CLI | `/usr/sbin/dovecot`, `/usr/bin/doveadm`, `/usr/bin/doveconf` |
 | `dovecot-imapd` | IMAP/IMAPS protocol daemon (`imap-login`, `imap`) | `/etc/dovecot/conf.d/20-imap.conf` |
 | `dovecot-lmtpd` | Local Mail Transfer Protocol daemon for Postfix delivery | `/etc/dovecot/conf.d/20-lmtp.conf` |
 | `dovecot-ldap` | LDAP driver for `passdb` and `userdb` | `/etc/dovecot/dovecot-ldap.conf.ext` |
@@ -104,67 +111,191 @@ sequenceDiagram
 
 ---
 
-## G. Command Anatomy (Token-by-Token)
+## G. Command Anatomy
 
-### 1. `doveadm auth test` — Test `passdb` Authentication Directly
+The `doveadm` suite is Dovecot's unified administration CLI. Below, `doveadm` subcommands and `doveconf` are analyzed using the **10-part Command Pedagogy (A–J)**.
+
+### Command 1: `doveadm auth test` — Test `passdb` Authentication Directly
+
+#### A. Problem & Motivation
+When Roundcube or Thunderbird reports `Login failed`, the fault could be in TLS, Nginx, PHP-FPM, IMAP protocol parsing, or LDAP `passdb`. `doveadm auth test` bypasses the network and IMAP layer completely, talking directly to Dovecot's `auth` worker over its internal UNIX socket to verify `passdb` + LDAP bind.
+
+#### B. Command Identity
+- **Binary:** `/usr/bin/doveadm` (package `dovecot-core`)
+- **Subcommand:** `auth test`
+- **Role:** Direct `passdb` credential verification tool.
+
+#### C. Syntax Grammar
+```text
+doveadm auth test [-x <auth_info>] <user> [<password>]
+```
+
+#### D. Token-by-Token Explanation
 ```bash
 sudo doveadm auth test boaz 'UserPassword'
 ```
-| Token | Role | Explanation |
+| Token | Role | Mechanism / Meaning |
 | :--- | :--- | :--- |
-| `doveadm` | Binary | `/usr/bin/doveadm` — Dovecot administration utility |
-| `auth test` | Subcommand | Exercises Dovecot's `auth` process (`passdb` lookup + credential check) without needing an IMAP/SMTP client |
-| `boaz` | Username | Input user (`%n` / `%u`) |
-| `'UserPassword'` | Password | Cleartext password tested against LDAP bind |
+| `sudo` | Privilege Wrapper | Elevates to `root` to connect to Dovecot's privileged `/run/dovecot/auth-client` or `doveadm` socket. |
+| `doveadm` | Binary | Invokes `/usr/bin/doveadm`. |
+| `auth test` | Subcommand | Exercises Dovecot's `auth` daemon (`passdb` lookup + `auth_bind` credential check). |
+| `boaz` | Username | Input username (`%n` = `boaz`; with `auth_default_realm = nusantara.id`, `%d` = `nusantara.id`). |
+| `'UserPassword'` | Password | Cleartext password tested against LDAP bind (single-quoted to protect shell metacharacters like `!` or `$`). |
 
-### 2. `doveadm user` — Test `userdb` Resolution
+#### E. Engineering Decision Analysis
+- **Why `doveadm auth test` before `openssl s_client`?** Isolates LDAP `pass_filter` and `dnpass` issues before introducing TLS or IMAP protocol framing. If `doveadm auth test` fails, IMAPS and Postfix SASL will both fail.
+
+#### F. I/O Semantics
+- **stdin:** Prompts for password interactively if omitted on the command line (safer for avoiding shell history exposure).
+- **stdout:** Prints `passdb: boaz auth succeeded` + `extra fields: user=boaz@nusantara.id`.
+- **stderr:** Prints `passdb: boaz auth failed` on bad password or missing `mail` group membership.
+- **Exit Codes:** `0` = authentication succeeded; `67` (`EX_NOUSER` / auth failure) or `75` (`EX_TEMPFAIL` if LDAP unreachable).
+
+#### G. Reproducible Execution & Observation
+```bash
+sudo doveadm auth test boaz 'BOAZ_PASSWORD'
+sudo doveadm auth test budi@nusantara.id 'BUDI_PASSWORD'
+```
+Expected: `passdb: boaz auth succeeded` and `extra fields: user=boaz@nusantara.id` (proving `pass_attrs = mail=user` normalized `boaz` to `boaz@nusantara.id`).
+
+#### H. Variations & Counterexamples
+- **Interactive Password Prompt:** `sudo doveadm auth test boaz` (omits password from `ps` and `~/.bash_history`).
+- **Counterexample (Testing a non-`mail` group user):** Even with the exact right LDAP password, `doveadm auth test` returns `auth failed` because `pass_filter` requires `(memberOf=cn=mail,ou=groups,dc=nusantara,dc=id)`.
+
+#### I. Verification & Troubleshooting
+- On failure, enable `auth_debug = yes` and `auth_verbose = yes` temporarily in `/etc/dovecot/conf.d/10-logging.conf`, reload Dovecot, re-run `doveadm auth test`, and read `journalctl -u dovecot -n 30`.
+
+#### J. Discovery & Transfer
+- `man 1 doveadm-auth`, `doveadm auth --help`.
+
+---
+
+### Command 2: `doveadm user` — Test `userdb` Resolution
+
+#### A. Problem & Motivation
+Even if `passdb` succeeds, mail delivery via LMTP (which does not authenticate with a password!) and IMAP folder opening depend on `userdb` returning the exact `uid`, `gid`, `home`, and `mail` location. `doveadm user` tests `userdb` in isolation.
+
+#### B. Command Identity
+- **Binary:** `/usr/bin/doveadm`
+- **Subcommand:** `user`
+- **Role:** Queries Dovecot's `userdb` (`user_filter` and `user_attrs` in `dovecot-ldap.conf.ext`).
+
+#### C. Syntax Grammar
+```text
+doveadm user [-f <field>] [-u] <user-mask>
+```
+
+#### D. Token-by-Token Explanation
 ```bash
 sudo doveadm user boaz
 ```
-| Token | Role | Explanation |
+| Token | Role | Mechanism / Meaning |
 | :--- | :--- | :--- |
-| `doveadm user` | Subcommand | Queries `userdb` and prints resolved `uid`, `gid`, `home`, and `mail` |
-| `boaz` | Username | Lookup key |
+| `sudo` | Privilege Wrapper | Connects to Dovecot `auth-userdb` socket. |
+| `doveadm user` | Subcommand | Queries `userdb` without performing password verification. |
+| `boaz` | User Mask | Lookup key passed to `user_filter`. |
 
-### 3. `doveadm mailbox list` — Inspect Virtual Mailboxes
+#### E. Engineering Decision Analysis
+- **Why test `doveadm user` separately from `doveadm auth test`?** Postfix LMTP only calls `userdb` (not `passdb`) when delivering incoming mail to `budi@nusantara.id`. If `user_filter` or `user_attrs` is broken, `auth test` can pass while LMTP delivery fails with `User doesn't exist`.
+
+#### F. I/O Semantics
+- **stdin:** Not read.
+- **stdout:** Key-value lines: `field`, `uid 5000`, `gid 5000`, `home /var/mail/vhosts/nusantara.id/boaz`, `mail maildir:/var/mail/vhosts/nusantara.id/boaz/Maildir`.
+- **stderr:** `userdb lookup: user boaz doesn't exist` if not found.
+- **Exit Codes:** `0` = user found; `67` = user not found.
+
+#### G. Reproducible Execution & Observation
+```bash
+sudo doveadm user boaz
+```
+Confirm `home` is `/var/mail/vhosts/nusantara.id/boaz` (with **no** double slash `//`!).
+
+#### H. Variations & Counterexamples
+- **Single-Field Query:** `sudo doveadm user -f mail boaz` prints only `maildir:/var/mail/vhosts/nusantara.id/boaz/Maildir`.
+- **Counterexample (Double-slash bug):** Seeing `/var/mail/vhosts//boaz` means `%d` expanded to empty string because `auth_default_realm` or `mail=user` was missing.
+
+#### I. Verification & Troubleshooting
+- Compare `doveadm user boaz` output against `doveadm user boaz@nusantara.id`—both must resolve to the exact same `home` and `mail` paths.
+
+#### J. Discovery & Transfer
+- `man 1 doveadm-user`.
+
+---
+
+### Command 3: `doveadm mailbox list` — Inspect Virtual Mailboxes Safely
+
+#### A. Problem & Motivation
+Inspecting Maildir folders directly with `ls` does not show Dovecot's subscribed folder state or verify that Dovecot can open the mailbox as `vmail` (`5000:5000`). `doveadm mailbox list` queries Dovecot's mail storage engine directly.
+
+#### B. Command Identity
+- **Binary:** `/usr/bin/doveadm`
+- **Subcommand:** `mailbox list`
+- **Role:** Enumerates IMAP folders in a virtual user's mailbox.
+
+#### C. Syntax Grammar
+```text
+doveadm mailbox list -u <user> [<mailbox-mask>]
+```
+
+#### D. Token-by-Token Explanation
 ```bash
 sudo doveadm mailbox list -u boaz@nusantara.id
 ```
-| Token | Role | Explanation |
+| Token | Role | Mechanism / Meaning |
 | :--- | :--- | :--- |
-| `doveadm mailbox list` | Subcommand | Lists IMAP folders in the user's Maildir |
-| `-u boaz@nusantara.id` | User Flag | Target virtual user |
+| `sudo` | Privilege Wrapper | Allows `doveadm` to drop privileges to `vmail` (`5000`) and access `/var/mail/vhosts/...`. |
+| `doveadm mailbox list` | Subcommand | Lists all folders in the user's Maildir namespace. |
+| `-u boaz@nusantara.id` | User Target | Specifies which virtual user's mailbox to open. |
 
-### 4. `doveconf -n` — Audit Non-Default Configuration
-```bash
-sudo doveconf -n
-```
-Prints every active Dovecot directive that differs from compiled-in defaults, after merging all `conf.d/*.conf` files.
+#### E. Engineering Decision Analysis
+- **`doveadm mailbox list` vs. `ls -la /var/mail/vhosts/...`:** `doveadm` uses Dovecot's `mail_uid`/`mail_gid` and `mail_location` logic, proving end-to-end storage permissions and index health, not just raw directory existence.
 
-### 5. `openssl s_client` — Verify IMAPS (Port 993)
+#### F. I/O Semantics
+- **stdout:** One folder name per line (`INBOX`, `Sent`, `Trash`, `Projects`, etc.).
+- **stderr:** Permission or path errors if `vmail` lacks ownership.
+- **Exit Codes:** `0` = success; non-zero on unknown user or storage I/O error.
+
+#### G. Reproducible Execution & Observation
 ```bash
-openssl s_client -connect int-mail.nusantara.id:993 -servername int-mail.nusantara.id -crlf
+sudo doveadm mailbox list -u budi@nusantara.id
 ```
-| Token | Role | Explanation |
-| :--- | :--- | :--- |
-| `-connect ...:993` | Target | Implicit TLS IMAPS port (no `-starttls` needed) |
-| `-crlf` | Line Ending | Translates Enter (`\n`) to `\r\n` required by IMAP (`a1 LOGIN boaz pass`) |
+Also useful alongside `doveconf -n` (which audits active non-default config) and `openssl s_client -connect int-mail.nusantara.id:993 -servername int-mail.nusantara.id -crlf` (which tests implicit TLS IMAPS with `\r\n` line endings).
+
+#### H. Variations & Counterexamples
+- **Fetch Message Headers:** `sudo doveadm fetch -u budi@nusantara.id "hdr.subject text" mailbox INBOX ALL` inspects delivered messages without a GUI client.
+- **Counterexample (Omitting `-u`):** Without `-u`, `doveadm` looks up the current shell user (`root`), which is not in LDAP and fails.
+
+#### I. Verification & Troubleshooting
+- If `doveadm mailbox list` reports `mkdir(/var/mail/vhosts/...) failed: Permission denied`, check `ls -ld /var/mail/vhosts/nusantara.id` (`vmail:vmail`).
+
+#### J. Discovery & Transfer
+- `man 1 doveadm-mailbox`, `man 1 doveadm-fetch`, `man 1 doveconf`.
 
 ---
 
 ## H. Configuration Anatomy
 
-### 1. Grammar & Syntax Rules
-- **Block-structured hierarchy:** `section_name { key = value }` (e.g., `service auth { unix_listener ... { ... } }`).
-- **File inclusion:** `!include conf.d/*.conf` and `!include_try ...`.
-- **Certificate file reference:** `ssl_cert = </etc/ssl/mail/mail.pem` — the leading `<` instructs Dovecot to **read the file contents**, not treat the path string as a literal certificate! Missing `<` is a classic Dovecot error.
+Dovecot splits configuration across `/etc/dovecot/dovecot.conf`, `/etc/dovecot/conf.d/10-*.conf`, and `/etc/dovecot/dovecot-ldap.conf.ext`.
 
-### 2. Scope & Precedence
-- Files in `/etc/dovecot/conf.d/` are included in **lexicographical order** (`10-*.conf` before `20-*.conf` before `90-*.conf`). Later assignments override earlier ones.
-- `protocol imap { ... }` or `protocol lmtp { ... }` blocks override global settings for that protocol only.
-- **Validation & Reload:**
-  - `doveconf -n >/dev/null` validates syntax (exits non-zero on error).
-  - `systemctl reload dovecot` reloads config; `systemctl restart dovecot` is required when changing listeners in `10-master.conf`.
+### 1. Character-Level Grammar
+| Character / Token | Syntax Role | Behavior & Common Pitfalls |
+| :--- | :--- | :--- |
+| `{` and `}` | Block Delimiters | Group nested configuration scopes (`service auth { unix_listener ... { ... } }`). Opening `{` must be preceded by whitespace; every `{` must have a matching `}`. |
+| `=` | Assignment Operator | Assigns value (`mail_uid = 5000`). In `dovecot-ldap.conf.ext` `user_attrs`, a **leading `=`** (`=uid=5000`) means *static literal assignment* rather than reading an LDAP attribute, whereas `mail=user` maps the LDAP `mail` attribute to Dovecot's `user` field! |
+| `<` | File-Content Inclusion | `ssl_cert = </etc/ssl/mail/mail.pem` tells Dovecot to **read the file's contents**. Omitting `<` makes Dovecot try to parse the literal string `"/etc/ssl/mail/mail.pem"` as a PEM certificate and crash! |
+| `!include` / `!include_try` | File Inclusion | `!include conf.d/*.conf` loads matching files inline; `!include_try` ignores missing files. |
+| `#` | Comment Delimiter | Comments out the rest of the line (`#!include auth-system.conf.ext`). |
+| `%u`, `%n`, `%d` | Template Variables | Expanded at runtime from the login username (`%u` = full, `%n` = local part, `%d` = domain). |
+| `,` | Attribute List Separator | Separates attribute mappings in `user_attrs` (`=home=...,=uid=5000,=gid=5000,mail=user`). |
+
+### 2. Semantic Level: Parser Lifecycle, Scope, Precedence & Reload
+1. **Lexicographical Merge Order:** `/etc/dovecot/dovecot.conf` runs `!include conf.d/*.conf` in **lexicographical order** (`10-auth.conf`, `10-mail.conf`, `10-master.conf`, `10-ssl.conf`, `20-imap.conf`, `20-lmtp.conf`, ...). Later assignments override earlier ones.
+2. **Protocol/Service Scope:** Settings inside `protocol imap { ... }` or `service lmtp { ... }` override global settings for that daemon only.
+3. **Validation:** `sudo doveconf -n >/dev/null` parses the entire merged tree and exits non-zero on any syntax error or missing `<` file.
+4. **Reload vs. Restart:**
+   - `systemctl reload dovecot` reloads settings for new connections.
+   - Modifying socket listeners in `10-master.conf` (ports, UNIX socket paths, `mode`/`user`/`group`) requires `systemctl restart dovecot`.
+5. **Security:** `/etc/dovecot/dovecot-ldap.conf.ext` holds `dnpass` in plaintext and **must** be `0640 root:dovecot`.
 
 ### 3. Key Configuration Directives
 | File | Directive | Lab Value | Purpose |

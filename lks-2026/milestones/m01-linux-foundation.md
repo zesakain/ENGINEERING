@@ -7,13 +7,13 @@ By the end of this milestone, you will be able to:
 1. Explain the Linux kernel/userspace boundary, system calls (`syscall` instruction), virtual filesystems (`/proc`, `/sys`, `/dev`), and the Filesystem Hierarchy Standard (FHS).
 2. Manage processes, `systemd` units, service dependencies, and centralized `journald` logs across Debian 12 (Bookworm) systems.
 3. Configure POSIX users, groups, file ownership (`chown`), and octal/symbolic permissions (`chmod`, `umask`, setuid/setgid/sticky bit) following least-privilege principles.
-4. Administer Debian packages (`apt`, `dpkg`), Bash environment variables and quoting/parsing rules, OpenSSH key-based authentication, hostnames (`*.nusantara.id`), and `Asia/Jakarta` time synchronization across all six VMs (`101`–`106`).
+4. Administer Debian packages (`apt`, `dpkg`), Bash environment variables and quoting/parsing rules, OpenSSH key-based authentication, hostnames (`hostnamectl`), and `Asia/Jakarta` time synchronization (`timedatectl`) across all six VMs (`100`–`105`).
 
 ---
 
 ## B. Prerequisites
 
-- Completion of **Milestone 00**: All 6 Debian 12 Bookworm VMs (`100`–`105`: `fw`, `int-mail`, `web-lb`, `web-01`, `web-02`, `client`) booted with `baseline-clean` snapshots.
+- Completion of **Milestone 00**: All 6 Debian 12 Bookworm VMs (`100`–`105`: `fw`, `int-mail`, `web-lb`, `web-01`, `web-02`, `client`) booted with `baseline-clean` snapshots and attached to `vmbr1` (`INT-MGMT`) on `ens18`.
 - Proxmox console or temporary root access to each VM.
 - Basic familiarity with navigating directories in a shell.
 
@@ -44,7 +44,7 @@ A userspace process **cannot** directly read a disk sector, send a network packe
 
 ### `systemd` (PID 1) & Process Lifecycle
 
-When the kernel finishes booting, it executes `/sbin/init` (symlinked to `/lib/systemd/systemd`) as **PID 1**. `systemd` mounts virtual filesystems, starts targets (`multi-user.target`), manages service units (`ssh.service`, `systemd-journald.service`), restarts failed daemons, and reaps orphaned zombie processes.
+When the kernel finishes booting, it executes `/sbin/init` (symlinked to `/lib/systemd/systemd`) as **PID 1**. `systemd` mounts virtual filesystems, starts targets (`multi-user.target`), manages service units (`ssh.service`, `systemd-journald.service`, `systemd-hostnamed.service`, `systemd-timedated.service`), restarts failed daemons, and reaps orphaned zombie processes.
 
 ---
 
@@ -68,7 +68,7 @@ Every file is represented by an **inode** containing metadata (`uid`, `gid`, `mo
 ### 3. `dpkg` vs. `apt`
 
 - **`dpkg`** is the low-level package tool that unpacks `.deb` (`ar` archives containing `control.tar` and `data.tar`), runs `preinst`/`postinst` maintainer scripts, and updates `/var/lib/dpkg/status`. It does **not** resolve remote dependencies.
-- **`apt`** (`apt-get` / `apt-cache`) fetches `Packages` index files from repositories, computes a dependency graph using a SAT/dependency solver, downloads `.deb` files to `/var/cache/apt/archives/`, and invokes `dpkg` in topological order.
+- **`apt`** (`apt-get` / `apt-cache`) fetches `Packages` index files from repositories, computes a dependency graph using a dependency solver, downloads `.deb` files to `/var/cache/apt/archives/`, and invokes `dpkg` in topological order.
 
 ---
 
@@ -77,20 +77,21 @@ Every file is represented by an **inode** containing metadata (`uid`, `gid`, `mo
 ```mermaid
 flowchart TB
     subgraph US["Userspace (Ring 3)"]
-        BASH["Bash Shell (PID 1042)"]
+        BASH["Bash Shell"]
         SSHD["sshd.service"]
         APT["apt / dpkg"]
         SYSD["systemd (PID 1)"]
+        DBUS["D-Bus (hostnamed / timedated)"]
         JRNL["systemd-journald"]
     end
 
-    subgraph SCI["System Call Interface (syscall / int 0x80)"]
-        SC["openat() | read() | write() | execve() | clone() | socket()"]
+    subgraph SCI["System Call Interface (syscall)"]
+        SC["openat() | read() | write() | execve() | clone() | sethostname() | clock_settime()"]
     end
 
     subgraph KS["Linux Kernel Space (Ring 0)"]
         VFS["VFS Layer (ext4, procfs, sysfs, tmpfs)"]
-        SCHED["CFS / EEVDF Process Scheduler"]
+        SCHED["EEVDF / CFS Process Scheduler"]
         MM["Virtual Memory Manager (Page Tables)"]
         NET["Network Stack (TCP/IP, Netfilter)"]
     end
@@ -99,6 +100,7 @@ flowchart TB
     SSHD --> SC
     APT --> SC
     SYSD --> SC
+    DBUS --> SC
     JRNL --> SC
     SC --> VFS
     SC --> SCHED
@@ -118,70 +120,212 @@ flowchart TB
 | **File Descriptor (FD)** | Per-process integer handle (`0`=stdin, `1`=stdout, `2`=stderr) referencing an open kernel file/socket description. |
 | **Unit File** | Declarative `systemd` INI-style configuration (`/lib/systemd/system/*.service` or `/etc/systemd/system/*.service`). |
 | **Journald** | `systemd`'s binary structured logging daemon storing indexed logs in `/var/log/journal/` or `/run/log/journal/`. |
+| **D-Bus** | Inter-process communication (IPC) message bus used by `hostnamectl` and `timedatectl` to talk to `systemd-hostnamed` and `systemd-timedated`. |
 
 ---
 
 ## G. Command Anatomy
 
-### Command 1: Permissions, Ownership & Service Inspection
+Every primary command in this milestone is analyzed using the **10-Part Command Pedagogy (A–J)**.
 
-```bash
-sudo install -d -m 0750 -o root -g adm /var/log/nusantara && ls -ld /var/log/nusantara
+### Command 1: `hostnamectl` (Kernel & Static Hostname Management)
+
+#### A. Problem & Motivation
+Writing `/etc/hostname` manually only changes the on-disk file; the running Linux kernel (`utsname.nodename`), `systemd`, and `journald` continue reporting the old hostname until reboot or a manual `hostname` call. `hostnamectl` atomically updates both the kernel's live UTS namespace and persistent `/etc/hostname` (plus optional `/etc/machine-info`) through a single D-Bus transaction.
+
+#### B. Command Identity
+- **Binary**: `/usr/bin/hostnamectl` (part of `systemd` package on Debian 12 and RHEL 9).
+- **Mechanism**: Communicates over the system D-Bus (`/run/dbus/system_bus_socket`) with `systemd-hostnamed.service`, which invokes the `sethostname(2)` syscall and updates `/etc/hostname`.
+- **Privilege**: Read queries work as any user; mutations (`set-hostname`) require `root` (`sudo`) or Polkit authorization.
+
+#### C. Syntax Grammar
+```text
+hostnamectl [OPTIONS...] [status]
+hostnamectl [OPTIONS...] set-hostname <NAME> [--static|--transient|--pretty]
+hostnamectl [OPTIONS...] hostname [NAME]
 ```
 
-| Token / Character | Category | Meaning & Kernel/Shell Effect |
+#### D. Token-by-Token Explanation
+```bash
+sudo hostnamectl set-hostname "fw.nusantara.id" && hostnamectl --static
+```
+
+| Token / Character | Category | Meaning & Shell / Kernel Effect |
 | :--- | :--- | :--- |
-| `sudo` | Binary | Setuid-root binary (`/usr/bin/sudo`); elevates EUID to `0` after checking `/etc/sudoers`. |
-| `install` | Binary | `/usr/bin/install` — atomically creates directories/copies files with explicit mode/owner in one step. |
-| `-d` | Short Flag | Directory mode (`mkdir` behavior). |
-| `-m 0750` | Flag + Octal | Leading `0` = no special bits; `7` (`rwx`) owner, `5` (`r-x`) group, `0` (`---`) others. |
-| `-o root` | Flag + User | Calls `chown()` syscall setting inode UID to `0` (`root`). |
-| `-g adm` | Flag + Group | Sets inode GID to `adm` (system log-reading group on Debian). |
-| `/var/log/nusantara` | Path Arg | `/` separates directory levels from root `/`. |
-| `&&` | Shell Operator | Runs `ls` only if `install` returns exit code `0`. |
-| `ls -ld` | Binary + Flags | `-l` (long inode metadata), `-d` (list directory itself, not its contents). |
+| `sudo` | Privilege Wrapper | Elevates EUID to `0` (`root`) per `/etc/sudoers`. |
+| `hostnamectl` | Binary | Invokes `/usr/bin/hostnamectl`. |
+| `set-hostname` | Subcommand | Instructs `systemd-hostnamed` to set static, transient, and pretty hostnames. |
+| `"fw.nusantara.id"` | Quoted String Arg | Double quotes (`"..."`) pass the literal FQDN string; dots (`.`) separate DNS labels (`fw` + `nusantara` + `id`). |
+| `&&` | Shell Operator | Executes the verification read only if `set-hostname` exits `0`. |
+| `--static` | Long Flag | Prints only the static hostname stored in `/etc/hostname` (useful in scripts). |
 
-- **Exit Code**: `0` on success; `1` on permission denied (`EACCES`) or invalid user/group.
-- **Verification**: `stat /var/log/nusantara` confirms `Access: (0750/drwxr-x---) Uid: ( 0/ root) Gid: ( 4/ adm)`.
-- **Rollback**: `sudo rmdir /var/log/nusantara`.
+#### E. Engineering Decision Analysis
+- **Why `hostnamectl` instead of `hostname <name>`?**: `hostname` only calls `sethostname(2)` in kernel memory—changes vanish on reboot. `hostnamectl` updates both kernel memory and `/etc/hostname` atomically.
+- **Why FQDN (`fw.nusantara.id`) instead of short name (`fw`)?**: Services in later milestones (BIND9, OpenLDAP, Postfix, TLS certificates) require consistent FQDN resolution across `hostname -f` and logs.
 
-### Command 2: Bash Quoting, Pipelines & Environment Variables
+#### F. I/O Semantics
+- **Stdout**: `status` prints a multi-line summary (Static hostname, Icon name, Chassis, Machine ID, OS, Kernel); `--static` prints a single line (`fw.nusantara.id`).
+- **Stderr**: D-Bus or Polkit authorization errors (`Access denied`).
+- **Side Effects**: Writes `/etc/hostname` (mode `0644`), updates kernel `utsname` (`/proc/sys/kernel/hostname`), and notifies `systemd-journald`.
+- **Exit Codes**: `0` on success; non-zero (`1`) on invalid characters or insufficient privilege.
 
+#### G. Reproducible Execution & Observation
 ```bash
-hostnamectl set-hostname "fw.nusantara.id" && timedatectl set-timezone Asia/Jakarta && echo "Host: $HOSTNAME | TZ: $(cat /etc/timezone)"
+sudo hostnamectl set-hostname "fw.nusantara.id"
+hostnamectl
+cat /etc/hostname
+```
+Expected: `Static hostname: fw.nusantara.id` in `hostnamectl` output and `fw.nusantara.id` in `/etc/hostname`.
+
+#### H. Variations & Counterexamples
+- **Short vs. Pretty**: `hostnamectl set-hostname --pretty "Nusantara Edge Firewall"` updates `/etc/machine-info` without breaking DNS/POSIX hostname rules.
+- **Counterexample**: Putting underscores (`fw_01.nusantara.id`) in a static hostname violates RFC 1123; `hostnamectl` strips or rejects invalid characters, and Postfix/TLS will later fail.
+
+#### I. Verification & Troubleshooting
+- Verify: `hostname -f` and `cat /proc/sys/kernel/hostname`.
+- If `hostname -f` fails with `Name or service not known`: ensure `/etc/hosts` maps `127.0.1.1` or the host's IP to `fw.nusantara.id fw`.
+- If `hostnamectl` hangs: check `systemctl status systemd-hostnamed dbus`.
+
+#### J. Discovery & Transfer
+- `man hostnamectl`, `hostnamectl --help`
+- Identical across Debian 12, Ubuntu 22.04/24.04, and RHEL 9 / Rocky 9.
+
+---
+
+### Command 2: `timedatectl` (System Clock, Timezone & NTP Control)
+
+#### A. Problem & Motivation
+Across a 6-VM distributed infrastructure, TLS certificate validation (`notBefore`/`notAfter`), Kerberos/LDAP replication, Postfix mail headers, and `journald` cross-host log correlation all break if clocks drift or VMs use mismatched timezones (`UTC` vs `WIB`). `timedatectl` provides unified control over timezone symlinks, RTC (hardware clock), and NTP synchronization.
+
+#### B. Command Identity
+- **Binary**: `/usr/bin/timedatectl` (part of `systemd` package).
+- **Mechanism**: Talks via D-Bus to `systemd-timedated.service`, which manages `/etc/localtime` (symlink into `/usr/share/zoneinfo/`), `/etc/timezone` (Debian), and NTP client state (`systemd-timesyncd` or `chronyd`).
+- **Privilege**: Status is unprivileged; `set-timezone`, `set-ntp`, and `set-time` require `root` (`sudo`).
+
+#### C. Syntax Grammar
+```text
+timedatectl [OPTIONS...] [status]
+timedatectl [OPTIONS...] set-timezone <TIMEZONE>
+timedatectl [OPTIONS...] set-ntp <BOOL>
+timedatectl [OPTIONS...] show [--property=PROP] [--value]
 ```
 
-| Token / Character | Meaning & Shell Parsing |
-| :--- | :--- |
-| `"fw.nusantara.id"` | Double quotes (`"..."`) preserve literal spaces/characters while still allowing `$VAR` and `$(...)` expansion (whereas single quotes `'...'` disable all expansion). |
-| `$HOSTNAME` | Parameter expansion: Bash looks up `HOSTNAME` in its shell/environment table and substitutes its value *before* passing the string to `echo`. |
-| `$(cat /etc/timezone)` | Command substitution: Bash runs `cat /etc/timezone` in a subshell, captures stdout, strips trailing newlines, and interpolates it into the double-quoted string. |
-| `\|` (inside quotes) | Inside `"..."`, `|` is a **literal pipe character**, NOT a shell pipeline operator! Outside quotes (`cmd1 | cmd2`), `|` creates an anonymous kernel `pipe()` connecting `cmd1` stdout (FD 1) to `cmd2` stdin (FD 0). |
-
-### Command 3: `journalctl` & `strace` Syscall Inspection
-
+#### D. Token-by-Token Explanation
 ```bash
-journalctl -u ssh.service -n 20 --no-pager -p warning..emerg
+sudo timedatectl set-timezone Asia/Jakarta && timedatectl show --property=Timezone --value
 ```
 
-| Token | Meaning & Effect |
-| :--- | :--- |
-| `journalctl` | Queries indexed binary logs via `libsystemd`. |
-| `-u ssh.service` | Filters by `_SYSTEMD_UNIT=ssh.service` metadata field. |
-| `-n 20` | Shows last 20 log entries. |
-| `--no-pager` | Writes directly to stdout instead of spawning `less`. |
-| `-p warning..emerg` | Priority range (`..` = inclusive range from severity 4 `warning` to 0 `emerg`). |
+| Token / Character | Category | Meaning & Shell / Kernel Effect |
+| :--- | :--- | :--- |
+| `sudo` | Privilege Wrapper | Elevates EUID to `0`. |
+| `timedatectl` | Binary | Invokes `/usr/bin/timedatectl`. |
+| `set-timezone` | Subcommand | Atomically repoints `/etc/localtime` to `/usr/share/zoneinfo/Asia/Jakarta`. |
+| `Asia/Jakarta` | Olson TZ Identifier | `/` separates region (`Asia`) from city (`Jakarta`) in the IANA tzdata database (`WIB`, `UTC+0700`). |
+| `&&` | Shell Operator | Runs verification only if `set-timezone` exits `0`. |
+| `show` | Subcommand | Machine-readable `Key=Value` output (avoids fragile `grep`/`awk` on human tables). |
+| `--property=Timezone` | Long Option + `=` | Filters output to the `Timezone` property. |
+| `--value` | Long Flag | Strips `Timezone=` prefix, printing only `Asia/Jakarta`. |
+
+#### E. Engineering Decision Analysis
+- **Why `timedatectl set-timezone` instead of `ln -sf /usr/share/zoneinfo/... /etc/localtime`?**: On Debian 12, `timedatectl` updates both `/etc/localtime` and `/etc/timezone` consistently and validates that the target tzdata file actually exists.
+- **Why keep hardware RTC in UTC?**: `timedatectl` keeps the kernel/RTC in UTC and applies `Asia/Jakarta` (`+0700`) only in userspace (`glibc` `localtime_r()`), avoiding DST/offset corruption.
+
+#### F. I/O Semantics
+- **Stdout**: `status` displays Local time, Universal time, RTC time, Time zone, System clock synchronized, and NTP service status.
+- **Stderr**: `Invalid time zone '...'` if the tzdata entry does not exist.
+- **Side Effects**: Updates `/etc/localtime` symlink and `/etc/timezone`.
+- **Exit Codes**: `0` on success; `1` on invalid timezone or permission error.
+
+#### G. Reproducible Execution & Observation
+```bash
+sudo timedatectl set-timezone Asia/Jakarta
+timedatectl
+date "+%Y-%m-%d %H:%M:%S %Z (%z)"
+```
+Expected: `Time zone: Asia/Jakarta (WIB, +0700)` and `date` ending in `WIB (+0700)`.
+
+#### H. Variations & Counterexamples
+- **List valid timezones**: `timedatectl list-timezones | grep Asia`
+- **Enable NTP**: `sudo timedatectl set-ntp true`
+- **Counterexample**: Running `sudo timedatectl set-time "2026-11-29 12:00:00"` while `NTP service: active` fails with `Failed to set time: Automatic time synchronization is enabled`.
+
+#### I. Verification & Troubleshooting
+- Verify symlink: `ls -l /etc/localtime` (must point to `/usr/share/zoneinfo/Asia/Jakarta`).
+- Check NTP sync: `timedatectl timesync-status` (if `systemd-timesyncd` is installed) or `chronyc tracking`.
+
+#### J. Discovery & Transfer
+- `man timedatectl`, `timedatectl --help`
+- Identical across Debian, Ubuntu, and RHEL 9 / Rocky 9 (note: RHEL 9 uses `chronyd` instead of `systemd-timesyncd` as the underlying NTP daemon).
+
+---
+
+### Command 3: `install` & `journalctl` (Atomic Permissions & Structured Log Inspection)
+
+#### A. Problem & Motivation
+Creating directories with `mkdir` followed by `chmod` and `chown` leaves a race-condition window with overly permissive default permissions (`umask`). Meanwhile, reading plain-text `/var/log/syslog` makes it hard to filter by `systemd` unit, severity, or time range. `install` creates files/directories atomically with exact mode/owner, and `journalctl` queries `systemd-journald`'s indexed binary logs.
+
+#### B. Command Identity
+- `install`: `/usr/bin/install` (GNU `coreutils`).
+- `journalctl`: `/usr/bin/journalctl` (`systemd`, reads `/var/log/journal/` or `/run/log/journal/` via `libsystemd`).
+
+#### C. Syntax Grammar
+```text
+install -d -m <OCTAL_MODE> -o <USER> -g <GROUP> <DIRECTORY>...
+journalctl [-u UNIT] [-n LINES] [-p PRIO_MIN..PRIO_MAX] [--no-pager] [-f]
+```
+
+#### D. Token-by-Token Explanation
+```bash
+sudo install -d -m 0750 -o root -g adm /var/log/nusantara && journalctl -u ssh.service -n 20 --no-pager -p warning..emerg
+```
+
+| Token / Character | Category | Meaning & Shell / Kernel Effect |
+| :--- | :--- | :--- |
+| `install -d` | Binary + Flag | Directory creation mode (`mkdir` + `chown` + `chmod` in one tool). |
+| `-m 0750` | Flag + Octal | `0` (no special bits), `7` (`rwx` owner), `5` (`r-x` group), `0` (`---` others). |
+| `-o root -g adm` | Owner + Group | Sets UID `0` (`root`) and GID `4` (`adm`, Debian's log-reading group). |
+| `/var/log/nusantara` | Path Arg | `/` separates directory components from root `/`. |
+| `&&` | Shell Operator | Runs `journalctl` only if `install` exits `0`. |
+| `-u ssh.service` | Unit Filter | Filters journal entries where `_SYSTEMD_UNIT=ssh.service`. |
+| `-n 20` | Line Limit | Shows the 20 most recent matching entries. |
+| `--no-pager` | Output Flag | Writes directly to stdout instead of spawning `less`. |
+| `-p warning..emerg` | Priority Range | `..` specifies an inclusive severity range from `4` (`warning`) to `0` (`emerg`). |
+
+#### E. Engineering Decision Analysis
+- **Why `adm` group?**: Allows non-root administrators in `adm` (like `lksadmin`) to inspect logs without full `sudo` root access.
+- **Why `--no-pager` in pipelines/scripts?**: Prevents `journalctl` from blocking on interactive `less` input.
+
+#### F. I/O Semantics
+- `install`: Silent on success (exit `0`); prints `EACCES`/`ENOENT` to stderr on failure (exit `1`).
+- `journalctl`: Writes formatted log lines to stdout; exit `0` even if 0 matching lines exist.
+
+#### G. Reproducible Execution & Observation
+```bash
+stat /var/log/nusantara
+journalctl -u ssh.service -n 5 --no-pager
+```
+Expected: `Access: (0750/drwxr-x---) Uid: ( 0/ root) Gid: ( 4/ adm)`.
+
+#### H. Variations & Counterexamples
+- **Follow live logs**: `journalctl -u ssh.service -f`
+- **Counterexample**: Running `journalctl` as an unprivileged user not in `adm` or `systemd-journal` shows only that user's own session logs, silently hiding system daemon errors.
+
+#### I. Verification & Troubleshooting
+- Verify persistent journal: `journalctl --disk-usage` (must show `/var/log/journal/`, not `/run/log/journal/`).
+- Verify permissions: `namei -l /var/log/nusantara`.
+
+#### J. Discovery & Transfer
+- `man install`, `man journalctl`, `man 7 systemd.journal-fields`
 
 ---
 
 ## H. Configuration Anatomy
 
-### 1. OpenSSH Daemon: `/etc/ssh/sshd_config` (and `/etc/ssh/sshd_config.d/*.conf`)
+### 1. OpenSSH Daemon: `/etc/ssh/sshd_config` & `/etc/ssh/sshd_config.d/*.conf`
 
-- **Location**: `/etc/ssh/sshd_config` (Debian 12 includes `/etc/ssh/sshd_config.d/*.conf` at the **top** of the main file, meaning **first-match-wins** precedence!).
-- **Hardening Drop-in** (`/etc/ssh/sshd_config.d/10-lks-hardening.conf`):
-
+#### Character-Level Anatomy
 ```text
+# /etc/ssh/sshd_config.d/10-lks-hardening.conf
 PermitRootLogin no
 PasswordAuthentication no
 PubkeyAuthentication yes
@@ -189,33 +333,48 @@ AllowGroups adm sudo
 MaxAuthTries 3
 ```
 
-| Directive | Data Type | Semantics |
+| Character / Token | Lexical Role | Exact Rule & Pitfall |
 | :--- | :--- | :--- |
-| `PermitRootLogin` | `yes\|no\|prohibit-password` | Blocks direct root SSH logins; forces named user + `sudo` audit trail. |
-| `PasswordAuthentication` | `yes\|no` | Disables password brute-forcing; requires Ed25519/RSA public keys. |
-| `AllowGroups` | Space-separated list | Whitelists only members of `adm` or `sudo` groups. |
+| `#` | Comment | Must be the first non-whitespace character on a line; everything to `\n` is ignored. |
+| Whitespace (` ` or `\t`) | Delimiter | Separates the directive keyword from its argument(s), and separates multiple values in list directives (`AllowGroups adm sudo`). |
+| `=` (optional) | Alternate Separator | OpenSSH accepts `Key Value` or `Key=Value`, but space-separated `Key Value` is the canonical standard. |
+| Case-Insensitive Keys | Keyword Rule | `PermitRootLogin` and `permitrootlogin` parse identically, though CamelCase is standard. |
+| No `;` or `{}` | Line-Oriented Grammar | Each directive occupies a single line terminated by `\n`. |
 
-- **Validation**: `sudo sshd -t` (parses config and exits `0` if valid, non-zero with line number on syntax error).
-- **Reload**: `sudo systemctl reload ssh.service` (sends `SIGHUP` to master `sshd` without dropping active SSH sessions).
+#### Semantic-Level Anatomy
+- **Parser Lifecycle**: `sshd` reads `/etc/ssh/sshd_config` top-to-bottom on startup and on `SIGHUP` (`systemctl reload ssh`).
+- **Scope & Precedence (CRITICAL — First-Match-Wins)**: Unlike most Linux configs (where last-line-wins), `sshd_config` uses **first-match-wins**! Because Debian 12's `/etc/ssh/sshd_config` has `Include /etc/ssh/sshd_config.d/*.conf` at the **top** of the file, files in `sshd_config.d/` are evaluated lexicographically (`10-` before `50-`) *before* the main file.
+- **Validation**: `sudo sshd -t` parses the entire config tree without starting a daemon (exit `0` = valid; non-zero with exact filename/line on error). `sudo sshd -T` dumps the **effective** resolved configuration after first-match-wins merging.
+- **Runtime Effect**: `systemctl reload ssh.service` sends `SIGHUP` to the master listener PID so new connections use the hardened rules while existing admin SSH sessions stay alive.
+- **Security**: Disabling `PermitRootLogin` and `PasswordAuthentication` eliminates password brute-forcing and forces an accountable `lksadmin` -> `sudo` audit trail.
 
-### 2. APT Sources: `/etc/apt/sources.list`
+### 2. APT Package Sources: `/etc/apt/sources.list`
 
-- **Format**: `<type> <uri> <suite> <components...>`
-  ```text
-  deb http://deb.debian.org/debian bookworm main non-free-firmware
-  deb http://security.debian.org/debian-security bookworm-security main non-free-firmware
-  ```
-- **Validation & Refresh**: `sudo apt-get update` (downloads `InRelease` GPG-signed manifests and verifies signatures against `/etc/apt/trusted.gpg.d/`).
+#### Character-Level Anatomy
+```text
+deb http://deb.debian.org/debian bookworm main non-free-firmware
+deb http://security.debian.org/debian-security bookworm-security main non-free-firmware
+```
+
+| Character / Token | Lexical Role | Meaning |
+| :--- | :--- | :--- |
+| `#` | Comment | Disables a repository line. |
+| ` ` (space) | Field Separator | Separates `<type>` (`deb` binary vs `deb-src` source), `<uri>`, `<suite>`, and `<components...>`. |
+| `/` in URI & suite | Path / Suite Separator | `bookworm-security` or `bookworm/updates` in security URIs. |
+
+#### Semantic-Level Anatomy
+- **Parser Lifecycle**: `apt-get update` reads `/etc/apt/sources.list` and `/etc/apt/sources.list.d/*.list` (or DEB822 `.sources` files on Debian 12), downloads `InRelease` manifests, and verifies GPG signatures against `/etc/apt/trusted.gpg.d/` and `/usr/share/keyrings/`.
+- **Security**: Never add `trusted=yes` to bypass GPG signature verification; APT will refuse unsigned or tampered repositories by default.
 
 ---
 
 ## I. Guided Implementation
 
-Perform these lessons across **all 6 VMs (`100`–`105`)**:
+Perform these lessons across **all 6 VMs (`100`–`105`)** over `vmbr1` (`INT-MGMT`) or Proxmox console:
 
 ### Lesson 1: Standardized Hostnames, Timezone & Essential Tooling
 
-1. **Understand**: Distributed logs and TLS/Kerberos/DNSSEC fail when clocks drift or hostnames collide.
+1. **Understand**: Distributed logs and TLS/DNSSEC fail when clocks drift or hostnames collide.
 2. **Implement** (substitute `<host>` with `fw`, `int-mail`, `web-lb`, `web-01`, `web-02`, `client` on each VM):
    ```bash
    sudo hostnamectl set-hostname <host>.nusantara.id
@@ -236,7 +395,7 @@ Perform these lessons across **all 6 VMs (`100`–`105`)**:
    sudo adduser --gecos "" lksadmin
    sudo usermod -aG sudo,adm lksadmin
    ```
-2. **Deploy SSH Keys**: From your workstation/Proxmox host, copy your Ed25519 public key (`ssh-keygen -t ed25519`) to `/home/lksadmin/.ssh/authorized_keys` (`0700` on `.ssh`, `0600` on `authorized_keys`, owned by `lksadmin:lksadmin`).
+2. **Deploy SSH Keys**: From your workstation/Proxmox host (`172.20.0.1`), copy your Ed25519 public key (`ssh-keygen -t ed25519`) to `/home/lksadmin/.ssh/authorized_keys` (`0700` on `.ssh`, `0600` on `authorized_keys`, owned by `lksadmin:lksadmin`).
 3. **Harden SSH**: Create `/etc/ssh/sshd_config.d/10-lks-hardening.conf` (Section H), validate with `sudo sshd -t`, and reload `sudo systemctl reload ssh`.
 4. **Verify**: Open a *new* terminal and log in via `ssh lksadmin@<mgmt-ip>` before closing your console session.
 
@@ -310,8 +469,8 @@ sudo sshd -t && systemctl is-active ssh systemd-journald
 
 ## N. Practical Challenge
 
-Write a POSIX-compliant Bash script `/usr/local/sbin/fleet-health.sh` (owned by `root:adm`, mode `0750`) that outputs:
-- FQDN, kernel version (`uname -r`), timezone, uptime, root filesystem usage %, and active status of `ssh` and `systemd-journald`.
+Write a POSIX-compliant Bash script `/usr/local/sbin/fleet-health.sh` (owned by `root:adm`, mode `0750`, installed with `install`) that outputs:
+- FQDN (`hostnamectl --static`), kernel version (`uname -r`), timezone (`timedatectl show --property=Timezone --value`), uptime, root filesystem usage %, and active status of `ssh` and `systemd-journald`.
 Verify it runs cleanly without errors and take a Proxmox snapshot `m01-foundation` on all 6 VMs.
 
 ---
@@ -328,5 +487,5 @@ Verify it runs cleanly without errors and take a Proxmox snapshot `m01-foundatio
 ## P. Further Reading
 
 - Debian Administrator's Handbook — *The Debian Package Management System*: `https://debian-handbook.info/`
-- Linux `man` pages: `syscalls(2)`, `systemd.unit(5)`, `sshd_config(5)`, `journalctl(1)`, `bash(1)`, `chmod(1)`
+- Linux `man` pages: `syscalls(2)`, `systemd.unit(5)`, `sshd_config(5)`, `journalctl(1)`, `hostnamectl(1)`, `timedatectl(1)`, `bash(1)`, `chmod(1)`
 - Filesystem Hierarchy Standard (FHS 3.0): `https://refspecs.linuxfoundation.org/FHS_3.0/fhs/index.html`
