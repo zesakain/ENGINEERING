@@ -636,3 +636,21 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+/* Project status badges */
+.sea-status {
+  display: inline-block;
+  padding: 0.1em 0.65em;
+  border-radius: 999px;
+  border: 1px solid var(--sea-border-strong);
+  background: var(--sea-bg-elevated);
+  color: var(--sea-text-secondary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.sea-status--done { color: #34d399; border-color: rgba(52, 211, 153, 0.45); }
+.sea-status--val  { color: #fbbf24; border-color: rgba(251, 191, 36, 0.45); }
+.sea-status--prog { color: #a5b4fc; border-color: rgba(129, 140, 248, 0.55); }
+.sea-status--plan { color: var(--sea-text-secondary); border-style: dashed; }
