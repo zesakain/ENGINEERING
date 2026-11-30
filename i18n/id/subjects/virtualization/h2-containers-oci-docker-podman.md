@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/virtualization/h2-containers-oci-docker-podman.md
-  source_hash: 0b29609d59c3
+  source_hash: c322ea74002b
   status: translated
 ---
 
@@ -46,11 +46,12 @@ Sebelum adanya container, penerapan aplikasi di seluruh lingkungan mengalami pen
 - **2015 — OCI (Open Container Initiative)**: Menstandardisasi **Spesifikasi Runtime** (`runc`), **Spesifikasi Gambar**, dan **Spesifikasi Distribusi** sehingga container bersifat netral terhadap vendor.
 - **2018–sekarang — Podman & `cgroups v2`**: Red Hat memperkenalkan **Podman** sebagai alternatif tanpa daemon dan tanpa akar untuk daemon `dockerd` milik Docker, bersama dengan `cgroups v2` (hierarki terpadu) di Linux 4.5+.
 
-### 2.2 Kosakata Kanonik
-- **OCI Image**: Kumpulan rootfs diffs + konfigurasi JSON + manifes SHA-256 yang tidak dapat diubah dan berlapis tar.
-- **OCI Runtime (`runc` / `crun`)**: CLI tingkat rendah yang menggunakan bundel OCI (`config.json` + `rootfs/`) dan memanggil syscall kernel (`clone`, `unshare`, `pivot_root`) untuk menelurkan proses container.
-- **CRI (Container Runtime Interface)**: API gRPC yang digunakan oleh Kubernetes (`kubelet`) untuk berkomunikasi dengan runtime tingkat tinggi (`containerd`, `CRI-O`).
-- **Kontainer Tanpa Root**: Kontainer yang dibuat dan dieksekusi oleh pengguna host yang tidak memiliki hak istimewa tanpa hak istimewa `root`, menggunakan namespace `user` dan pemetaan UID/GID (`/etc/subuid`, `/etc/subgid`).
+### 2.2 Isolasi Kontainer dan Arsitektur OCI
+Kontainer bukanlah mesin virtual ter-emulasi; kontainer adalah proses Linux biasa yang diatur oleh primitif isolasi kernel dan standar pengemasan terbuka:
+- **Open Container Initiative (`OCI`) Image**: Arsip immutable yang dapat dialamatkan berdasarkan konten yang terdiri dari lapisan tar terurut (mewakili diff sistem file), dokumen konfigurasi JSON eksekusi, dan manifes kriptografi SHA-256.
+- **Low-Level OCI Runtime (`runc` / `crun`)**: Biner ringan yang mengimplementasikan Spesifikasi Runtime OCI. Biner ini mengonsumsi bundel sistem file yang diekstrak (`config.json` + `rootfs/`), mengeksekusi syscall kernel dasar (`clone`, `unshare`, `pivot_root`), mengonfigurasi namespace dan cgroups, lalu memanggil `execve()` untuk meluncurkan proses target.
+- **Container Runtime Interface (`CRI`)**: Antarmuka `gRPC` standar yang memungkinkan orkestrator kontainer (seperti Kubernetes `kubelet`) mengelola operasi siklus hidup di berbagai runtime tingkat tinggi (`containerd`, `CRI-O`) tanpa keterikatan vendor.
+- **Eksekusi Kontainer Rootless**: Paradigma keamanan yang memungkinkan pengguna host tanpa hak istimewa untuk meluncurkan kontainer tanpa akses root atau daemon root. Dengan menggabungkan namespace user (`CLONE_NEWUSER`) dengan pemetaan UID/GID bawahan (`/etc/subuid`, `/etc/subgid`), root di dalam kontainer dipetakan ke UID tanpa hak istimewa di host, mencegah pengambilalihan host jika terjadi pelarian kontainer.
 
 ---
 

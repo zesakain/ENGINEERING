@@ -41,22 +41,18 @@ Alternatives to ad-hoc, reactive patching include:
 - **2000s (LSM Framework)**: Linux Security Modules (LSM) introduced a kernel hook framework (Linux 2.6) enabling **SELinux** (NSA/Red Hat, Type Enforcement) and **AppArmor** (Immunix/Canonical, path-based confinement).
 - **2010s–Present (Zero Trust & Hardware-Backed Auth)**: Google's BeyondCorp and NIST SP 800-207 formalized Zero Trust. FIDO2/WebAuthn (`ed25519-sk` in OpenSSH 8.2+) and ephemeral SSH Certificates replaced static SSH keys.
 
-### 2.2 Canonical Vocabulary and Abbreviations
-
-| Term / Acronym | Expansion | Definition |
-| :--- | :--- | :--- |
-| **CIA Triad** | Confidentiality, Integrity, Availability | Core security properties: preventing unauthorized disclosure, unauthorized modification, and denial of access. |
-| **ZTA** | Zero Trust Architecture | Security paradigm eliminating implicit trust based on network locality; enforces continuous verification. |
-| **STRIDE** | Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service, Elevation of Privilege | Threat modeling taxonomy developed at Microsoft to categorize threats systematically. |
-| **DAC** | Discretionary Access Control | Access control where resource owners determine permissions (e.g., POSIX `rwx` bits, ACLs). |
-| **MAC** | Mandatory Access Control | System-enforced access policy that users/owners cannot override (e.g., SELinux, AppArmor). |
-| **RBAC / ABAC** | Role-Based / Attribute-Based Access Control | Authorization models assigning permissions to roles (RBAC) or evaluating dynamic attributes of subject, resource, and environment (ABAC). |
-| **PAM** | Pluggable Authentication Modules | Modular shared-library framework on Unix/Linux (`libpam`) decoupling authentication mechanisms from applications. |
-| **CIS** | Center for Internet Security | Nonprofit publishing consensus-driven hardening baselines (CIS Benchmarks) for OSes and cloud platforms. |
-| **PFS** | Perfect Forward Secrecy | Cryptographic property ensuring compromise of long-term private keys does not compromise past session keys (via ephemeral ECDHE/DHE). |
-| **AEAD** | Authenticated Encryption with Associated Data | Cipher modes (e.g., AES-GCM, ChaCha20-Poly1305) providing both confidentiality and integrity in a single primitive. |
-| **KMS / HSM** | Key Management Service / Hardware Security Module | Systems and tamper-resistant hardware for generating, storing, and using cryptographic keys without exposing raw key material. |
-| **CVSS / EPSS / KEV** | Common Vulnerability Scoring System / Exploit Prediction Scoring System / Known Exploited Vulnerabilities | Frameworks for severity scoring (CVSS), exploitation probability (EPSS), and active-exploitation tracking (CISA KEV). |
+### 2.2 Security Architecture and Access Control Models
+Engineering robust defensive systems requires navigating formalized threat taxonomies and kernel mediation mechanisms:
+- **Core Security Principles (`CIA` Triad & Saltzer-Schroeder)**: Modern security architecture balances **Confidentiality** (preventing unauthorized disclosure), **Integrity** (preventing unauthorized state tampering), and **Availability** (guaranteeing authorized access). Saltzer and Schroeder (1975) established practical engineering rules: Least Privilege, Fail-Safe Defaults, Economy of Mechanism, and Complete Mediation.
+- **Zero Trust Architecture (`ZTA`)**: Defined by NIST SP 800-207. Eliminates the perimeter-based "castle-and-moat" model. All network traffic, even on internal subnets, is treated as hostile; authentication, least-privilege authorization, and end-to-end TLS encryption are required for every individual RPC and service interaction.
+- **Threat Modeling Taxonomy (`STRIDE`)**: Developed at Microsoft to systematically categorize adversary objectives: **S**poofing identity, **T**ampering with data, **R**epudiation of actions, **I**nformation disclosure, **D**enial of service, and **E**levation of privilege.
+- **Discretionary vs. Mandatory Access Control (`DAC` vs. `MAC`)**: Standard POSIX systems employ DAC, where resource owners determine permissions via permission bits (`rwx`) or ACLs. If an attacker compromises a daemon process, they inherit all permissions of that user. MAC systems (enforced via Linux Security Modules like `SELinux` Type Enforcement or `AppArmor` path profiles) enforce non-bypassable system-wide policies that even the `root` superuser cannot override.
+- **Role-Based and Attribute-Based Access Control (`RBAC` vs. `ABAC`)**: Enterprise authorization models. RBAC groups permissions into administrative or functional roles; ABAC dynamically evaluates boolean policies based on real-time attributes of the subject, target resource, action, and environment.
+- **Pluggable Authentication Modules (`PAM`)**: A shared-library framework (`libpam`) decoupling authentication logic from Unix applications. PAM pipelines stack modules (`pam_unix`, `pam_sss`, `pam_tally2`, `pam_duo`) across `auth`, `account`, `password`, and `session` management interfaces.
+- **Consensus Baselines (`CIS` Benchmarks)**: Hardening specifications maintained by the Center for Internet Security detailing prescriptive, auditable kernel sysctl parameters, service disablement, mount flags, and file permission boundaries.
+- **Cryptographic Resilience (`PFS` & `AEAD`)**: Secure channels enforce **Perfect Forward Secrecy** using ephemeral Diffie-Hellman key exchanges (`X25519` / `ECDHE`) so historical captures cannot be decrypted if long-term server private keys leak. **Authenticated Encryption with Associated Data** cipher suites (`AES-GCM`, `ChaCha20-Poly1305`) provide simultaneous confidentiality and tamper-proof MAC integrity.
+- **Key Management and Hardware Roots (`KMS` & `HSM`)**: Protecting private keys and secret material. Key Management Services and tamper-resistant Hardware Security Modules generate and sign with cryptographic material internally without exposing raw key bytes to host RAM or disk.
+- **Vulnerability Prioritization Frameworks (`CVSS`, `EPSS`, `KEV`)**: Triage frameworks combining intrinsic severity scoring (`CVSS`), machine-learned statistical exploitation probability (`EPSS`), and CISA's catalog of actively exploited real-world vulnerabilities (`KEV`).
 
 ---
 

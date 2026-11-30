@@ -41,16 +41,15 @@ prerequisites:
 - **2023–2024**: After HashiCorp relicensed Terraform under the Business Source License (BSL 1.1), the **OpenTofu** project was forked under the Linux Foundation (MPL-2.0), maintaining drop-in HCL and provider compatibility while adding features like client-side **state encryption**.
 - **Secrets Evolution**: Plaintext `.env` files → GPG-encrypted files → **HashiCorp Vault** (2015, dynamic leases) and **SOPS + `age`** (2019+, lightweight GitOps encryption without GPG web-of-trust complexity).
 
-### Canonical Vocabulary
-| Term | Definition |
-| :--- | :--- |
-| **Declarative vs. Imperative** | *Declarative* specifies the desired end state ("ensure 3 subnets exist"); *Imperative* specifies step-by-step commands ("create subnet A, then B"). |
-| **Provider** | A compiled Go binary plugin (`terraform-provider-aws`, `terraform-provider-libvirt`) translating HCL resource schemas into upstream API calls via gRPC. |
-| **State File (`terraform.tfstate`)** | JSON database mapping HCL resource addresses (`aws_instance.web`) to real-world provider IDs (`i-0abc123...`) and cached attributes. |
-| **Drift** | Divergence between the real-world infrastructure state and the recorded `.tfstate` / HCL code caused by out-of-band manual changes. |
-| **Remote Backend & Locking** | Storing `.tfstate` centrally (S3, GCS, PostgreSQL, HTTP) with atomic distributed locking (e.g., S3 lockfile / DynamoDB) to prevent concurrent corruption. |
-| **DAG (Directed Acyclic Graph)** | Dependency graph built from resource references (`aws_subnet.main.vpc_id = aws_vpc.main.id`), enabling parallel creation and reverse-order destruction. |
-| **SOPS / `age`** | **SOPS**: encrypts *values* inside YAML/JSON/INI while leaving keys readable for Git diffs. **`age`**: modern, auditable file encryption tool replacing GPG with X25519 keys. |
+### Infrastructure as Code Principles and Architecture
+Modern IaC treats infrastructure provisioning as deterministic, version-controlled software development:
+- **Declarative vs. Imperative Models**: Imperative automation specifies exact temporal steps ("allocate subnet A, then create route B"); declarative IaC specifies the target state graph ("ensure subnet A exists with route B attached"). The engine synthesizes the necessary mutations.
+- **Provider Architecture**: Compiled Go binary plugins (such as `terraform-provider-aws` or `terraform-provider-libvirt`) communicating with the core engine over local `gRPC` sockets. Providers translate generic HCL schemas into concrete target cloud/hypervisor API calls.
+- **State Engine (`terraform.tfstate`)**: A persistent JSON mapping connecting declared HCL addresses (`aws_instance.web`) to actual provider resource identifiers (`i-0abc123...`) and recorded attributes. State acts as the engine's single source of truth between runs.
+- **Infrastructure Drift**: The divergence occurring when real-world cloud or hypervisor resources are modified out-of-band (via web consoles or CLI commands) without updating HCL code or running reconciliation plans.
+- **Remote Backends and Distributed Locking**: Centralized storage mechanisms (S3, GCS, PostgreSQL, HTTP) coupled with distributed locking systems (such as DynamoDB or object leases) to guarantee state integrity and prevent simultaneous concurrent plan/apply corruption across teams.
+- **Directed Acyclic Graph (`DAG`)**: An internal dependency graph synthesized from inter-resource attribute references (`aws_subnet.main.vpc_id = aws_vpc.main.id`). The engine uses topological sorting to provision independent resources in parallel while ensuring strict reverse-order destruction.
+- **Encrypted GitOps Secrets (`SOPS` & `age`)**: Secrets management integrated into code repositories. `SOPS` encrypts sensitive *values* within YAML, JSON, or INI files while keeping top-level keys unencrypted for readable diffs, leveraging modern `age` (`X25519`) keys without GPG complexity.
 
 ---
 

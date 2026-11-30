@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/storage-databases/i2-database-systems.md
-  source_hash: 5e9f823191cd
+  source_hash: d0449203f001
   status: translated
 ---
 
@@ -29,20 +29,16 @@ DBMS relasional (PostgreSQL, MariaDB/MySQL) menyelesaikan masalah ini menggunaka
 
 ## 2. Sejarah dan Terminologi
 
-| Istilah / Akronim | Ekspansi / Asal | Arti |
-| :--- | :--- | :--- |
-| **Model Relasional** | EF Codd (1970, IBM) | Data direpresentasikan sebagai hubungan matematis (tabel) dari tupel (baris) dan atribut (kolom), ditanyakan secara deklaratif melalui aljabar relasional. |
-| **SQL** | Bahasa Kueri Terstruktur | Bahasa deklaratif (DDL, DML, DCL, TCL) distandarisasi oleh ANSI/ISO (ISO/IEC 9075). |
-| **ASAM** | Atomisitas, Konsistensi, Isolasi, Daya Tahan | Diciptakan oleh Haerder & Reuter (1983) untuk mendefinisikan jaminan kebenaran transaksi. |
-| **MVCC** | Kontrol Konkurensi Multi-Versi | Model konkurensi di mana pembaca tidak pernah memblokir penulis dan penulis tidak pernah memblokir pembaca dengan mempertahankan beberapa versi baris. |
-| **WAL** | Pencatatan Tulis Depan | Invarian daya tahan: catatan log yang menjelaskan perubahan harus dihapus (`fsync`) ke penyimpanan stabil *sebelum* halaman data kotor ditulis. |
-| **LSN** | Nomor Urutan Log | Meningkatkan offset byte 64-bit secara monoton di aliran WAL PostgreSQL (misalnya, `0/16B4A80`). |
-| **Binlog** | Log Biner (MySQL/MariaDB) | Log urutan mutasi baris/pernyataan logis yang digunakan untuk replikasi dan PITR (terpisah dari log pengulangan fisik InnoDB). |
-| **GTID** | Pengidentifikasi Transaksi Global | ID transaksi unik seluruh klaster di MariaDB/MySQL (`domain-server_id-seq`) menyederhanakan failover replika. |
-| **B+Pohon** | Pohon Seimbang (Bayer & McCreight, 1972) | Pohon pencarian seimbang berorientasi halaman di mana kunci berada di node internal dan semua penunjuk data/tuple berada di halaman daun yang ditautkan. |
-| **Pohon LSM** | Pohon Penggabungan Terstruktur Log (O'Neil dkk., 1996) | Buffer indeks yang dioptimalkan untuk penulisan menulis di memori (`MemTable`) dan menghapus proses pengurutan yang tidak dapat diubah (`SSTables`) yang dipadatkan di latar belakang. |
-| **PITR** | Pemulihan Tepat Waktu | Memulihkan cadangan basis fisik dan memutar ulang segmen WAL/binlog yang diarsipkan hingga stempel waktu target, LSN, atau ID transaksi. |
-| **XID** | ID Transaksi | Pengidentifikasi 32-bit (PostgreSQL) atau 64-bit yang ditetapkan untuk mutasi transaksi untuk visibilitas MVCC. |
+## 2. Arsitektur Basis Data dan Mekanisme Transaksi
+Sistem manajemen basis data relasional menjamin integritas struktural dan isolasi melalui mekanisme ilmu komputer yang fundamental:
+- **Model Data Relasional**: Dikonsepkan oleh E. F. Codd (1970, IBM). Entitas dan hubungan direpresentasikan sebagai relasi matematis (tabel) yang terdiri dari tupel bertipe (baris) dan atribut (kolom), yang ditanyakan via aljabar relasional deklaratif alih-alih pointer offset disk fisik.
+- **Structured Query Language (`SQL`)**: Bahasa standar ISO/IEC yang dibagi menjadi beberapa sub-bahasa operasional: Data Definition (`DDL`), Data Manipulation (`DML`), Data Control (`DCL`), dan Transaction Control (`TCL`).
+- **Jaminan Transaksi ACID**: Dirumuskan oleh Haerder dan Reuter (1983). **Atomisitas** memastikan eksekusi berhasil-semua-atau-gagal-sama-sekali; **Konsistensi** menjaga batasan skema yang dideklarasikan; **Isolasi** menjamin bahwa transaksi yang berjalan bersamaan dieksekusi seolah-olah strictly serial; **Daya Tahan (Durability)** menjamin mutasi yang sudah di-commit bertahan dari crash sistem atau pemadaman listrik berikutnya.
+- **Multi-Version Concurrency Control (`MVCC`)**: Arsitektur konkurensi tanpa penguncian. Alih-alih memperoleh kunci tabel atau baris eksklusif selama operasi baca, basis data mempertahankan beberapa versi baris historis yang ditandai dengan pengidentifikasi transaksi (`XID`). Operasi baca tidak pernah memblokir operasi tulis yang memutasi data, dan operasi tulis tidak pernah memblokir operasi baca konkuren.
+- **Write-Ahead Logging (`WAL`)**: Invarian daya tahan paling mendasar dalam mesin basis data. Sebelum halaman data kotor (dirty page) dalam memori di-flush ke tablespace tabel, rekaman log delta yang menjelaskan mutasi harus dipaksa masuk ke disk via `fsync()` ke dalam segmen WAL append-only. Kemajuan dilacak melalui Log Sequence Numbers (`LSN`) 64-bit yang meningkat secara monoton.
+- **Logging Biner dan Replikasi (`binlog` & `GTID`)**: Dalam arsitektur MySQL/MariaDB, log biner mencatat modifikasi pernyataan atau baris logis untuk replikasi lintas node dan pemulihan, terpisah dari log redo fisik internal milik InnoDB. Global Transaction Identifiers (`GTID`) menetapkan ID unik kluster (`domain-server_id-seq`) yang memungkinkan failover replika yang mulus tanpa perhitungan koordinat log manual.
+- **Struktur Data Indeks ($B^+$-Tree vs. LSM-Tree)**: Mesin basis data yang dioptimalkan untuk baca menyusun indeks sebagai $B^+$-Tree berorientasi halaman yang seimbang di mana node internal merutekan pencarian dan node daun yang tertaut menyimpan pointer baris. Sistem yang intensif menulis menggunakan Log-Structured Merge-Trees (`LSM-Tree`), menyerap insert ke dalam `MemTable` di memori dan men-flush run immutable yang terurut (`SSTables`) yang dipadatkan secara asinkron.
+- **Point-in-Time Recovery (`PITR`)**: Prosedur pemulihan bencana yang memulihkan cadangan dasar fisik yang konsisten dan secara terus-menerus memutar ulang segmen aliran WAL atau binlog yang diarsipkan hingga stempel waktu mikrodetik, LSN, atau batas transaksi yang tepat, memulihkan basis data dari kesalahan operasional manusia yang fatal.
 
 ---
 

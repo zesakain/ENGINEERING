@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/security/j2-auditing-ids-incident-response.md
-  source_hash: 48eb6fc9f1f8
+  source_hash: 78ae731c8b6b
   status: translated
 ---
 
@@ -40,19 +40,15 @@ Unix awal `syslog` (1980an) dirancang untuk debugging, menggunakan UDP/514 yang 
 - **2004 (Subsistem Audit Linux)**: Red Hat dan IBM mengimplementasikan `audit` di Linux 2.6, memisahkan operator audit kernel dari daemon ruang pengguna `auditd` melalui `NETLINK_AUDIT`.
 - **2012 (NIST SP 800-61 Rev. 2)**: Mengkodifikasikan Panduan Penanganan Insiden Keamanan Komputer, yang diterapkan secara luas bersamaan dengan kerangka kerja **PICERL**.
 
-### 2.2 Kosakata dan Singkatan Kanonik
-
-| Istilah / Akronim | Ekspansi | Definisi |
-| :--- | :--- | :--- |
-| **audit** | Daemon Audit Linux | Daemon ruang pengguna menerima peristiwa audit kernel melalui Netlink dan menulis `/var/log/audit/audit.log`. |
-| **auid** | ID Pengguna Audit (UID Masuk) | UID yang tidak dapat diubah ditetapkan saat login (`/proc/self/loginuid`) yang tetap ada meskipun perubahan hak istimewa `sudo`/`su`. |
-| **SIEM** | Informasi Keamanan dan Manajemen Acara | Platform terpusat mengumpulkan, menormalisasi, mengkorelasikan, dan memperingatkan telemetri keamanan. |
-| **NIDS / NIPS** | Sistem Deteksi / Pencegahan Intrusi Jaringan | Memeriksa paket/aliran jaringan untuk mencari tanda tangan atau anomali berbahaya (ketuk pasif vs penurunan sebaris). |
-| **SEMBUNYI** | Sistem Deteksi Intrusi Berbasis Host | Memantau log host, proses, rootkit, dan status sistem (misalnya, Wazuh, OSSEC). |
-| **FIM** | Pemantauan Integritas File | Secara kriptografis melakukan hashing pada file dan metadata untuk mendeteksi gangguan yang tidak sah (misalnya, AIDE). |
-| **PICERL** | Persiapan, Identifikasi, Pengendalian, Pemberantasan, Pemulihan, Pembelajaran | Siklus hidup respons insiden enam fase. |
-| **RPO / RTO** | Tujuan Titik Pemulihan / Tujuan Waktu Pemulihan | Jendela kehilangan data maksimum yang dapat ditoleransi (RPO) dan waktu henti maksimum yang dapat ditoleransi (RTO). |
-| **cacing** | Tulis Sekali, Baca Banyak | Model kekekalan penyimpanan mencegah penghapusan atau modifikasi selama periode kunci retensi. |
+### 2.2 Mekanisme Telemetri, Deteksi, dan Respons Insiden
+Keamanan operasional bertumpu pada telemetri kernel yang tidak dapat diubah, inspeksi paket mendalam, dan prosedur siklus hidup yang disiplin:
+- **Subsistem Audit Kernel (`auditd` & `auid`)**: Kernel Linux mencegat syscall yang kritis terhadap keamanan dan mengalirkan catatan audit melalui soket Netlink khusus (`NETLINK_AUDIT`) ke daemon userspace `auditd`. ID pengguna audit (`auid` atau `loginuid`, disimpan di `/proc/self/loginuid`) ditetapkan sekali oleh PAM saat login awal dan tetap tidak dapat diubah di seluruh transisi hak istimewa `sudo`, `su`, atau SUID berikutnya.
+- **Security Information and Event Management (`SIEM`)**: Infrastruktur pengumpulan terpusat yang menyerap log yang berbeda (syslog, auditd, log akses web, cloud trail), menormalkan berbagai format ke dalam skema standar (seperti Elastic Common Schema), mengkorelasikan anomali lintas host, dan memberi peringatan kepada tim pertahanan.
+- **Deteksi Intrusi Jaringan dan Host (`NIDS` & `HIDS`)**: Sistem yang bertahan terhadap lalu lintas berbahaya. Mesin NIDS (`Suricata`, `Snort`) memeriksa aliran paket langsung menggunakan mesin status protokol dan aturan tanda tangan; platform HIDS (`Wazuh`, `OSSEC`) memantau modifikasi log lokal, port terbuka, tanda tangan rootkit, dan status proses pada masing-masing node.
+- **File Integrity Monitoring (`FIM`)**: Alat hashing kriptografi (`AIDE`) yang membuat snapshot konten file, kepemilikan, izin, dan atribut tambahan. Perbandingan rutin mendeteksi biner yang tidak sah, backdoor tersembunyi, atau konfigurasi yang diubah di seluruh direktori sistem.
+- **Siklus Hidup Respons Insiden (`PICERL`)**: Kerangka kerja operasional standar untuk pelanggaran keamanan: **Preparation** (pengerasan, runbook, logging), **Identification** (deteksi, validasi cakupan), **Containment** (isolasi jaringan, penghentian proses), **Eradication** (penghapusan malware, remediasi kerentanan), **Recovery** (pemulihan bersih dari cadangan yang diketahui baik), dan **Lessons Learned** (analisis akar penyebab pasca-insiden).
+- **Metrik Bencana (`RPO` & `RTO`)**: Batas pemulihan operasional kuantitatif. **Recovery Point Objective** mengukur durasi kehilangan data maksimum yang dapat diterima; **Recovery Time Objective** mengukur waktu henti maksimum yang dapat ditoleransi sebelum layanan harus beroperasi penuh.
+- **Imutabilitas Write-Once-Read-Many (`WORM`)**: Konfigurasi penyimpanan perangkat keras atau cloud yang secara kriptografis mencegah modifikasi dan penghapusan dini log atau cadangan, melindungi bukti forensik dari perusakan oleh penyerang selama kompromi aktif.
 
 ---
 

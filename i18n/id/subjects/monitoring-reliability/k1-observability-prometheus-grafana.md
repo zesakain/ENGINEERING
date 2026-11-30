@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/monitoring-reliability/k1-observability-prometheus-grafana.md
-  source_hash: d46190f12919
+  source_hash: 32370be094c1
   status: translated
 ---
 
@@ -52,14 +52,15 @@ Tumpukan cloud-native modern berkumpul pada tiga jalur telemetri khusus:
 - **2018:** **Grafana Loki** memperkenalkan "Prometheus untuk log"—hanya mengindeks label metadata aliran daripada isi log teks lengkap, sehingga memangkas biaya penyimpanan dan RAM berdasarkan urutan besarnya.
 - **2019:** OpenTracing dan OpenCensus digabungkan menjadi **OpenTelemetry (OTel)** di bawah CNCF untuk menstandardisasi pembuatan vendor-netral dan propagasi konteks untuk metrik, log, dan jejak.
 
-### Kosakata Kanonik
-- **Telemetri:** Pembuatan, pengumpulan, dan transmisi pengukuran sistem secara otomatis (`metrics`, `logs`, `traces`).
-- **Rangkaian Waktu:** Aliran sampel `(timestamp_ms, float64_value)` yang diidentifikasi secara unik berdasarkan nama metrik dan kumpulan label** `key=value` yang tidak berurutan (misalnya, `http_requests_total{method="GET",status="500"}`).
-- **Kardinalitas:** Jumlah total rangkaian waktu unik dalam TSDB (kombinasi unik nama metrik + nilai label). Label berkardinalitas tinggi (`user_id`, `request_id`, jalur URL tidak terbatas) menyebabkan kehabisan memori pada indeks terbalik TSDB.
-- **Format Eksposisi:** Payload HTTP berbasis teks (atau OpenMetrics/protobuf) yang diekspos di `/metrics` untuk pengikisan Prometheus.
-- **Ekspor:** Daemon sespan atau mandiri yang menerjemahkan telemetri non-Prometheus (kernel `/proc`, MySQL `SHOW GLOBAL STATUS`, probe ICMP) ke dalam format eksposisi Prometheus.
-- **Kelelahan Peringatan:** Desensitisasi operator yang disebabkan oleh kebisingan tinggi, halaman yang tidak dapat ditindaklanjuti, atau berlebihan—menyebabkan teknisi mengabaikan gangguan yang sebenarnya.
-- **Nilai Pembakaran:** Kecepatan penggunaan anggaran kesalahan relatif terhadap jendela SLO. Tingkat pembakaran sebesar `1.0` menghabiskan 100% anggaran kesalahan tepat pada jendela SLO (misalnya, 30 hari).
+### Arsitektur Observabilitas dan Primitif Telemetri
+Merancang arsitektur terdistribusi yang andal menuntut pemahaman mendalam tentang bagaimana pipeline telemetri modern memproses status sistem:
+- **Aliran Telemetri**: Pembuatan, pengumpulan, dan agregasi indikator kesehatan sistem otomatis di tiga modalitas inti: agregat numerik (`metrics`), rekaman peristiwa kontekstual diskrit (`logs`), dan grafik eksekusi kausal lintas layanan terdistribusi (`traces`).
+- **Arsitektur Data Deret Waktu (Time Series)**: Aliran terurut dari pasangan sampel `(timestamp_ms, float64_value)`. Di Prometheus, setiap deret waktu individual diidentifikasi secara unik oleh kunci komposit yang tidak dapat diubah yang terdiri dari nama metrik dan kumpulan dimensi nilai kunci (`http_requests_total{method="GET",status="500"}`).
+- **Kardinalitas Deret dan Ledakan Indeks**: Kardinalitas mewakili jumlah total deret waktu aktif unik yang disimpan di dalam Time Series Database (`TSDB`). Menambahkan dimensi berentropi tinggi (seperti `user_id`, alamat IP mentah, atau parameter URL tanpa batas) memicu ledakan eksponensial pada indeks terbalik memori, yang menyebabkan crash out-of-memory fatal.
+- **Format Eksposisi dan Tarikan Scraping**: Muatan HTTP standar (seperti format teks OpenMetrics) yang diekspos pada endpoint `/metrics` aplikasi. Prometheus menarik metrik ini via scrape HTTP `GET` reguler, mengendalikan frekuensi pengumpulan secara terpusat daripada membebani backend dengan badai push.
+- **Eksportir Telemetri**: Daemon penerjemah atau sidecar yang dibangun khusus (seperti `node_exporter`, `blackbox_exporter`, atau `mysqld_exporter`) yang menanyakan antarmuka OS yang mendasarinya (`/proc`, `/sys`) atau tabel status sistem kepemilikan dan mengeksposnya dalam format scraping standar Prometheus.
+- **Pencegahan Kelelahan Peringatan (Alert Fatigue)**: Penurunan operasional yang terjadi ketika teknisi on-call dibombardir oleh peringatan yang tidak dapat ditindaklanjuti, berfluktuasi, atau berisik. Pemantauan yang tangguh menggeser fokus dari ambang batas tingkat gejala ke Service Level Objectives yang berdampak pada pengguna.
+- **Tingkat Pembakaran Anggaran Kesalahan (Error Budget Burn Rate)**: Kecepatan konsumsi matematis dari anggaran kesalahan relatif terhadap jendela geser SLO yang ditentukan. Tingkat pembakaran `1.0` menghabiskan tepat 100% dari anggaran kesalahan yang dialokasikan selama jendela kepatuhan (misalnya, 30 hari), memungkinkan algoritma peringatan multi-jendela multi-tingkat-pembakaran.
 
 ---
 

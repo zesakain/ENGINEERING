@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/distributed-systems/l1-distributed-systems-consensus.md
-  source_hash: 447acd4b584e
+  source_hash: 71c3c1412d83
   status: translated
 ---
 
@@ -42,20 +42,16 @@ Setelah status atau eksekusi mencakup lebih dari satu mesin fisik, **memori bers
 - **2007–2011 — Dynamo, ZooKeeper, Kafka:** Dynamo Amazon mempopulerkan kuorum tanpa pemimpin dan konsistensi pada akhirnya; Yahoo! ZooKeeper (ZAB) menghadirkan koordinasi yang didukung konsensus ke open source; Kafka dari LinkedIn membingkai ulang pesan sebagai log komitmen yang terdistribusi dan persisten.
 - **2014 — Raft:** Diego Ongaro dan John Ousterhout menerbitkan Raft sebagai alternatif Multi-Paxos yang mudah dipahami dan dapat diurai, yang kini mendukung `etcd`, Consul, CockroachDB, dan TiKV.
 
-### Kosakata & Singkatan Kanonik
-| Istilah | Definisi |
-| :--- | :--- |
-| **Kegagalan Sebagian** | Mode kegagalan di mana sebagian node atau link jaringan gagal sementara node lain tetap beroperasi. |
-| **RPC / gRPC** | Panggilan Prosedur Jarak Jauh; gRPC adalah kerangka kerja RPC berkinerja tinggi yang menggunakan transport HTTP/2 dan serialisasi Protocol Buffer (Protobuf). |
-| **Kemampuan Linearisasi** | Model konsistensi objek tunggal yang terkuat: setiap operasi tampaknya berlaku secara atomik pada satu titik dalam waktu nyata antara pemanggilan dan responsnya. |
-| **Konsistensi Berurutan** | Semua proses mengamati semua operasi dalam urutan total yang sama, dan setiap operasi proses muncul dalam urutan program (tanpa memerlukan pemesanan waktu nyata). |
-| **Konsistensi Akhir** | Keaktifan menjamin bahwa, jika tidak ada pembaruan baru, semua replika pada akhirnya akan menyatu ke keadaan yang sama. |
-| **Kuorum** | Subset minimum dari node yang diperlukan untuk menyetujui suatu operasi; untuk kuorum mayoritas di node $N$, $Q = \lfloor N/2 \rfloor + 1$. |
-| **Otak Terpisah** | Keadaan kegagalan ketika partisi jaringan menyebabkan dua subset node yang terpisah dan masing-masing percaya bahwa mereka memegang kepemimpinan eksklusif, sehingga berisiko terjadinya penulisan yang berbeda. |
-| **Token Anggar** | Jumlah yang meningkat secara monoton (misalnya, istilah/indeks Raft) yang dikeluarkan oleh layanan kunci dan diperiksa oleh lapisan penyimpanan untuk menolak penulisan basi dari pemimpin zombie. |
-| **WAL** | Log Tulis Depan; log tahan lama khusus tambahan yang dihapus sebelum mutasi status diterapkan. |
-| **ISR** | Replika In-Sync (Kafka); subset replika partisi yang ditangkap oleh pemimpin dalam `replica.lag.time.max.ms`. |
-| **AMQP** | Protokol Antrian Pesan Tingkat Lanjut; protokol tingkat kabel yang digunakan oleh broker seperti RabbitMQ. |
+### Arsitektur Sistem Terdistribusi dan Mekanisme Konsensus
+Mengoperasikan layanan yang andal melintasi jaringan yang tidak dapat diandalkan menuntut penguasaan primitif sistem terdistribusi fundamental:
+- **Realitas Kegagalan Sebagian (Partial Failure)**: Karakteristik utama komputasi terdistribusi di mana link jaringan menjatuhkan paket, masing-masing node membeku atau reboot, dan latensi pesan berfluktuasi secara acak sementara subsistem lain tetap memproses data.
+- **Inter-Process Remote Procedure Calls (`RPC` / `gRPC`)**: Abstraksi transport biner berkinerja tinggi yang beroperasi melalui pembingkaian HTTP/2 dengan serialisasi Protocol Buffers (`Protobuf`), menggantikan overhead teks HTTP/REST dengan skema bertipe ketat dan aliran termultipleks.
+- **Model Konsistensi (`Linearizability`, `Sequential`, `Eventual`)**: Jaminan status formal. **Linearizability** mewakili model objek tunggal terkuat: setiap operasi baca mencerminkan penulisan terbaru dalam waktu nyata seolah-olah beroperasi pada satu register atomik. **Sequential Consistency** memastikan semua node mengamati operasi dalam urutan logis yang sama. **Eventual Consistency** memberikan jaminan liveness yang lebih longgar bahwa semua replika pada akhirnya akan menyatu jika tidak ada operasi tulis baru.
+- **Mekanisme Kuorum**: Subset node tumpang tindih minimum yang diperlukan untuk menjamin konsistensi status melintasi partisi jaringan. Dalam kluster $N$ node, kuorum mayoritas ketat membutuhkan $Q = \lfloor N/2 \rfloor + 1$ anggota yang berpartisipasi.
+- **Anomali Split-Brain**: Kondisi fatal di mana partisi jaringan memisahkan node kluster menjadi kelompok-kelompok yang terputus, masing-masing secara keliru meyakini bahwa mereka memegang kepemimpinan mayoritas dan menerima penulisan yang bertentangan.
+- **Token Pembatas (Fencing Tokens)**: Penghitung epoch yang meningkat secara monoton (seperti term Raft atau ID transaksi ZooKeeper) yang dikeluarkan oleh mesin koordinasi dan divalidasi oleh lapisan penyimpanan backend untuk menolak mutasi basi dari pemimpin zombie.
+- **Write-Ahead Logging (`WAL`)**: Log disk persisten khusus penambahan (append-only) yang di-flush ke penyimpanan stabil via `fsync()` sebelum mutasi mesin status dalam memori diterapkan, memastikan pemulihan dari crash.
+- **In-Sync Replicas (`ISR`) & Protokol Pesan (`AMQP`)**: Dalam arsitektur streaming (seperti Kafka), ISR melacak subset dinamis dari replika partisi yang secara aktif mengimbangi pemimpin partisi dalam `replica.lag.time.max.ms`. Dalam broker antrean pesan (seperti RabbitMQ), Advanced Message Queuing Protocol (`AMQP`) menstandardisasi pembingkaian tingkat kabel, exchange, dan pengikatan antrean.
 
 ---
 

@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/security/j1-security-architecture-hardening.md
-  source_hash: 6c24d76e487f
+  source_hash: d8434de40484
   status: translated
 ---
 
@@ -48,22 +48,18 @@ Alternatif untuk patching reaktif ad-hoc meliputi:
 - **2000an (LSM Framework)**: Modul Keamanan Linux (LSM) memperkenalkan kerangka hook kernel (Linux 2.6) yang mengaktifkan **SELinux** (NSA/Red Hat, Type Enforcement) dan **AppArmor** (Immunix/Canonical, pengurungan berbasis jalur).
 - **2010-an–Sekarang (Zero Trust & Auth yang Didukung Perangkat Keras)**: BeyondCorp dari Google dan NIST SP 800-207 meresmikan Zero Trust. FIDO2/WebAuthn (`ed25519-sk` di OpenSSH 8.2+) dan Sertifikat SSH sementara menggantikan kunci SSH statis.
 
-### 2.2 Kosakata dan Singkatan Kanonik
-
-| Istilah / Akronim | Ekspansi | Definisi |
-| :--- | :--- | :--- |
-| **Tiga Serangkai CIA** | Kerahasiaan, Integritas, Ketersediaan | Properti keamanan inti: mencegah pengungkapan yang tidak sah, modifikasi yang tidak sah, dan penolakan akses. |
-| **ZTA** | Arsitektur Tanpa Kepercayaan | Paradigma keamanan menghilangkan kepercayaan implisit berdasarkan lokalitas jaringan; memberlakukan verifikasi berkelanjutan. |
-| **LANGKAH** | Spoofing, Gangguan, Penolakan, Keterbukaan Informasi, Penolakan Layanan, Peningkatan Hak Istimewa | Taksonomi pemodelan ancaman dikembangkan di Microsoft untuk mengkategorikan ancaman secara sistematis. |
-| **DAC** | Kontrol Akses Diskresioner | Kontrol akses tempat pemilik sumber daya menentukan izin (misalnya, bit POSIX `rwx`, ACL). |
-| **MAC** | Kontrol Akses Wajib | Kebijakan akses yang diberlakukan sistem yang tidak dapat diganti oleh pengguna/pemilik (misalnya, SELinux, AppArmor). |
-| **RBAC / ABAC** | Kontrol Akses Berbasis Peran / Berbasis Atribut | Model otorisasi yang menetapkan izin untuk peran (RBAC) atau mengevaluasi atribut dinamis subjek, sumber daya, dan lingkungan (ABAC). |
-| **PAM** | Modul Otentikasi yang Dapat Dicolokkan | Kerangka kerja perpustakaan bersama modular di Unix/Linux (`libpam`) memisahkan mekanisme otentikasi dari aplikasi. |
-| **CIS** | Pusat Keamanan Internet | Organisasi nirlaba yang menerbitkan garis dasar pengerasan berbasis konsensus (CIS Benchmarks) untuk OS dan platform cloud. |
-| **PFS** | Kerahasiaan Maju Sempurna | Properti kriptografi memastikan kompromi kunci pribadi jangka panjang tidak membahayakan kunci sesi sebelumnya (melalui ECDHE/DHE sementara). |
-| **AEAD** | Enkripsi yang Diautentikasi dengan Data Terkait | Mode sandi (misalnya, AES-GCM, ChaCha20-Poly1305) memberikan kerahasiaan dan integritas dalam satu primitif. |
-| **KMS / HSM** | Modul Layanan Manajemen Kunci / Keamanan Perangkat Keras | Sistem dan perangkat keras yang tahan terhadap kerusakan untuk menghasilkan, menyimpan, dan menggunakan kunci kriptografi tanpa mengekspos material kunci mentah. |
-| **CVSS / EPSS / KEV** | Sistem Penilaian Kerentanan Umum / Sistem Penilaian Prediksi Eksploitasi / Kerentanan Tereksploitasi yang Diketahui | Kerangka kerja untuk penilaian tingkat keparahan (CVSS), probabilitas eksploitasi (EPSS), dan pelacakan eksploitasi aktif (CISA KEV). |
+### 2.2 Arsitektur Keamanan dan Model Kontrol Akses
+Merancang sistem pertahanan yang tangguh menuntut navigasi taksonomi ancaman yang terformalkan dan mekanisme mediasi kernel:
+- **Prinsip Keamanan Inti (`CIA` Triad & Saltzer-Schroeder)**: Arsitektur keamanan modern menyeimbangkan **Kerahasiaan (Confidentiality)** (mencegah pengungkapan tidak sah), **Integritas (Integrity)** (mencegah perusakan status tidak sah), dan **Ketersediaan (Availability)** (menjamin akses yang sah). Saltzer dan Schroeder (1975) menetapkan aturan rekayasa praktis: Least Privilege, Fail-Safe Defaults, Economy of Mechanism, dan Complete Mediation.
+- **Zero Trust Architecture (`ZTA`)**: Didefinisikan oleh NIST SP 800-207. Menghapuskan model berbasis perimeter "kastil-dan-parit". Semua lalu lintas jaringan, bahkan pada subnet internal, diperlakukan sebagai bermusuhan; otentikasi, otorisasi hak istimewa paling rendah, dan enkripsi TLS end-to-end diwajibkan untuk setiap interaksi RPC dan layanan individual.
+- **Taksonomi Pemodelan Ancaman (`STRIDE`)**: Dikembangkan di Microsoft untuk mengkategorikan tujuan penyerang secara sistematis: **S**poofing identitas, **T**ampering data, **R**epudiation tindakan, **I**nformation disclosure, **D**enial of service, dan **E**levation of privilege.
+- **Discretionary vs. Mandatory Access Control (`DAC` vs. `MAC`)**: Sistem standar POSIX menggunakan DAC, di mana pemilik sumber daya menentukan izin melalui bit izin (`rwx`) atau ACL. Jika penyerang menyusupi proses daemon, mereka mewarisi semua izin pengguna tersebut. Sistem MAC (diberlakukan melalui Linux Security Modules seperti `SELinux` Type Enforcement atau profil jalur `AppArmor`) memberlakukan kebijakan seluruh sistem yang tidak dapat dilewati, bahkan oleh superuser `root`.
+- **Role-Based and Attribute-Based Access Control (`RBAC` vs. `ABAC`)**: Model otorisasi tingkat enterprise. RBAC mengelompokkan izin ke dalam peran administratif atau fungsional; ABAC secara dinamis mengevaluasi kebijakan boolean berdasarkan atribut waktu nyata dari subjek, sumber daya target, tindakan, dan lingkungan.
+- **Pluggable Authentication Modules (`PAM`)**: Kerangka kerja pustaka bersama (`libpam`) yang memisahkan logika otentikasi dari aplikasi Unix. Pipeline PAM menumpuk modul (`pam_unix`, `pam_sss`, `pam_tally2`, `pam_duo`) di seluruh antarmuka manajemen `auth`, `account`, `password`, dan `session`.
+- **Garis Dasar Konsensus (`CIS` Benchmarks)**: Spesifikasi pengerasan yang dikelola oleh Center for Internet Security yang merinci parameter sysctl kernel yang preskriptif dan dapat diaudit, penonaktifan layanan, tanda mount, dan batas izin file.
+- **Ketahanan Kriptografi (`PFS` & `AEAD`)**: Saluran aman memberlakukan **Perfect Forward Secrecy** menggunakan pertukaran kunci Diffie-Hellman ephemeral (`X25519` / `ECDHE`) sehingga rekaman riwayat tidak dapat didekripsi jika kunci privat server jangka panjang bocor. Cipher suite **Authenticated Encryption with Associated Data** (`AES-GCM`, `ChaCha20-Poly1305`) memberikan kerahasiaan dan integritas MAC anti-rusak secara simultan.
+- **Manajemen Kunci dan Root Perangkat Keras (`KMS` & `HSM`)**: Melindungi kunci privat dan materi rahasia. Key Management Services dan Hardware Security Modules yang tahan perusakan menghasilkan dan menandatangani materi kriptografi secara internal tanpa mengekspos byte kunci mentah ke RAM host atau disk.
+- **Kerangka Prioritas Kerentanan (`CVSS`, `EPSS`, `KEV`)**: Kerangka kerja triase yang menggabungkan penilaian keparahan intrinsik (`CVSS`), probabilitas eksploitasi statistik berbasis pembelajaran mesin (`EPSS`), dan katalog kerentanan dunia nyata yang dieksploitasi secara aktif milik CISA (`KEV`).
 
 ---
 

@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/storage-databases/i1-enterprise-storage.md
-  source_hash: 1a75498ba2bb
+  source_hash: 9b9a6dc79654
   status: translated
 ---
 
@@ -29,20 +29,16 @@ Penyimpanan perusahaan mengatasinya melalui abstraksi berlapis: **penyimpanan bl
 
 ## 2. Sejarah dan Terminologi
 
-| Istilah / Akronim | Ekspansi | Asal & Arti |
-| :--- | :--- | :--- |
-| **SERANGAN** | Array Disk Independen (awalnya Murah) yang Berlebihan | Didefinisikan oleh Patterson, Gibson, dan Katz (1988) di UC Berkeley untuk menggabungkan drive kecil untuk kapasitas, kecepatan, dan toleransi kesalahan. |
-| **LVM2** | Manajer Volume Logis 2 | Dibangun di Linux Device Mapper (`dm`) di kernel 2.6, memisahkan luasan fisik dari perangkat blok logis. |
-| **ekst4** | Sistem File Diperluas Keempat | Penerus ext2/ext3 (2008); memperkenalkan luasan, alokasi tertunda, dan pengalamatan blok 64-bit. |
-| **XFS** | Sistem File yang Diperluas | Dibuat oleh Silicon Graphics (SGI) untuk IRIX (1993), porting ke Linux (2001); Sistem file 64-bit yang diindeks B+tree dan konkurensi tinggi. |
-| **ZFS** | Sistem File Zettabyte | Dibuat di Sun Microsystems (2001–2005); manajer volume terpadu + sistem file transaksional Copy-on-Write (CoW). |
-| **BUSUR** | Cache Penggantian Adaptif | ZFS melakukan penyetelan mandiri penyeimbangan cache RAM (MRU) dan frekuensi (MFU) tanpa buffering ganda cache halaman OS. |
-| **NFS** | Sistem File Jaringan | Dikembangkan oleh Sun Microsystems (1984); RPC stateless (v3) berevolusi menjadi protokol TCP operasi gabungan (v4.x). |
-| **UKM / CIFS** | Blok Pesan Server / Sistem File Internet Umum | Berasal dari IBM (1983), diperluas oleh Microsoft; protokol berbagi file/cetak stateful yang diterapkan di Linux oleh Samba. |
-| **iSCSI** | Antarmuka Sistem Komputer Kecil Internet | Merangkum CDB SCSI (Blok Deskriptor Perintah) di dalam bingkai TCP/IP (RFC 3720 / RFC 7143). |
-| **IQN** | Nama Berkualitas iSCSI | Pengidentifikasi unik global: `iqn.YYYY-MM.reversed.domain:optional-identifier`. |
-| **IOPS** | Operasi Input/Output Per Detik | Tingkat permintaan baca/tulis terpisah yang diselesaikan per detik; didominasi oleh latensi pencarian/flash dan kedalaman antrian. |
-| **Tulis Lubang** | Desinkronisasi Paritas RAID-5/6 | Jendela korupsi ketika terjadi kehilangan daya antara menulis strip data dan memperbarui strip paritasnya. |
+## 2. Arsitektur Penyimpanan dan Mekanisme Rekayasa
+Penyimpanan kelas enterprise mendamaikan realitas kegagalan perangkat keras fisik dengan jaminan konsistensi logis di berbagai paradigma arsitektur yang berbeda:
+- **Redundant Array of Independent Disks (`RAID`)**: Dirumuskan oleh Patterson, Gibson, dan Katz (1988) di UC Berkeley. Mekanisme perangkat keras atau perangkat lunak (`mdadm`) mendistribusikan striping data dan perhitungan paritas ke beberapa disk fisik untuk melindungi dari kegagalan drive dan melipatgandakan throughput IO agregat.
+- **Logical Volume Manager (`LVM2`)**: Dibangun di atas subsistem Device Mapper kernel Linux (`dm-mod`). LVM2 memisahkan geometri sistem file dari perangkat blok fisik yang mendasarinya dengan menggabungkan Physical Volume (`PV`) ke dalam Volume Group (`VG`), yang kemudian membagi Logical Volume (`LV`) yang fleksibel dan dapat diubah ukurannya via alokasi Physical Extent (`PE`).
+- **Arsitektur Sistem File Modern (`ext4` & `XFS`)**: Sistem file standar ber-jurnal di Linux. `ext4` menyediakan alokasi blok berbasis extent, alokasi tertunda (`delalloc`), dan kompatibilitas mundur dengan `ext3`. `XFS` milik SGI mengatur ruang dan metadata menggunakan $B^+$-tree konkuren dan grup alokasi (`AG`), yang dirancang untuk file-file berukuran masif dan operasi I/O multi-core paralel.
+- **Penyimpanan Copy-on-Write (`ZFS` / OpenZFS)**: Berasal dari Sun Microsystems. ZFS menyatukan pengelola volume dengan sistem file transaksional 128-bit. ZFS melenyapkan fenomena klasik "write hole" pada RAID dengan tidak pernah menimpa blok data di tempat (in-place overwrite), memverifikasi integritas data via checksum kriptografi Merkle tree, dan memperbaiki bit rot yang rusak secara otomatis saat proses scrub pool.
+- **Adaptive Replacement Cache (`ARC`)**: Subsistem manajemen memori mandiri ZFS yang secara dinamis menyeimbangkan cache halaman Most Recently Used (`MRU`) dan Most Frequently Used (`MFU`), diperkuat oleh cache baca flash sekunder (`L2ARC`) dan synchronous intent log (`ZIL` / `SLOG`).
+- **Protokol Network Attached Storage (`NFS` & `SMB`)**: Protokol sistem file terdistribusi. `NFS` berevolusi dari sesi UDP/RPC stateless (`NFSv3`) menjadi sesi TCP stateful dengan operasi majemuk (`NFSv4.x`) yang terintegrasi dengan keamanan Kerberos. `SMB` (Server Message Block / CIFS, diimplementasikan di Linux oleh Samba) menangani semantik ACL Windows/POSIX lintas-platform, penguncian file, dan integrasi direktori.
+- **Protokol Block Fabric (`iSCSI` & `IQN`)**: Protokol enkapsulasi penyimpanan SAN (`RFC 3720`, `RFC 7143`) yang mentransportasikan SCSI Command Descriptor Blocks (`CDB`) mentah melintasi jaringan TCP/IP standar. Endpoint dan target penyimpanan diidentifikasi secara global menggunakan struktur iSCSI Qualified Name (`IQN`: `iqn.YYYY-MM.reversed.domain:identifier`).
+- **Dinamika Kinerja (`IOPS` & Kedalaman Antrean)**: Input/Output Operations Per Second mengukur tingkat penyelesaian transaksi diskrit. Pada skala besar, latensi penyimpanan dikendalikan oleh waktu pencarian fisik (seek time), keausan sel flash, saturasi bus, dan kedalaman antrean perintah konkuren pada penjadwal I/O kernel.
 
 ---
 

@@ -27,16 +27,14 @@ Without structured performance and reliability engineering:
 - **2010–2016:** Brendan Gregg popularized the **USE Method** and **Flame Graphs** (`perf` + stack collapsing); Linux kernel **eBPF** (extended Berkeley Packet Filter, Linux 3.18+) transformed safe, dynamic kernel tracing, culminating in `bpftrace` (2018).
 - **2015–Present:** Tom Wilkie introduced the **RED Method** for microservices; Netflix's Chaos Monkey evolved into formal **Chaos Engineering** and **Game Days**.
 
-### Canonical Vocabulary
-- **USE Method:** *Utilization, Saturation, Errors*—a checklist applied to every **hardware/OS resource** (CPU, RAM, disk, NIC).
-- **RED Method:** *Rate, Errors, Duration*—a checklist applied to every **request-driven service**.
-- **SLI (Service Level Indicator):** A quantitative measure of service behavior (e.g., ratio of HTTP 2xx responses to total valid requests).
-- **SLO (Service Level Objective):** The target reliability threshold for an SLI over a rolling window (e.g., `99.9%` over 30 days).
-- **SLA (Service Level Agreement):** A legal/commercial contract with financial penalties if an SLO (typically looser than the internal SLO) is breached.
-- **Error Budget:** $1 - \text{SLO}$ (e.g., $0.1\%$ of 30 days $\approx 43.2\text{ minutes}$ of allowable unavailability).
-- **RTO (Recovery Time Objective):** Maximum tolerable duration of an outage before service recovery completes.
-- **RPO (Recovery Point Objective):** Maximum tolerable data loss measured in time (e.g., 5 minutes of transactions).
-- **Split-Brain:** A failure state where two partitioned nodes both believe they are the sole primary/active writer, causing divergent data corruption.
+### SRE Principles and System Diagnostics Mechanics
+Engineering resilient production operations balances rigorous performance profiling with quantitative reliability contracts:
+- **Resource Profiling (`USE` Method)**: Brendan Gregg's methodology evaluating physical and kernel subsystems. For every resource (CPU, memory, disk, network), engineers inspect **Utilization** (percent of time busy), **Saturation** (queue backlog or throttled work), and **Errors** (hardware failures or driver drops).
+- **Service Request Profiling (`RED` Method)**: Tom Wilkie's request-driven architecture framework evaluating service endpoints by **Rate** (requests processed per second), **Errors** (failed transactions per second), and **Duration** (latency distribution and percentiles).
+- **Reliability Framework (`SLI`, `SLO`, `SLA`)**: Quantitative measurement of service dependability. A **Service Level Indicator** measures real-time performance (e.g., ratio of successful HTTP responses). A **Service Level Objective** establishes the target reliability contract over a sliding window (`99.9%` over 30 days). A **Service Level Agreement** is the business contract defining financial liabilities if external terms are breached.
+- **Error Budget Management**: The calculated reliability margin defined by $1 - \text{SLO}$ (e.g., $0.1\%$ over 30 days $\approx 43.2\text{ minutes}$ of tolerable disruption). Error budgets govern development velocity: when exhausted, feature deployments halt in favor of reliability engineering.
+- **Disaster Bounds (`RTO` & `RPO`)**: The operational recovery boundaries. **Recovery Time Objective** dictates the maximum duration a service may remain unavailable during an incident; **Recovery Point Objective** specifies the maximum tolerable data loss window measured backwards in time.
+- **Split-Brain Anomaly**: A catastrophic distributed state failure occurring when network partitions sever communication between cluster peers. If multiple nodes simultaneously assume primary write authority without quorum verification, divergent mutations irreparably corrupt shared data.
 
 ---
 

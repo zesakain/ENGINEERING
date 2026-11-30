@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/virtualization/h3-kubernetes-foundations.md
-  source_hash: d28bb74ead31
+  source_hash: b34291128641
   status: translated
 ---
 
@@ -44,12 +44,13 @@ Menjalankan beberapa container pada satu host dengan `podman` atau `docker` sang
 - **2014 — Kubernetes Open-Sourced**: Google merilis Kubernetes (bahasa Yunani untuk *juru mudi*) di Go, yang kemudian didonasikan ke **Cloud Native Computing Foundation (CNCF)** pada tahun 2015.
 - **2016–sekarang — Standardisasi (CRI, CNI, CSI)**: Kubernetes memisahkan diri dari Docker (`dockershim` dihapus di v1.24) demi mendukung antarmuka gRPC/plugin terbuka: **CRI** (Container Runtime Interface), **CNI** (Container Network Interface), dan **CSI** (Container Storage Interface).
 
-### 2.2 Kosakata Kanonik
-- **Pod**: Unit terkecil yang dapat di-deploy di Kubernetes—satu atau lebih container yang digabungkan secara erat dan berbagi namespace jaringan (IP/port), namespace IPC, dan volume opsional.
-- **Control Plane**: Komponen utama (`kube-apiserver`, `etcd`, `kube-scheduler`, `kube-controller-manager`) yang mengelola status cluster.
-- **Node Pekerja**: Menghitung host yang menjalankan `kubelet`, `kube-proxy`, dan waktu proses CRI (`containerd` atau `CRI-O`).
-- **Loop Pengontrol / Rekonsiliasi**: Proses asinkron yang mengamati objek API dan bertindak untuk mencocokkan `status` (aktual) dengan `spec` (diinginkan).
-- **Label & Selector**: Pasangan metadata nilai kunci (`app=web, tier=frontend`) digunakan untuk memasangkan Layanan, Deployment, dan Kebijakan Jaringan ke Pod.
+### 2.2 Topologi Kluster dan Mekanisme Kontrol
+Kubernetes mengabstraksikan armada infrastruktur menjadi bidang kontrol berbasis API dan node pekerja terdistribusi:
+- **Pod**: Unit penerapan atomik di Kubernetes. Pod merangkum satu atau beberapa kontainer aplikasi yang digabungkan secara erat yang berbagi satu namespace jaringan (berbagi alamat IP dan ruang port yang sama), namespace IPC bersama, dan pemasangan volume.
+- **Arsitektur Control Plane**: Tingkat koordinasi otoritatif yang terdiri dari `kube-apiserver` (gerbang REST API pusat), `etcd` (penyimpanan data Raft terdistribusi yang konsisten kuat), `kube-scheduler` (mencocokkan pod yang belum terikat ke node pekerja yang memenuhi syarat), dan `kube-controller-manager` (menjalankan loop rekonsiliasi inti).
+- **Infrastruktur Node Pekerja (Worker Node)**: Host eksekusi fisik atau virtual yang menjalankan agen node `kubelet` (berkomunikasi dengan control plane dan memerintahkan runtime CRI seperti `containerd` atau `CRI-O`), dan `kube-proxy` (memprogram aturan perutean iptables atau IPVS lokal untuk Layanan).
+- **Loop Pengontrol Rekonsiliasi**: Mekanisme kontrol asinkron yang beroperasi berdasarkan prinsip yang dipicu tingkat (level-triggered). Pengontrol terus mengamati status kluster melalui server API dan mengeksekusi tindakan korektif hingga `status` yang diamati cocok dengan `spec` yang dideklarasikan.
+- **Label dan Selector**: Pasangan metadata kunci-nilai arbitrer yang dilampirkan ke objek (`app=web, tier=frontend`) yang menyediakan pengelompokan dinamis tanpa keterikatan erat untuk Layanan, Deployment, dan NetworkPolicy tanpa referensi jaringan hardcoded.
 
 ---
 

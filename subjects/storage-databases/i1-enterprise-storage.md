@@ -22,20 +22,16 @@ Enterprise storage addresses these via layered abstractions: **block storage** (
 
 ## 2. History and Terminology
 
-| Term / Acronym | Expansion | Origin & Meaning |
-| :--- | :--- | :--- |
-| **RAID** | Redundant Array of Independent (originally Inexpensive) Disks | Defined by Patterson, Gibson, and Katz (1988) at UC Berkeley to combine small drives for capacity, speed, and fault tolerance. |
-| **LVM2** | Logical Volume Manager 2 | Built on Linux Device Mapper (`dm`) in kernel 2.6, decoupling physical extents from logical block devices. |
-| **ext4** | Fourth Extended Filesystem | Successor to ext2/ext3 (2008); introduced extents, delayed allocation, and 64-bit block addressing. |
-| **XFS** | eXtended File System | Created by Silicon Graphics (SGI) for IRIX (1993), ported to Linux (2001); B+tree-indexed, high-concurrency 64-bit filesystem. |
-| **ZFS** | Zettabyte File System | Created at Sun Microsystems (2001–2005); unified volume manager + Copy-on-Write (CoW) transactional filesystem. |
-| **ARC** | Adaptive Replacement Cache | ZFS's self-tuning RAM cache balancing recency (MRU) and frequency (MFU) without OS page-cache double-buffering. |
-| **NFS** | Network File System | Developed by Sun Microsystems (1984); stateless RPC (v3) evolved into stateful, compound-op TCP protocol (v4.x). |
-| **SMB / CIFS** | Server Message Block / Common Internet File System | Originated at IBM (1983), extended by Microsoft; stateful file/print sharing protocol implemented on Linux by Samba. |
-| **iSCSI** | Internet Small Computer System Interface | Encapsulates SCSI CDBs (Command Descriptor Blocks) inside TCP/IP frames (RFC 3720 / RFC 7143). |
-| **IQN** | iSCSI Qualified Name | Globally unique identifier: `iqn.YYYY-MM.reversed.domain:optional-identifier`. |
-| **IOPS** | Input/Output Operations Per Second | Rate of discrete read/write requests completed per second; dominated by seek/flash latency and queue depth. |
-| **Write Hole** | RAID-5/6 Parity Desynchronization | Corruption window when a power loss occurs between writing a data stripe and updating its parity stripe. |
+## 2. Storage Architecture and Engineering Mechanisms
+Enterprise storage reconciles physical failure realities with logical consistency guarantees across distinct architectural paradigms:
+- **Redundant Array of Independent Disks (`RAID`)**: Formulated by Patterson, Gibson, and Katz (1988) at UC Berkeley. Hardware or software mechanisms (`mdadm`) distribute data stripes and parity calculations across multiple physical drives to protect against disk loss and increase aggregate IO throughput.
+- **Logical Volume Manager (`LVM2`)**: Built upon the Linux kernel Device Mapper (`dm-mod`) subsystem. It decouples filesystem geometry from underlying block hardware by aggregating Physical Volumes (`PV`) into Volume Groups (`VG`), which carve out resizeable Logical Volumes (`LV`) via flexible Physical Extent (`PE`) allocation.
+- **Modern Filesystem Architectures (`ext4` & `XFS`)**: Standard Linux journaled filesystems. `ext4` provides extent-based block allocation, delayed allocation (`delalloc`), and backward compatibility with `ext3`. SGI's `XFS` organizes space and metadata using concurrent $B^+$-trees and allocation groups (`AG`), designed for massive files and parallel multi-core I/O.
+- **Copy-on-Write Storage (`ZFS` / OpenZFS)**: Originating at Sun Microsystems. ZFS fuses volume management with a transactional 128-bit filesystem. It eliminates the traditional RAID "write hole" by never overwriting data blocks in-place, verifying data integrity via Merkle tree cryptographic checksums, and auto-repairing silent bit corruption during pool scrubs.
+- **Adaptive Replacement Cache (`ARC`)**: ZFS's self-tuning memory management subsystem that dynamically balances Most Recently Used (`MRU`) and Most Frequently Used (`MFU`) page caches, augmented by secondary flash read caches (`L2ARC`) and synchronous intent logs (`ZIL` / `SLOG`).
+- **Network Attached Storage Protocols (`NFS` & `SMB`)**: Distributed filesystem protocols. `NFS` evolved from stateless UDP/RPC (`NFSv3`) to stateful, compound-operation TCP sessions (`NFSv4.x`) with integrated Kerberos security. `SMB` (Server Message Block / CIFS, implemented on Linux by Samba) handles cross-platform Windows/POSIX ACL semantics, file locking, and directory integration.
+- **Block Fabric Protocols (`iSCSI` & `IQN`)**: SAN storage encapsulation protocols (`RFC 3720`, `RFC 7143`) that transport raw SCSI Command Descriptor Blocks (`CDB`) across standard TCP/IP networks. Storage endpoints and targets are globally identified using structured iSCSI Qualified Names (`IQN`: `iqn.YYYY-MM.reversed.domain:identifier`).
+- **Performance Dynamics (`IOPS` & Queue Depth)**: Input/Output Operations Per Second measures discrete transaction completion rates. At scale, storage latency is governed by physical seek times, flash cell wear, bus saturation, and the kernel I/O scheduler's depth of concurrent command queuing.
 
 ---
 

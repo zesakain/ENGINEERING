@@ -45,14 +45,15 @@ Modern cloud-native stacks converged on three specialized telemetry pipelines:
 - **2018:** **Grafana Loki** introduced "Prometheus for logs"—indexing only stream metadata labels rather than full-text log bodies, slashing storage and RAM costs by an order of magnitude.
 - **2019:** OpenTracing and OpenCensus merged into **OpenTelemetry (OTel)** under the CNCF to standardize vendor-neutral generation and context propagation for metrics, logs, and traces.
 
-### Canonical Vocabulary
-- **Telemetry:** Automated generation, collection, and transmission of system measurements (`metrics`, `logs`, `traces`).
-- **Time Series:** A stream of `(timestamp_ms, float64_value)` samples uniquely identified by a metric name and an unordered set of `key=value` **labels** (e.g., `http_requests_total{method="GET",status="500"}`).
-- **Cardinality:** The total number of unique time series in a TSDB (unique combinations of metric name + label values). High-cardinality labels (`user_id`, `request_id`, unbounded URL paths) cause memory exhaustion in TSDB inverted indexes.
-- **Exposition Format:** Text-based (or OpenMetrics/protobuf) HTTP payload exposed on `/metrics` for Prometheus scraping.
-- **Exporter:** A sidecar or standalone daemon that translates non-Prometheus telemetry (kernel `/proc`, MySQL `SHOW GLOBAL STATUS`, ICMP probes) into the Prometheus exposition format.
-- **Alert Fatigue:** Operator desensitization caused by high-noise, non-actionable, or redundant pages—leading engineers to ignore real outages.
-- **Burn Rate:** The speed at which an error budget is consumed relative to the SLO window. A burn rate of `1.0` consumes 100% of the error budget in exactly the SLO window (e.g., 30 days).
+### Observability Architecture and Telemetry Primitives
+Engineering reliable distributed architectures requires understanding how modern telemetry pipelines process system states:
+- **Telemetry Streams**: The automated generation, collection, and aggregation of system health indicators across three core modalities: numeric aggregates (`metrics`), discrete contextual event records (`logs`), and causal execution graphs across distributed services (`traces`).
+- **Time Series Data Architecture**: An ordered stream of `(timestamp_ms, float64_value)` sample pairs. In Prometheus, each individual time series is uniquely identified by an immutable composite key consisting of the metric name and an unordered set of key-value dimensions (`http_requests_total{method="GET",status="500"}`).
+- **Series Cardinality and Index Explosion**: Cardinality represents the total count of unique active time series held within a Time Series Database (`TSDB`). Adding high-entropy dimensions (such as `user_id`, raw IP addresses, or unbounded URL parameters) triggers an exponential explosion in inverted memory indexes, resulting in catastrophic out-of-memory crashes.
+- **Exposition Format and Pull Scraping**: Standardized HTTP payloads (such as OpenMetrics text format) exposed on an application's `/metrics` endpoint. Prometheus pulls these metrics via regular HTTP `GET` scrapes, controlling collection frequency centrally rather than burdening backends with push storms.
+- **Telemetry Exporters**: Purpose-built translation daemons or sidecars (such as `node_exporter`, `blackbox_exporter`, or `mysqld_exporter`) that query underlying OS interfaces (`/proc`, `/sys`) or proprietary system state tables and expose them in the standard Prometheus scraping format.
+- **Alert Fatigue Prevention**: Operational degradation occurring when on-call engineers are bombarded by non-actionable, flapping, or noisy alerts. Resilient monitoring shifts focus from symptom-level thresholds to user-impacting Service Level Objectives.
+- **Error Budget Burn Rate**: The mathematical consumption velocity of an error budget relative to a defined SLO sliding window. A burn rate of `1.0` depletes exactly 100% of the allocated error budget over the compliance window (e.g., 30 days), enabling multi-window multi-burn-rate alerting algorithms.
 
 ---
 

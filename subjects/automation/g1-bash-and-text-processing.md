@@ -57,16 +57,15 @@ Choosing the right automation tool is an architectural decision, not a matter of
 - **Word splitting and pathname expansion (globbing)**: Unquoted expansions undergo `IFS` splitting and filename globbing—a historical interactive convenience that is the #1 source of scripting bugs.
 - **Process-centric execution**: External commands spawn child processes via `fork()` + `execve()`, communicating via exit status (8-bit unsigned integer) and byte streams (FDs 0, 1, 2).
 
-### Canonical Vocabulary
-| Term | Definition |
-| :--- | :--- |
-| **Builtin** | A command implemented inside the `bash` binary itself (`cd`, `echo`, `printf`, `read`, `export`, `trap`, `set`)—executes without `fork()`/`execve()`. |
-| **Subshell** | A child shell process created via `(...)`, pipelines (`a | b`), or command substitution (`$(...)`) with a copy of the parent's environment; variable changes inside do not propagate back. |
-| **Exit Status** | An 8-bit integer (`0`–`255`) returned by a command via `exit(status)` / `waitpid()`. `0` means success; non-zero means failure. |
-| **Signal** | Asynchronous kernel notification delivered to a process (`SIGINT`, `SIGTERM`, `SIGHUP`, `SIGPIPE`, `SIGCHLD`). |
-| **BRE / ERE / PCRE** | Basic Regular Expressions (POSIX), Extended Regular Expressions (POSIX), and Perl-Compatible Regular Expressions (`libpcre2`). |
-| **IFS** | *Internal Field Separator* (`$' \t\n'` by default), governing how unquoted expansions and `read` split words. |
-| **FD (File Descriptor)** | Per-process kernel integer handle to an open file/pipe/socket (`0` = `stdin`, `1` = `stdout`, `2` = `stderr`). |
+### Shell Mechanics and Execution Primitives
+Understanding shell automation requires mastering how bash manipulates processes, memory, and streams at the OS boundary:
+- **Builtin vs. External Command**: Commands like `cd`, `echo`, `printf`, `read`, `export`, `trap`, and `set` execute directly within the shell's memory without calling `fork()` or `execve()`. Running an external binary requires creating a child process and replacing its address space.
+- **Subshell Execution**: Created explicitly via `(...)`, implicitly in pipelines (`cmd1 | cmd2`), or during command substitution (`$(...)`). A subshell inherits a copy of the parent's environment, but any variable modifications, directory changes, or file descriptor manipulations inside the subshell vanish upon its termination.
+- **Exit Status Protocol**: Every completed process returns an 8-bit integer (`0`–`255`) via `exit(status)` collected by `waitpid()`. In Unix shell convention, `0` represents success, while any non-zero value indicates an error condition.
+- **Kernel Signals**: Asynchronous OS notifications delivered to processes (`SIGINT`, `SIGTERM`, `SIGHUP`, `SIGPIPE`, `SIGCHLD`). Robust scripts use `trap` handlers to catch these signals and clean up temporary files or lockfiles safely.
+- **Regular Expression Engines (`BRE` / `ERE` / `PCRE`)**: Text filters rely on distinct matching engines. Basic Regular Expressions (POSIX standard) treat meta-characters literally unless escaped; Extended Regular Expressions enable `+`, `?`, and `|` natively; Perl-Compatible Regular Expressions (`libpcre2` used by `grep -P`) provide lookahead assertions and non-greedy matching.
+- **Internal Field Separator (`IFS`)**: A shell variable (defaulting to space, tab, and newline: `$' \t\n'`) that dictates how unquoted parameter expansions and the `read` builtin split byte streams into discrete words.
+- **File Descriptors (`FD`)**: Integer handles managed by the kernel per process table (`0` for `stdin`, `1` for `stdout`, `2` for `stderr`). Shell redirection alters these descriptors via `dup2()` before executing target commands.
 
 ---
 

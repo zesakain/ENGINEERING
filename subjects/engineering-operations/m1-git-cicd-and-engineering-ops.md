@@ -41,25 +41,17 @@ Without disciplined version control, CI/CD, and operational documentation, infra
 - **CI/CD (2000s–2020s)**: Evolved from CruiseControl and Jenkins (imperative, GUI-configured build servers) to **Pipeline-as-Code** (`.gitlab-ci.yml`, `.github/workflows/*.yml`), ephemeral container-based runners, OIDC workload identity, and **GitOps** (coined by Weaveworks in 2017).
 - **Engineering Operations**: Borrowed **ADRs** (popularized by Michael Nygard in 2011), **Blameless Postmortems** (adapted from aviation/healthcare human-factors engineering and Google SRE), and **NetBox/YAML IPAM** to replace static spreadsheets and stale Visio diagrams.
 
-### 2.2 Canonical Vocabulary
-| Term | Definition |
-| :--- | :--- |
-| **Object Store** | Git's content-addressable key-value database under `.git/objects/`, keyed by SHA-1 (or SHA-256) digest. |
-| **Blob** | Immutable Git object storing raw file contents without filename or permissions. |
-| **Tree** | Git object mapping filenames, file modes, and child blob/tree OIDs (analogous to a directory). |
-| **Commit** | Git object pointing to a root tree OID, zero or more parent commit OIDs, author/committer metadata, and message. |
-| **OID** | Object Identifier—the 40-hex-char SHA-1 (or 64-hex-char SHA-256) hash of a Git object. |
-| **Ref** | A human-readable pointer (e.g., `refs/heads/main`) containing a 40/64-char OID. |
-| **HEAD** | Symbolic reference (usually `ref: refs/heads/main`) identifying the currently checked-out branch or commit. |
-| **Index (Staging Area)** | Binary cache file (`.git/index`) holding the proposed next root tree state and `stat()` metadata. |
-| **DAG** | Directed Acyclic Graph formed by commits pointing backward to their parent commits. |
-| **CI (Continuous Integration)** | Automated building, linting, testing, and security scanning on every commit/PR. |
-| **CD (Continuous Delivery / Deployment)** | Automated packaging and promotion of verified artifacts to staging/production environments. |
-| **GitOps** | Operational model where Git is the single source of truth and a reconciliation agent converges live state to match Git. |
-| **IPAM** | IP Address Management—authoritative tracking of IP prefixes, subnets, VLANs, VRFs, and assignments. |
-| **ADR** | Architecture Decision Record—short, immutable document capturing a significant technical decision, its context, and consequences. |
-| **Runbook** | Step-by-step operational procedure for routine maintenance, failover, or incident mitigation. |
-| **Blameless Postmortem** | Structured incident review focused on systemic causes and safeguards rather than individual fault. |
+### 2.2 Version Control, Pipeline Architecture, and Operational Disciplines
+Modern systems engineering operationalizes infrastructure, code, and documentation through deterministic version control and automated reconciliation:
+- **Content-Addressable Object Database**: Git's internal storage layer located in `.git/objects/`. Objects are cryptographically hashed and indexed by their SHA-1 or SHA-256 digest (`OID`), making repository history tamper-proof and immutable.
+- **Git Object Primitives (`Blob`, `Tree`, `Commit`)**: The three fundamental structural objects. A **Blob** stores raw unformatted file bytes without metadata. A **Tree** maps filenames, UNIX execution modes, and child blob/tree OIDs (representing directories). A **Commit** encapsulates a root tree pointer, parent commit links, author metadata, and cryptographic signatures.
+- **References and Symbolic Pointers (`Ref` & `HEAD`)**: Mutable human-readable pointers (`refs/heads/main`) holding a specific 40 or 64 character object hash. `HEAD` is a symbolic reference indicating the currently active branch or detached commit state.
+- **Staging Index (`.git/index`)**: A critical binary cache holding the proposed next tree state alongside file `stat()` metadata, decoupling working directory edits from commit generation.
+- **Directed Acyclic Graph (`DAG`)**: The mathematical structure of Git history formed by commits referencing their immediate parents backwards in time, facilitating rapid branch isolation and three-way merging.
+- **Continuous Integration & Delivery (`CI` / `CD`)**: Automated delivery pipelines. CI validates every code push via compilation, static linting, unit testing, and vulnerability auditing. CD packages verified artifacts and orchestrates staged promotions to target environments.
+- **Reconciled Infrastructure as Code (`GitOps`)**: An operational model wherein Git serves as the single source of truth for declared system state. In-cluster reconciliation controllers continuously audit live infrastructure and converge discrepancies back to the Git baseline.
+- **IP Address Management (`IPAM`) & Architecture Records (`ADR`)**: Operational sources of truth. Modern teams maintain network topology and subnet allocation programmatically via NetBox or structured YAML definitions, while Architecture Decision Records document significant technical milestones, trade-offs, and operational decisions in immutable, versioned markdown files.
+- **Runbooks & Blameless Postmortems**: Operational procedures for maintenance or failovers, complemented by structured incident reviews analyzing systemic safeguards rather than individual operator fault.
 
 ---
 

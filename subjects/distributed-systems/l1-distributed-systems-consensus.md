@@ -47,20 +47,16 @@ Once state or execution spans more than one physical machine, **shared memory di
 - **2007–2011 — Dynamo, ZooKeeper, Kafka:** Amazon's Dynamo popularized leaderless quorums and eventual consistency; Yahoo! ZooKeeper (ZAB) brought consensus-backed coordination to open source; LinkedIn's Kafka reframed messaging as a distributed, persistent commit log.
 - **2014 — Raft:** Diego Ongaro and John Ousterhout published Raft as an understandable, decomposable alternative to Multi-Paxos, now powering `etcd`, Consul, CockroachDB, and TiKV.
 
-### Canonical Vocabulary & Abbreviations
-| Term | Definition |
-| :--- | :--- |
-| **Partial Failure** | A failure mode where a subset of nodes or network links fail while others continue operating. |
-| **RPC / gRPC** | Remote Procedure Call; gRPC is a high-performance RPC framework using HTTP/2 transport and Protocol Buffers (Protobuf) serialization. |
-| **Linearizability** | Strongest single-object consistency model: every operation appears to take effect atomically at a single point in real time between its invocation and response. |
-| **Sequential Consistency** | All processes observe all operations in the same total order, and each process's operations appear in program order (without requiring real-time ordering). |
-| **Eventual Consistency** | A liveness guarantee that, if no new updates occur, all replicas will eventually converge to the same state. |
-| **Quorum** | A minimum subset of nodes required to agree on an operation; for majority quorum in $N$ nodes, $Q = \lfloor N/2 \rfloor + 1$. |
-| **Split-Brain** | A failure state where a network partition causes two disjoint subsets of nodes to each believe they hold exclusive leadership, risking divergent writes. |
-| **Fencing Token** | A monotonically increasing number (e.g., Raft term/index) issued by a lock service and checked by the storage layer to reject stale writes from zombie leaders. |
-| **WAL** | Write-Ahead Log; an append-only durable log flushed before state mutations are applied. |
-| **ISR** | In-Sync Replicas (Kafka); the subset of partition replicas that are caught up with the leader within `replica.lag.time.max.ms`. |
-| **AMQP** | Advanced Message Queuing Protocol; wire-level protocol used by brokers such as RabbitMQ. |
+### Distributed Systems Architecture and Consensus Mechanics
+Operating dependable services across unreliable networks requires navigating fundamental distributed systems primitives:
+- **Partial Failure Reality**: The defining characteristic of distributed computing where network links drop packets, individual nodes freeze or restart, and message latencies fluctuate arbitrarily while other subsystems continue processing.
+- **Inter-Process Remote Procedure Calls (`RPC` / `gRPC`)**: High-performance binary transport abstractions operating over HTTP/2 framing with Protocol Buffers (`Protobuf`) serialization, replacing text HTTP/REST overhead with strongly typed schemas and multiplexed streams.
+- **Consistency Models (`Linearizability`, `Sequential`, `Eventual`)**: Formal state guarantees. **Linearizability** represents the strongest single-object model: every read reflects the latest write in wall-clock time as if operating on a single atomic register. **Sequential Consistency** ensures all nodes observe operations in the same logical order. **Eventual Consistency** provides a weaker liveness guarantee that all replicas will eventually converge if no new writes occur.
+- **Quorum Mechanics**: The minimum overlapping subset of nodes required to guarantee state consistency across network partitions. In a cluster of $N$ nodes, a strict majority quorum requires $Q = \lfloor N/2 \rfloor + 1$ participating members.
+- **Split-Brain Anomaly**: A catastrophic condition where a network partition isolates cluster nodes into disconnected subgroups, each falsely believing it holds majority leadership and accepting conflicting writes.
+- **Fencing Tokens**: Monotonically increasing epoch counters (such as Raft terms or ZooKeeper transaction IDs) issued by coordination engines and validated by backend storage layers to reject stale mutations from zombie leaders.
+- **Write-Ahead Logging (`WAL`)**: An append-only persistent disk log flushed to stable storage via `fsync()` before any in-memory state machine mutation is applied, ensuring crash recovery.
+- **In-Sync Replicas (`ISR`) & Messaging Protocols (`AMQP`)**: In streaming architectures (like Kafka), the ISR tracks the dynamic subset of partition replicas actively keeping up with the partition leader within `replica.lag.time.max.ms`. In message queue brokers (such as RabbitMQ), the Advanced Message Queuing Protocol (`AMQP`) standardizes wire-level framing, exchanges, and queue bindings.
 
 ---
 

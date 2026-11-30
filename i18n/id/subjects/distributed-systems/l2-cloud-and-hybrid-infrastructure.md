@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/distributed-systems/l2-cloud-and-hybrid-infrastructure.md
-  source_hash: a0681c6736d7
+  source_hash: 79c59e2e381f
   status: translated
 ---
 
@@ -37,20 +37,18 @@ Pusat data multi-penyewa tidak dapat memberikan akses siaran L2 mentah kepada pe
 - **2010–2015 — SDN Overlay & Cloud IAM:** Penyedia mengganti peralatan L2/L3 perangkat keras dengan pengontrol SDN khusus (misalnya, AWS Nitro/Hyperplane, Google Andromeda, Azure VFP) dan IAM JSON/RBAC yang terperinci dengan kredensial STS sementara.
 - **2016–Sekarang — Transit Hubs, Anycast & FinOps:** Transit Gateway menggantikan $O(N^2)$ peering mesh VPC; penyedia cloud menerapkan jaringan edge Anycast global (CloudFront, Cloudflare, GCP Global LB); **FinOps** muncul sebagai suatu disiplin ilmu karena variabel cloud egress dan kapasitas idle melampaui belanja modal perangkat keras.
 
-### Kosakata & Singkatan Kanonik
-| Istilah | Definisi |
-| :--- | :--- |
-| **IaaS / PaaS / SaaS** | Infrastruktur / Platform / Perangkat Lunak sebagai Layanan—mewakili pergeseran batasan tanggung jawab operasional antara pelanggan dan penyedia. |
-| **VPC / VNet** | Virtual Private Cloud (AWS/GCP) / Jaringan Virtual (Azure); domain jaringan L3 yang ditentukan perangkat lunak terisolasi. |
-| **AZ (Zona Ketersediaan)** | Satu atau lebih pusat data yang terpisah secara fisik dalam suatu Wilayah dengan daya, pendingin, dan jaringan independen, dihubungkan melalui serat latensi rendah (< 2ms RTT). |
-| **IGW / NAT GW** | Internet Gateway (pemetaan IP publik-ke-pribadi 1:1 stateless) vs. NAT Gateway (SNAT khusus keluar stateful untuk subnet pribadi). |
-| **TGW (Gerbang Transit)** | Router virtual hub-and-spoke L3 regional yang menghubungkan ribuan VPC dan tautan VPN/Direct Connect lokal. |
-| **SG vs.NACL** | Grup Keamanan (aturan izinkan saja yang dilampirkan ENI dan stateful) vs. ACL Jaringan (aturan izinkan/tolak pesanan tanpa status dan terpasang subnet). |
-| **IAM / STS** | Manajemen Identitas dan Akses / Layanan Token Keamanan (mengeluarkan kredensial sementara berumur pendek melalui `AssumeRole` atau federasi OIDC). |
-| **Sambungan Langsung/ExpressRoute** | Sirkuit serat fisik khusus (802.1Q VLAN + BGP) melewati internet publik antara wilayah kolokasi/on-prem dan cloud. |
-| **siaran apa pun** | Metodologi perutean di mana beberapa PoP yang tersebar secara geografis mengiklankan awalan IP yang sama melalui BGP, merutekan klien ke PoP terdekat secara topologi. |
-| **RPO / RTO** | Tujuan Titik Pemulihan (kehilangan data maksimum yang dapat ditoleransi dalam waktu) dan Tujuan Waktu Pemulihan (waktu henti maksimum yang dapat ditoleransi). |
-| **FinOp** | Praktik manajemen keuangan cloud menyelaraskan keputusan arsitektur teknik dengan keekonomian unit dan visibilitas biaya. |
+### Arsitektur Cloud dan Primitif Jaringan Hibrida
+Merancang infrastruktur hibrida yang terukur menuntut pemahaman mendalam tentang batas-batas jaringan dan otorisasi cloud yang ditentukan perangkat lunak:
+- **Tingkat Tanggung Jawab Layanan Cloud (`IaaS` / `PaaS` / `SaaS`)**: Spektrum tanggung jawab bersama. Infrastructure as a Service mengelola perangkat keras fisik dan virtualisasi; Platform as a Service mengabstraksikan pemeliharaan OS dan penskalaan runtime; Software as a Service mengelola pengiriman aplikasi end-to-end.
+- **Jaringan Virtual yang Ditentukan Perangkat Lunak (`VPC` / `VNet`)**: Jaringan overlay Layer 3 logis yang terisolasi (seperti AWS Virtual Private Cloud atau Azure Virtual Network) yang menyediakan blok CIDR RFC 1918 yang terisolasi, tabel perutean perangkat lunak, dan endpoint gateway yang terpisah dari perangkat keras fisik yang mendasarinya.
+- **Zona Ketersediaan (`AZ`)**: Satu atau lebih pusat data yang terpisah secara fisik dalam satu Wilayah metropolitan dengan jaringan listrik independen, infrastruktur pendingin, dan fabric jaringan, yang dihubungkan melalui tautan serat optik berkecepatan tinggi dengan latensi di bawah 2 ms.
+- **Mekanisme Perutean Keluar (`IGW` vs. `NAT GW`)**: Internet Gateway (`IGW`) menyediakan pemetaan 1:1 stateless antara alamat IP publik dan privat untuk subnet publik. NAT Gateway (`NAT GW`) menyediakan SNAT keluar stateful untuk subnet privat, melindungi beban kerja backend dari lalu lintas internet masuk yang tidak diminta.
+- **Interkoneksi Hub-and-Spoke (`TGW`)**: Transit Gateway berfungsi sebagai router virtual Layer 3 regional, menghubungkan ribuan VPC, pusat data lokal (on-premise), dan endpoint VPN tanpa kerumitan kombinatorial dari peering VPC full-mesh.
+- **Penyaringan Perimeter vs. Jaringan (`SG` vs. `NACL`)**: Grup Keamanan (`SG`) adalah firewall stateful yang dilampirkan langsung ke antarmuka jaringan elastis (`ENI`), mengevaluasi aturan yang hanya mengizinkan (allow-only). Network Access Control Lists (`NACL`) adalah filter paket stateless yang diterapkan pada batas subnet yang mengevaluasi aturan izinkan dan tolak terurut.
+- **Federasi Identitas & Layanan Token (`IAM` / `STS`)**: Kerangka kerja identitas cloud. Security Token Services mengeluarkan kredensial kriptografi berumur pendek (`AssumeRole`) melalui federasi OpenID Connect (`OIDC`), menghilangkan kunci akses API jangka panjang yang statis.
+- **Interkoneksi Hibrida Khusus (`Direct Connect` / `ExpressRoute`)**: Sirkuit privat fisik yang berakhir di router edge cloud menggunakan trunking VLAN IEEE 802.1Q dan peering BGP dinamis, melewati internet publik untuk latensi deterministik dan throughput tinggi.
+- **Perutean Anycast Global**: Arsitektur perutean di mana PoP edge yang tersebar secara geografis mengiklankan awalan BGP yang identik, memungkinkan router internet upstream mengarahkan klien ke titik keberadaan topologis terdekat.
+- **Batas Pemulihan Bencana & Disiplin FinOps**: Recovery Point Objectives (`RPO`) dan Recovery Time Objectives (`RTO`) menetapkan batas ketahanan. Operasi keuangan cloud (`FinOps`) menyelaraskan keputusan arsitektur dengan keekonomian biaya unit dan efisiensi egress.
 
 ---
 

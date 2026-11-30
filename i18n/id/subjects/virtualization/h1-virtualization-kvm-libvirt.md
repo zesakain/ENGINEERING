@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/virtualization/h1-virtualization-kvm-libvirt.md
-  source_hash: f277d6d979a7
+  source_hash: 1b8b9bdd6162
   status: translated
 ---
 
@@ -55,15 +55,15 @@ KVM memiliki arsitektur yang unik: ia menghindari pembuatan kembali penjadwal, p
 - **2008–2010 — Terjemahan Alamat Tingkat Kedua (SLAT)**: Intel **EPT** (Tabel Halaman Diperpanjang) dan AMD **NPT** (Tabel Halaman Bersarang) menghilangkan tabel halaman bayangan perangkat lunak, mengurangi overhead virtualisasi memori.
 - **libvirt (2005–sekarang)**: Dimulai oleh Red Hat untuk menyediakan C API, daemon, dan skema XML yang stabil yang mengabstraksi Xen, KVM/QEMU, LXC, dan ESXi; baru-baru ini difaktorkan ulang menjadi daemon modular (`virtqemud`, `virtnetworkd`, `virtstoraged`).
 
-### 2.2 Kosakata Kanonik
-- **Host / Hypervisor**: Mesin fisik dan kernel Linux yang menjalankan `kvm.ko`.
-- **Tamu / Domain**: Mesin virtual (libvirt memanggil VM *domain*, yang diwarisi dari terminologi Xen).
-- **vCPU**: CPU virtual, direpresentasikan di host sebagai thread Linux standar di dalam proses QEMU.
-- **Mode VMX Root / Non-Root**: Mode eksekusi Intel VT-x. Host berjalan di VMX Root; tamu berjalan di VMX Non-Root (yang memiliki Dering tamu 0–3).
-- **VM-Entry / VM-Exit**: Konteks perangkat keras beralih dari host ke tamu (`VMLAUNCH`/`VMRESUME`) dan tamu kembali ke host ketika peristiwa yang terjebak terjadi.
-- **SLAT (EPT / NPT)**: Halaman dua dimensi perangkat keras menerjemahkan Alamat Virtual Tamu (GVA) → Alamat Fisik Tamu (GPA) → Alamat Fisik Host (HPA).
-- **Virtio**: Kerangka kerja I/O paravirtualisasi standar (spesifikasi OASIS) menggunakan buffer cincin memori bersama (`vring`) untuk melewati emulasi perangkat keras lama yang lambat.
-- **QMP (QEMU Machine Protocol)**: Protokol IPC berbasis JSON yang digunakan oleh libvirt untuk mengontrol proses QEMU yang sedang berjalan.
+### 2.2 Arsitektur Hypervisor dan Mekanisme Virtualisasi
+Virtualisasi Linux modern mengoordinasikan ekstensi virtualisasi perangkat keras dengan konteks eksekusi kernel dan emulator userspace:
+- **Host vs. Guest Domain**: Host merujuk pada perangkat keras fisik dan kernel Linux asli yang menjalankan modul `kvm.ko`. Guest (disebut sebagai *domain* dalam konvensi `libvirt`) adalah instans mesin virtual terisolasi yang dieksekusi di dalam wadah perangkat keras terlindungi.
+- **Thread Eksekusi vCPU**: Prosesor virtual bukanlah loop penerjemah simulasi; pada host, setiap vCPU adalah thread POSIX biasa yang dijadwalkan oleh penjadwal kernel Linux (`CFS` / `EEVDF`) yang menjalankan loop `ioctl(vcpu_fd, KVM_RUN, 0)`.
+- **Operasi VMX Root vs. Non-Root**: Mode perangkat keras Intel `VT-x`. Hypervisor host berjalan dalam mode VMX Root dengan otoritas perangkat keras penuh. Guest dieksekusi dalam mode VMX Non-Root, yang menyediakan Ring 0 hingga 3 tervirtualisasi miliknya sendiri sambil mencegah pelarian perangkat keras yang tidak sah.
+- **Transisi Perangkat Keras (`VM-Entry` & `VM-Exit`)**: Sebuah VM-Entry (`VMLAUNCH` / `VMRESUME`) memuat status prosesor tamu dari VMCS (Virtual Machine Control Structure) dan menyerahkan eksekusi ke kode guest. Ketika guest mencoba operasi terbatas (seperti memodifikasi `CR3` atau mengeluarkan instruksi port I/O), perangkat keras prosesor memicu VM-Exit, menghentikan eksekusi guest dan kembali ke KVM dalam mode host.
+- **Second-Level Address Translation (`SLAT`)**: Virtualisasi memori yang dipercepat perangkat keras yang diimplementasikan melalui Intel `EPT` (Extended Page Tables) atau AMD `NPT` (Nested Page Tables). MMU page walker perangkat keras secara otomatis menerjemahkan Guest Virtual Address (`GVA`) melalui Guest Physical Address (`GPA`) langsung ke Host Physical Address (`HPA`) tanpa intervensi shadow page table perangkat lunak.
+- **Kerangka Kerja Paravirtualisasi Virtio**: Standar terbuka (`OASIS`) untuk virtualisasi IO. Daripada meniru register perangkat keras lama IDE atau Realtek, Virtio menggunakan buffer cincin sirkular zero-copy (`vring`) yang dialokasikan di memori bersama guest-host (`virtio-blk`, `virtio-net`) untuk menghadirkan throughput mendekati kecepatan asli.
+- **QEMU Machine Protocol (`QMP`)**: Protokol kontrol berbasis JSON dua arah yang beroperasi melalui soket domain Unix, memungkinkan daemon orkestrasi seperti `libvirt` untuk memeriksa, menjeda, memigrasikan, memasang perangkat hotplug, dan mengelola disk pada instans QEMU yang sedang berjalan.
 
 ---
 

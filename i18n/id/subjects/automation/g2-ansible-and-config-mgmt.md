@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/automation/g2-ansible-and-config-mgmt.md
-  source_hash: 4e0b88c14fc2
+  source_hash: 52c8dd18d9aa
   status: translated
 ---
 
@@ -41,19 +41,18 @@ Mengelola konfigurasi armada melalui skrip Bash ad-hoc melalui SSH gagal dalam s
 - **Puppet (2005)** dan **Chef (2009)** mempopulerkan otomatisasi infrastruktur tetapi memerlukan agen yang gigih, infrastruktur PKI, dan DSL/Ruby khusus.
 - **Ansible (2012)** dibuat oleh Michael DeHaan untuk menghilangkan agen dengan memanfaatkan OpenSSH dan Python yang ada di mana-mana, kemudian diakuisisi oleh Red Hat (2015) dan dipecah menjadi `ansible-core` (mesin + modul bawaan) dan komunitas **Koleksi** (paket meta `ansible`, Ansible 2.10+).
 
-### Kosakata Kanonik
-| Istilah | Definisi |
-| :--- | :--- |
-| **Node Kontrol** | Mesin yang menjalankan `ansible` / `ansible-playbook` (Linux/WSL/macOS dengan Python). |
-| **Node Terkelola** | Host target dikonfigurasi oleh Ansible melalui SSH; tidak memerlukan daemon yang mungkin. |
-| **Inventaris** | Daftar terstruktur dari node terkelola, grup, dan variabel host/grup (INI, YAML, atau plugin dinamis). |
-| **Modul** | Unit Python (atau PowerShell) mandiri didorong ke dan dieksekusi pada node terkelola (`ansible.builtin.copy`, `ansible.builtin.systemd`). |
-| **Tugas** | Pemanggilan tunggal modul dengan argumen, secara opsional dilindungi oleh `when`, `loop`, atau `register`. |
-| **Mainkan / Buku Pedoman** | **Play** memetakan sekelompok host ke daftar peran/tugas; a **Playbook** adalah file YAML yang berisi satu atau beberapa pemutaran. |
-| **Penanganan** | Tugas khusus terpicu *hanya* ketika tugas pemberitahuan melaporkan `changed`, berjalan satu kali di akhir permainan (misalnya, `Restart nginx`). |
-| **Fakta** | Metadata sistem (`ansible_os_family`, `ansible_facts['interfaces']`) dikumpulkan secara otomatis oleh modul `setup` saat pemutaran dimulai. |
-| **Peran / Koleksi** | **Peran**: tata letak direktori yang dapat digunakan kembali (`tasks/`, `handlers/`, `templates/`, `defaults/`, `vars/`). **Koleksi**: unit distribusi berversi (`namespace.collection`) menggabungkan peran, modul, dan plugin. |
-| **Idempotensi** | Properti matematika $f(f(x)) = f(x)$: menerapkan pedoman beberapa kali menghasilkan status sistem yang sama persis dan melaporkan `changed=0` pada proses berikutnya. |
+### Arsitektur Manajemen Konfigurasi
+Ansible menyusun otomatisasi armada server berdasarkan deklarasi status deklaratif, transport tanpa agen (agentless), dan eksekusi idempoten:
+- **Control Node**: Workstation administratif, bastion, atau CI runner yang mengeksekusi `ansible` atau `ansible-playbook`. Node ini memerlukan lingkungan mirip Unix dan Python, menyimpan playbook, vault secret, dan definisi inventaris.
+- **Managed Node**: Host target yang dikonfigurasi oleh Ansible melalui OpenSSH standar (atau WinRM/PowerShell untuk Windows). Node terkelola tidak memerlukan daemon latar belakang yang persisten, proses agen, atau port pendengar terbuka di luar SSH standar.
+- **Mesin Inventaris**: Representasi terstruktur dari target terkelola, pengelompokan host, hierarki bertingkat, dan variabel cakupan. Inventaris dapat berupa file statis (`INI` atau `YAML`) atau skrip dinamis yang menanyakan API cloud atau layanan direktori.
+- **Subsistem Modul**: Unit eksekusi mandiri yang didorong ke host target sebagai skrip Python mandiri (`ansible.builtin.copy`, `ansible.builtin.systemd`, `ansible.builtin.template`). Modul dieksekusi pada target, mengeluarkan JSON terstruktur ke stdout, dan menghapus muatan kode sementaranya.
+- **Tugas (Task)**: Pemanggilan tunggal sebuah modul dengan parameter konkret, secara opsional dilindungi oleh kondisi evaluasi (`when`), mekanisme iterasi (`loop`), atau pengikatan variabel keluaran (`register`).
+- **Play dan Playbook**: Sebuah **Play** memetakan kelompok host inventaris tertentu ke urutan tugas, peran, dan konteks variabel. Sebuah **Playbook** adalah dokumen YAML yang berisi serangkaian satu atau beberapa play terurut yang mengorkestrasi alur kerja penerapan multi-tingkat.
+- **Handler Reaktif**: Tugas kondisional yang dipicu secara eksklusif ketika tugas pengubah mendaftarkan transisi status (`changed`). Handler berjalan sekali di akhir play, mencegah pemuatan ulang layanan yang mubazir (misalnya, memberi tahu `Restart nginx` berkali-kali menghasilkan satu kali reload).
+- **Penemuan Fakta (Facts Discovery)**: Metadata status sistem dinamis (`ansible_os_family`, `ansible_facts['interfaces']`, arsitektur, disk) yang dikumpulkan secara otomatis oleh modul `setup` sebelum eksekusi tugas, memungkinkan perilaku playbook adaptif di berbagai sistem operasi heterogen.
+- **Peran dan Koleksi**: **Peran (Roles)** merangkum alur kerja tugas yang dapat digunakan kembali, handler, file, template, dan default variabel ke dalam pohon direktori standar. **Koleksi (Collections)** mewakili unit distribusi modular berversi (`namespace.collection`) yang menggabungkan peran, plugin, dan modul khusus lintas organisasi.
+- **Idempotensi Matematis**: Prinsip formal $f(f(x)) = f(x)$. Menerapkan playbook berulang kali ke armada infrastruktur memastikan status terminal yang persis sama tanpa efek samping yang tidak diinginkan, menghasilkan laporan `changed=0` pada eksekusi bersih berikutnya.
 
 ---
 

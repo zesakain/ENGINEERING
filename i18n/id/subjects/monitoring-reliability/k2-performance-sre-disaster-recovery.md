@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/monitoring-reliability/k2-performance-sre-disaster-recovery.md
-  source_hash: 9573a284d8f1
+  source_hash: 0598b3bb12d1
   status: translated
 ---
 
@@ -34,16 +34,14 @@ Tanpa rekayasa kinerja dan keandalan yang terstruktur:
 - **2010–2016:** Brendan Gregg mempopulerkan **Metode USE** dan **Flame Graphs** (`perf` + tumpukan runtuh); Kernel Linux **eBPF** (Extend Berkeley Packet Filter, Linux 3.18+) mengubah penelusuran kernel yang aman dan dinamis, yang berpuncak pada `bpftrace` (2018).
 - **2015–Sekarang:** Tom Wilkie memperkenalkan **Metode RED** untuk layanan mikro; Chaos Monkey dari Netflix berevolusi menjadi **Chaos Engineering** dan **Game Days** yang formal.
 
-### Kosakata Kanonik
-- **Metode PENGGUNAAN:** *Utilisasi, Saturasi, Kesalahan*—daftar periksa yang diterapkan pada setiap **sumber daya perangkat keras/OS** (CPU, RAM, disk, NIC).
-- **Metode MERAH:** *Tingkat, Kesalahan, Durasi*—daftar periksa yang diterapkan pada setiap **layanan berdasarkan permintaan**.
-- **SLI (Indikator Tingkat Layanan):** Ukuran kuantitatif perilaku layanan (misalnya, rasio respons HTTP 2xx terhadap total permintaan yang valid).
-- **SLO (Tujuan Tingkat Layanan):** Ambang batas keandalan target untuk SLI selama jangka waktu bergulir (misalnya, `99.9%` selama 30 hari).
-- **SLA (Perjanjian Tingkat Layanan):** Kontrak hukum/komersial dengan sanksi finansial jika SLO (biasanya lebih longgar dibandingkan SLO internal) dilanggar.
-- **Anggaran Kesalahan:** $1 - \text{SLO}$ (misalnya $0.1\%$ dalam 30 hari $\approx 43.2\text{ minutes}$ dari ketidaktersediaan yang diizinkan).
-- **RTO (Tujuan Waktu Pemulihan):** Durasi maksimum pemadaman yang dapat ditoleransi sebelum pemulihan layanan selesai.
-- **RPO (Recovery Point Objective):** Kehilangan data maksimum yang dapat ditoleransi diukur dalam waktu (misalnya, 5 menit transaksi).
-- **Split-Brain:** Status kegagalan saat dua node yang dipartisi meyakini bahwa mereka adalah satu-satunya penulis utama/aktif, sehingga menyebabkan kerusakan data yang berbeda.
+### Prinsip SRE dan Mekanisme Diagnostik Sistem
+Merancang operasi produksi yang tangguh menyeimbangkan profiling kinerja yang ketat dengan kontrak keandalan kuantitatif:
+- **Profiling Sumber Daya (Metode `USE`)**: Metodologi Brendan Gregg yang mengevaluasi subsistem fisik dan kernel. Untuk setiap sumber daya (CPU, memori, disk, jaringan), teknisi memeriksa **Utilization** (persentase waktu sibuk), **Saturation** (antrean tertunda atau pekerjaan yang dibatasi), dan **Errors** (kegagalan perangkat keras atau penurunan driver).
+- **Profiling Permintaan Layanan (Metode `RED`)**: Kerangka kerja arsitektur berbasis permintaan milik Tom Wilkie yang mengevaluasi endpoint layanan berdasarkan **Rate** (permintaan yang diproses per detik), **Errors** (transaksi yang gagal per detik), dan **Duration** (distribusi latensi dan persentil).
+- **Kerangka Kerja Keandalan (`SLI`, `SLO`, `SLA`)**: Pengukuran kuantitatif keandalan layanan. **Service Level Indicator** mengukur kinerja waktu nyata (misalnya, rasio respons HTTP yang berhasil). **Service Level Objective** menetapkan target kontrak keandalan selama jendela geser (`99.9%` selama 30 hari). **Service Level Agreement** adalah kontrak bisnis yang menentukan kewajiban finansial jika persyaratan eksternal dilanggar.
+- **Manajemen Anggaran Kesalahan (Error Budget)**: Margin keandalan terhitung yang ditentukan oleh $1 - \text{SLO}$ (misalnya, $0.1\%$ selama 30 hari $\approx 43.2\text{ menit}$ gangguan yang dapat ditoleransi). Anggaran kesalahan mengatur kecepatan pengembangan: jika habis, penerapan fitur baru dihentikan demi rekayasa keandalan.
+- **Batas Pemulihan Bencana (`RTO` & `RPO`)**: Batas pemulihan operasional. **Recovery Time Objective** mendikte durasi maksimum layanan boleh tidak tersedia selama insiden; **Recovery Point Objective** menentukan jendela kehilangan data maksimum yang dapat ditoleransi diukur mundur dalam waktu.
+- **Anomali Split-Brain**: Kegagalan status terdistribusi yang fatal yang terjadi ketika partisi jaringan memutus komunikasi antar rekan kluster. Jika beberapa node secara bersamaan mengasumsikan otoritas penulisan utama tanpa verifikasi kuorum, mutasi divergen akan merusak data bersama tanpa dapat diperbaiki.
 
 ---
 

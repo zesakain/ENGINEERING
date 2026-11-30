@@ -33,19 +33,15 @@ Early Unix `syslog` (1980s) was designed for debugging, using unauthenticated UD
 - **2004 (Linux Audit Subsystem)**: Red Hat and IBM implemented `audit` in Linux 2.6, separating the kernel audit dispatcher from the userspace `auditd` daemon via `NETLINK_AUDIT`.
 - **2012 (NIST SP 800-61 Rev. 2)**: Codified the Computer Security Incident Handling Guide, widely operationalized alongside the **PICERL** framework.
 
-### 2.2 Canonical Vocabulary and Abbreviations
-
-| Term / Acronym | Expansion | Definition |
-| :--- | :--- | :--- |
-| **auditd** | Linux Audit Daemon | Userspace daemon receiving kernel audit events over Netlink and writing `/var/log/audit/audit.log`. |
-| **auid** | Audit User ID (Login UID) | Immutable UID assigned at login (`/proc/self/loginuid`) that persists across `sudo`/`su` privilege changes. |
-| **SIEM** | Security Information and Event Management | Centralized platform aggregating, normalizing, correlating, and alerting on security telemetry. |
-| **NIDS / NIPS** | Network Intrusion Detection / Prevention System | Inspects network packets/flows for malicious signatures or anomalies (passive tap vs inline drop). |
-| **HIDS** | Host-based Intrusion Detection System | Monitors host logs, processes, rootkits, and system state (e.g., Wazuh, OSSEC). |
-| **FIM** | File Integrity Monitoring | Cryptographically hashes files and metadata to detect unauthorized tampering (e.g., AIDE). |
-| **PICERL** | Preparation, Identification, Containment, Eradication, Recovery, Lessons Learned | Six-phase incident response lifecycle. |
-| **RPO / RTO** | Recovery Point Objective / Recovery Time Objective | Maximum tolerable data loss window (RPO) and maximum tolerable downtime (RTO). |
-| **WORM** | Write Once, Read Many | Storage immutability model preventing deletion or modification during a retention lock period. |
+### 2.2 Telemetry, Detection, and Incident Response Mechanics
+Operational security relies on immutable kernel telemetry, deep packet inspection, and disciplined lifecycle procedures:
+- **Kernel Audit Subsystem (`auditd` & `auid`)**: The Linux kernel intercepts security-critical syscalls and streams audit records over a dedicated Netlink socket (`NETLINK_AUDIT`) to the userspace `auditd` daemon. The audit user ID (`auid` or `loginuid`, stored in `/proc/self/loginuid`) is set once by PAM at initial login and remains immutable across all subsequent `sudo`, `su`, or SUID privilege transitions.
+- **Security Information and Event Management (`SIEM`)**: Centralized collection infrastructure that ingests disparate logs (syslog, auditd, web access logs, cloud trails), normalizes varying formats into standard schemas (such as Elastic Common Schema), correlates anomalies across hosts, and alerts defenders.
+- **Network and Host Intrusion Detection (`NIDS` & `HIDS`)**: Systems defending against hostile traffic. NIDS engines (`Suricata`, `Snort`) inspect live packet flows using protocol state machines and signature rules; HIDS platforms (`Wazuh`, `OSSEC`) monitor local log modifications, open ports, rootkit signatures, and process states on individual nodes.
+- **File Integrity Monitoring (`FIM`)**: Cryptographic hashing tools (`AIDE`) that snapshot file contents, ownership, permissions, and extended attributes. Routine comparisons detect unauthorized binaries, hidden backdoors, or altered configurations across system directories.
+- **Incident Response Lifecycle (`PICERL`)**: The standardized operational framework for security breaches: **Preparation** (hardening, runbooks, logging), **Identification** (detection, scope validation), **Containment** (network isolation, process termination), **Eradication** (malware removal, vulnerability remediation), **Recovery** (clean restoration from known-good backups), and **Lessons Learned** (post-incident root cause analysis).
+- **Disaster Metrics (`RPO` & `RTO`)**: The quantitative operational recovery bounds. **Recovery Point Objective** measures the maximum acceptable data loss duration; **Recovery Time Objective** measures the maximum tolerable downtime before services must be fully operational.
+- **Write-Once-Read-Many (`WORM`) Immutability**: Hardware or cloud storage configurations that cryptographically prevent log or backup modification and premature deletion, protecting forensic evidence from adversary tampering during an active compromise.
 
 ---
 

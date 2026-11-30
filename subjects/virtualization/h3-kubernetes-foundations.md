@@ -37,12 +37,13 @@ Running a few containers on a single host with `podman` or `docker` is straightf
 - **2014 — Kubernetes Open-Sourced**: Google released Kubernetes (Greek for *helmsman*) in Go, later donated to the **Cloud Native Computing Foundation (CNCF)** in 2015.
 - **2016–present — Standardization (CRI, CNI, CSI)**: Kubernetes decoupled itself from Docker (`dockershim` removed in v1.24) in favor of open gRPC/plugin interfaces: **CRI** (Container Runtime Interface), **CNI** (Container Network Interface), and **CSI** (Container Storage Interface).
 
-### 2.2 Canonical Vocabulary
-- **Pod**: The smallest deployable unit in Kubernetes—one or more tightly coupled containers sharing a network namespace (IP/ports), IPC namespace, and optional volumes.
-- **Control Plane**: Master components (`kube-apiserver`, `etcd`, `kube-scheduler`, `kube-controller-manager`) managing cluster state.
-- **Worker Node**: Compute host running `kubelet`, `kube-proxy`, and a CRI runtime (`containerd` or `CRI-O`).
-- **Controller / Reconciliation Loop**: Asynchronous process watching API objects and acting to match `status` (actual) to `spec` (desired).
-- **Label & Selector**: Key-value metadata pairs (`app=web, tier=frontend`) used to loosely couple Services, Deployments, and NetworkPolicies to Pods.
+### 2.2 Cluster Topology and Control Mechanics
+Kubernetes abstracts fleet infrastructure into an API-driven control plane and distributed worker nodes:
+- **Pod**: The atomic unit of deployment in Kubernetes. A pod encapsulates one or more tightly coupled application containers sharing a single network namespace (sharing the same IP address and port space), shared IPC namespace, and volume mounts.
+- **Control Plane Architecture**: The authoritative coordination tier consisting of `kube-apiserver` (the central REST API gateway), `etcd` (the strongly consistent distributed Raft datastore), `kube-scheduler` (matching unbound pods to eligible worker nodes), and `kube-controller-manager` (running core reconciliation loops).
+- **Worker Node Infrastructure**: The physical or virtual execution hosts running the `kubelet` node agent (communicating with the control plane and commanding the CRI runtime such as `containerd` or `CRI-O`), and `kube-proxy` (programming local iptables or IPVS routing rules for Services).
+- **Reconciliation Controller Loop**: An asynchronous control mechanism operating on the level-triggered principle. Controllers continuously observe cluster state via the API server and execute corrective actions until observed `status` matches declared `spec`.
+- **Labels and Selectors**: Arbitrary key-value metadata pairs attached to objects (`app=web, tier=frontend`) providing decoupled, dynamic grouping for Services, Deployments, and NetworkPolicies without hardcoded network references.
 
 ---
 

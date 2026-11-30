@@ -48,15 +48,15 @@ KVM is architecturally unique: it avoids reinventing a scheduler, memory allocat
 - **2008–2010 — Second-Level Address Translation (SLAT)**: Intel **EPT** (Extended Page Tables) and AMD **NPT** (Nested Page Tables) eliminated software shadow page tables, slashing memory virtualization overhead.
 - **libvirt (2005–present)**: Started by Red Hat to provide a stable C API, daemon, and XML schema abstracting Xen, KVM/QEMU, LXC, and ESXi; recently refactored into modular daemons (`virtqemud`, `virtnetworkd`, `virtstoraged`).
 
-### 2.2 Canonical Vocabulary
-- **Host / Hypervisor**: The physical machine and Linux kernel running `kvm.ko`.
-- **Guest / Domain**: A virtual machine instance (libvirt calls VMs *domains*, inherited from Xen terminology).
-- **vCPU**: Virtual CPU, represented on the host as a standard Linux thread inside the QEMU process.
-- **VMX Root / Non-Root Mode**: Intel VT-x execution modes. The host runs in VMX Root; the guest runs in VMX Non-Root (which itself has guest Rings 0–3).
-- **VM-Entry / VM-Exit**: Hardware context switches from host to guest (`VMLAUNCH`/`VMRESUME`) and guest back to host when a trapped event occurs.
-- **SLAT (EPT / NPT)**: Hardware two-dimensional page walk translating Guest Virtual Address (GVA) → Guest Physical Address (GPA) → Host Physical Address (HPA).
-- **Virtio**: Standardized paravirtualized I/O framework (OASIS specification) using shared-memory ring buffers (`vring`) to bypass slow legacy hardware emulation.
-- **QMP (QEMU Machine Protocol)**: JSON-based IPC protocol used by libvirt to control a running QEMU process.
+### 2.2 Hypervisor Architecture and Virtualization Mechanics
+Modern Linux virtualization coordinates hardware virtualization extensions with kernel execution contexts and userspace emulators:
+- **Host vs. Guest Domain**: The host refers to the physical hardware and native Linux kernel hosting the `kvm.ko` module. The guest (referred to as a *domain* in `libvirt` convention) is the isolated virtual machine instance executing within a sandboxed hardware container.
+- **vCPU Execution Thread**: A virtual processor is not a simulated interpreter loop; on the host, each vCPU is an ordinary POSIX thread scheduled by the Linux kernel scheduler (`CFS` / `EEVDF`) running the `ioctl(vcpu_fd, KVM_RUN, 0)` loop.
+- **VMX Root vs. Non-Root Operation**: Intel `VT-x` hardware modes. The host hypervisor runs in VMX Root mode with full hardware authority. The guest executes in VMX Non-Root mode, which provides its own virtualized Rings 0 through 3 while preventing unauthorized hardware escape.
+- **Hardware Transitions (`VM-Entry` & `VM-Exit`)**: A VM-Entry (`VMLAUNCH` / `VMRESUME`) loads guest processor state from the VMCS (Virtual Machine Control Structure) and hands execution to guest code. When the guest attempts a restricted operation (such as modifying `CR3` or issuing I/O port instructions), the processor hardware triggers a VM-Exit, halting guest execution and trapping back to KVM in host mode.
+- **Second-Level Address Translation (`SLAT`)**: Hardware-accelerated memory virtualization implemented via Intel `EPT` (Extended Page Tables) or AMD `NPT` (Nested Page Tables). Hardware MMU page walkers automatically translate Guest Virtual Addresses (`GVA`) through Guest Physical Addresses (`GPA`) directly to Host Physical Addresses (`HPA`) without software shadow page table intervention.
+- **Virtio Paravirtualization Framework**: An open standard (`OASIS`) for IO virtualization. Rather than emulating archaic IDE or Realtek hardware registers, Virtio uses zero-copy circular ring buffers (`vring`) allocated in shared guest-host memory (`virtio-blk`, `virtio-net`) to deliver near-native throughput.
+- **QEMU Machine Protocol (`QMP`)**: A bidirectional JSON-based control protocol operating over Unix domain sockets, allowing orchestration daemons like `libvirt` to inspect, pause, migrate, hotplug devices, and manage disks on live QEMU instances.
 
 ---
 

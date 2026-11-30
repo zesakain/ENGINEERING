@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/automation/g1-bash-and-text-processing.md
-  source_hash: b67c877fedc2
+  source_hash: ca418f18cbe3
   status: translated
 ---
 
@@ -54,16 +54,15 @@ Memilih alat otomatisasi yang tepat adalah keputusan arsitektural, bukan masalah
 - **Pemisahan kata dan perluasan nama jalur (globbing)**: Ekspansi tanpa tanda kutip mengalami pemisahan `IFS` dan penggumpalan nama file—sebuah kenyamanan interaktif historis yang merupakan sumber #1 bug skrip.
 - **Eksekusi yang berpusat pada proses**: Perintah eksternal memunculkan proses anak melalui `fork()` + `execve()`, berkomunikasi melalui status keluar (8-bit unsigned integer) dan aliran byte (FDs 0, 1, 2).
 
-### Kosakata Kanonik
-| Istilah | Definisi |
-| :--- | :--- |
-| **Bawaan** | Perintah yang diterapkan di dalam biner `bash` itu sendiri (`cd`, `echo`, `printf`, `read`, `export`, `trap`, `set`)—dieksekusi tanpa `fork()`/`execve()`. |
-| **Subkulit** | Proses shell anak yang dibuat melalui `(...)`, saluran pipa (`a | b`), atau substitusi perintah (`$(...)`) dengan salinan lingkungan induk; perubahan variabel di dalamnya tidak menyebar kembali. |
-| **Status Keluar** | Integer 8-bit (`0`–`255`) dikembalikan dengan perintah melalui `exit(status)` / `waitpid()`. `0` berarti sukses; bukan nol berarti kegagalan. |
-| **Sinyal** | Pemberitahuan kernel asinkron dikirimkan ke suatu proses (`SIGINT`, `SIGTERM`, `SIGHUP`, `SIGPIPE`, `SIGCHLD`). |
-| **BRE / ERE / PCRE** | Ekspresi Reguler Dasar (POSIX), Ekspresi Reguler Diperluas (POSIX), dan Ekspresi Reguler yang Kompatibel dengan Perl (`libpcre2`). |
-| **JIKA** | *Pemisah Bidang Internal* (`$' \t\n'` secara default), mengatur cara perluasan tanpa tanda kutip dan `read` memisahkan kata. |
-| **FD (Deskriptor File)** | Pegangan bilangan bulat kernel per-proses ke file/pipa/soket yang terbuka (`0` = `stdin`, `1` = `stdout`, `2` = `stderr`). |
+### Mekanisme Shell dan Primitif Eksekusi
+Memahami otomasi shell menuntut penguasaan bagaimana bash memanipulasi proses, memori, dan stream pada batas sistem operasi:
+- **Builtin vs. Perintah Eksternal**: Perintah seperti `cd`, `echo`, `printf`, `read`, `export`, `trap`, dan `set` dieksekusi langsung di dalam memori shell tanpa memanggil `fork()` atau `execve()`. Menjalankan biner eksternal mengharuskan pembuatan proses anak dan penggantian ruang alamat memorinya.
+- **Eksekusi Subshell**: Dibuat secara eksplisit via `(...)`, secara implisit dalam pipeline (`cmd1 | cmd2`), atau saat substitusi perintah (`$(...)`). Subshell mewarisi salinan lingkungan induk, namun setiap modifikasi variabel, perpindahan direktori, atau manipulasi deskriptor file di dalam subshell akan lenyap saat subshell berakhir.
+- **Protokol Status Keluar**: Setiap proses yang selesai mengembalikan integer 8-bit (`0`–`255`) via `exit(status)` yang dikumpulkan oleh `waitpid()`. Dalam konvensi shell Unix, `0` melambangkan keberhasilan, sedangkan nilai bukan nol menandakan kondisi kesalahan.
+- **Sinyal Kernel**: Pemberitahuan asinkron OS yang dikirimkan ke proses (`SIGINT`, `SIGTERM`, `SIGHUP`, `SIGPIPE`, `SIGCHLD`). Skrip yang tangguh menggunakan handler `trap` untuk menangkap sinyal ini dan membersihkan file sementara atau lockfile secara aman.
+- **Mesin Regular Expression (`BRE` / `ERE` / `PCRE`)**: Filter teks mengandalkan mesin pencocokan yang berbeda. Basic Regular Expressions (standar POSIX) memperlakukan meta-karakter secara literal kecuali di-escape; Extended Regular Expressions mendukung `+`, `?`, dan `|` secara native; Perl-Compatible Regular Expressions (`libpcre2` yang digunakan oleh `grep -P`) menyediakan asersi lookahead dan pencocokan non-greedy.
+- **Internal Field Separator (`IFS`)**: Variabel shell (default berupa spasi, tab, dan baris baru: `$' \t\n'`) yang mengatur bagaimana ekspansi parameter tanpa tanda kutip dan builtin `read` memecah aliran byte menjadi kata-kata diskrit.
+- **Deskriptor File (`FD`)**: Handle integer yang dikelola oleh kernel per tabel proses (`0` untuk `stdin`, `1` untuk `stdout`, `2` untuk `stderr`). Pengalihan (redirection) shell mengubah deskriptor ini melalui `dup2()` sebelum mengeksekusi perintah target.
 
 ---
 

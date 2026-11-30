@@ -45,19 +45,18 @@ Managing fleet configuration via ad-hoc Bash scripts over SSH fails at scale due
 - **Puppet (2005)** and **Chef (2009)** popularized infrastructure automation but required persistent agents, PKI infrastructure, and custom DSLs/Ruby.
 - **Ansible (2012)** was created by Michael DeHaan to eliminate agents by leveraging ubiquitous OpenSSH and Python, later acquired by Red Hat (2015) and split into `ansible-core` (engine + built-in modules) and community **Collections** (`ansible` meta-package, Ansible 2.10+).
 
-### Canonical Vocabulary
-| Term | Definition |
-| :--- | :--- |
-| **Control Node** | The machine running `ansible` / `ansible-playbook` (Linux/WSL/macOS with Python). |
-| **Managed Node** | Target host configured by Ansible over SSH; requires no Ansible daemon. |
-| **Inventory** | Structured list of managed nodes, groups, and host/group variables (INI, YAML, or dynamic plugin). |
-| **Module** | Self-contained Python (or PowerShell) unit pushed to and executed on the managed node (`ansible.builtin.copy`, `ansible.builtin.systemd`). |
-| **Task** | A single invocation of a module with arguments, optionally guarded by `when`, `loop`, or `register`. |
-| **Play / Playbook** | A **Play** maps a group of hosts to a list of roles/tasks; a **Playbook** is a YAML file containing one or more plays. |
-| **Handler** | A special task triggered *only* when a notifying task reports `changed`, running once at the end of a play (e.g., `Restart nginx`). |
-| **Facts** | System metadata (`ansible_os_family`, `ansible_facts['interfaces']`) gathered automatically by `setup` module at play start. |
-| **Role / Collection** | **Role**: reusable directory layout (`tasks/`, `handlers/`, `templates/`, `defaults/`, `vars/`). **Collection**: versioned distribution unit (`namespace.collection`) bundling roles, modules, and plugins. |
-| **Idempotency** | Mathematical property $f(f(x)) = f(x)$: applying a playbook multiple times produces the exact same system state and reports `changed=0` on subsequent runs. |
+### Configuration Management Architecture
+Ansible structures fleet automation around declarative state declarations, agentless transport, and idempotent execution:
+- **Control Node**: The administrative workstation, bastion, or CI runner executing `ansible` or `ansible-playbook`. It requires a Unix-like environment and Python, holding playbooks, vault secrets, and inventory definitions.
+- **Managed Node**: Target instances managed over standard OpenSSH (or WinRM/PowerShell for Windows). Managed nodes require no persistent background daemon, agent process, or open listener ports beyond standard SSH.
+- **Inventory Engine**: A structured representation of managed targets, host groupings, nested hierarchies, and scoping variables. Inventories can be static (`INI` or `YAML`) or dynamic scripts querying cloud APIs or directory services.
+- **Module Subsystem**: Discrete units of execution pushed to target hosts as self-contained Python scripts (`ansible.builtin.copy`, `ansible.builtin.systemd`, `ansible.builtin.template`). Modules execute on the target, emit structured JSON to stdout, and delete their temporary code payloads.
+- **Task**: An atomic invocation of a module with concrete parameters, optionally guarded by evaluation conditionals (`when`), iteration mechanisms (`loop`), or output variable binding (`register`).
+- **Play and Playbook**: A **Play** maps a selected group of inventory hosts to specific task sequences, roles, and variable contexts. A **Playbook** is a YAML document containing an ordered series of one or more plays orchestrating multi-tier deployment workflows.
+- **Reactive Handlers**: Conditional tasks triggered exclusively when a modifying task registers a state transition (`changed`). Handlers run once at the conclusion of a play, preventing redundant service reloads (e.g., notifying `Restart nginx` multiple times results in a single reload).
+- **Facts Discovery**: Dynamic system state metadata (`ansible_os_family`, `ansible_facts['interfaces']`, architecture, disks) gathered by the `setup` module before task execution, enabling adaptive playbook behavior across heterogeneous operating systems.
+- **Roles and Collections**: **Roles** encapsulate reusable task workflows, handlers, files, templates, and variable defaults into standardized directory trees. **Collections** represent modular, versioned distribution units (`namespace.collection`) packaging roles, plugins, and custom modules across organizations.
+- **Mathematical Idempotency**: The formal principle $f(f(x)) = f(x)$. Applying a playbook repeatedly to an infrastructure fleet ensures the exact same terminal state without unintended side effects, returning `changed=0` on clean runs.
 
 ---
 

@@ -42,20 +42,18 @@ Multi-tenant data centers cannot give tenants raw L2 broadcast access to physica
 - **2010–2015 — SDN Overlays & Cloud IAM:** Providers replaced hardware L2/L3 appliances with custom SDN controllers (e.g., AWS Nitro/Hyperplane, Google Andromeda, Azure VFP) and fine-grained JSON/RBAC IAM with temporary STS credentials.
 - **2016–Present — Transit Hubs, Anycast & FinOps:** Transit Gateways replaced $O(N^2)$ VPC peering meshes; cloud providers deployed global Anycast edge networks (CloudFront, Cloudflare, GCP Global LB); **FinOps** emerged as a discipline as variable cloud egress and idle capacity overtook hardware CapEx.
 
-### Canonical Vocabulary & Abbreviations
-| Term | Definition |
-| :--- | :--- |
-| **IaaS / PaaS / SaaS** | Infrastructure / Platform / Software as a Service—representing shifting operational responsibility boundaries between customer and provider. |
-| **VPC / VNet** | Virtual Private Cloud (AWS/GCP) / Virtual Network (Azure); an isolated software-defined L3 network domain. |
-| **AZ (Availability Zone)** | One or more physically separate data centers within a Region with independent power, cooling, and networking, connected by low-latency fiber (< 2ms RTT). |
-| **IGW / NAT GW** | Internet Gateway (1:1 stateless public-to-private IP mapping) vs. NAT Gateway (stateful outbound-only SNAT for private subnets). |
-| **TGW (Transit Gateway)** | Regional L3 hub-and-spoke virtual router interconnecting thousands of VPCs and on-premises VPN/Direct Connect links. |
-| **SG vs. NACL** | Security Group (stateful, ENI-attached allow-only rules) vs. Network ACL (stateless, subnet-attached ordered allow/deny rules). |
-| **IAM / STS** | Identity and Access Management / Security Token Service (issues short-lived temporary credentials via `AssumeRole` or OIDC federation). |
-| **Direct Connect / ExpressRoute** | Dedicated physical fiber circuits (802.1Q VLAN + BGP) bypassing the public internet between colocation/on-prem and cloud regions. |
-| **Anycast** | Routing methodology where multiple geographically distributed PoPs advertise the same IP prefix via BGP, routing clients to the topologically nearest PoP. |
-| **RPO / RTO** | Recovery Point Objective (max tolerable data loss in time) and Recovery Time Objective (max tolerable downtime). |
-| **FinOps** | Cloud financial management practice aligning engineering architecture decisions with unit economics and cost visibility. |
+### Cloud Architecture and Hybrid Networking Primitives
+Engineering scalable hybrid infrastructure requires understanding software-defined cloud networking and authorization boundaries:
+- **Cloud Service Responsibility Tiers (`IaaS` / `PaaS` / `SaaS`)**: The shared responsibility spectrum. Infrastructure as a Service manages physical hardware and virtualization; Platform as a Service abstracts OS maintenance and runtime scaling; Software as a Service manages end-to-end application delivery.
+- **Software-Defined Virtual Networks (`VPC` / `VNet`)**: Isolated logical Layer 3 overlay networks (such as AWS Virtual Private Cloud or Azure Virtual Network) providing isolated RFC 1918 CIDR blocks, software routing tables, and gateway endpoints decoupled from physical underlying hardware.
+- **Availability Zones (`AZ`)**: One or more physically separated data centers within a metropolitan Region featuring independent power grids, cooling infrastructure, and network fabrics, interconnected via high-bandwidth, sub-2ms latency fiber links.
+- **Egress Routing Mechanisms (`IGW` vs. `NAT GW`)**: An Internet Gateway (`IGW`) provides 1:1 stateless mapping between public and private IP addresses for public subnets. A NAT Gateway (`NAT GW`) provides stateful outbound SNAT for private subnets, shielding backend workloads from unsolicited inbound internet traffic.
+- **Hub-and-Spoke Interconnects (`TGW`)**: Transit Gateways function as regional Layer 3 virtual routers, interconnecting thousands of VPCs, on-premises data centers, and VPN endpoints without the combinatorial complexity of full-mesh VPC peering.
+- **Perimeter vs. Network Filtering (`SG` vs. `NACL`)**: Security Groups (`SG`) are stateful firewalls attached directly to elastic network interfaces (`ENI`), evaluating allow-only rules. Network Access Control Lists (`NACL`) are stateless packet filters applied at subnet boundaries evaluating ordered allow and deny rules.
+- **Identity Federation & Token Services (`IAM` / `STS`)**: Cloud identity frameworks. Security Token Services issue short-lived cryptographic credentials (`AssumeRole`) via OpenID Connect (`OIDC`) federation, eliminating static long-lived API access keys.
+- **Dedicated Hybrid Interconnects (`Direct Connect` / `ExpressRoute`)**: Physical private circuits terminating into cloud edge routers using IEEE 802.1Q VLAN trunking and dynamic BGP peering, bypassing the public internet for deterministic latency and high throughput.
+- **Global Anycast Routing**: Routing architectures where geographically distributed edge PoPs advertise identical BGP prefixes, allowing upstream internet routers to steer clients to the nearest topological point of presence.
+- **Disaster Bounds & FinOps Disciplines**: Recovery Point Objectives (`RPO`) and Recovery Time Objectives (`RTO`) establish resilience boundaries. Cloud financial operations (`FinOps`) aligns architectural decisions with unit cost economics and egress efficiency.
 
 ---
 

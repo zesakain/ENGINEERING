@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/automation/g3-iac-terraform-and-secrets.md
-  source_hash: 0b14cb9e687e
+  source_hash: c85155fb4da2
   status: translated
 ---
 
@@ -37,16 +37,15 @@ i18n:
 - **2023–2024**: Setelah HashiCorp melisensikan ulang Terraform di bawah Lisensi Sumber Bisnis (BSL 1.1), proyek **OpenTofu** bercabang di bawah Linux Foundation (MPL-2.0), mempertahankan kompatibilitas drop-in HCL dan penyedia sambil menambahkan fitur seperti **enkripsi status** di sisi klien.
 - **Secrets Evolution**: File `.env` teks biasa → file terenkripsi GPG → **HashiCorp Vault** (2015, sewa dinamis) dan **SOPS + `age`** (2019+, enkripsi GitOps ringan tanpa kompleksitas web-of-trust GPG).
 
-### Kosakata Kanonik
-| Istilah | Definisi |
-| :--- | :--- |
-| **Deklaratif vs. Imperatif** | *Deklaratif* menentukan status akhir yang diinginkan ("pastikan ada 3 subnet"); *Imperatif* menentukan perintah langkah demi langkah ("buat subnet A, lalu B"). |
-| **Penyedia** | Plugin biner Go yang dikompilasi (`terraform-provider-aws`, `terraform-provider-libvirt`) menerjemahkan skema sumber daya HCL ke dalam panggilan API upstream melalui gRPC. |
-| **Berkas Status (`terraform.tfstate`)** | Database JSON memetakan alamat sumber daya HCL (`aws_instance.web`) ke ID penyedia dunia nyata (`i-0abc123...`) dan atribut yang di-cache. |
-| **Melayang** | Perbedaan antara kondisi infrastruktur dunia nyata dan kode `.tfstate`/HCL yang tercatat disebabkan oleh perubahan manual di luar pita. |
-| **Backend & Penguncian Jarak Jauh** | Menyimpan `.tfstate` secara terpusat (S3, GCS, PostgreSQL, HTTP) dengan penguncian terdistribusi atom (misalnya, S3 lockfile / DynamoDB) untuk mencegah kerusakan secara bersamaan. |
-| **DAG (Grafik Asiklik Terarah)** | Grafik ketergantungan dibuat dari referensi sumber daya (`aws_subnet.main.vpc_id = aws_vpc.main.id`), memungkinkan pembuatan paralel dan penghancuran urutan terbalik. |
-| **SOP / `age`** | **SOPS**: mengenkripsi *nilai* di dalam YAML/JSON/INI sambil membiarkan kunci dapat dibaca untuk perbedaan Git. **`age`**: alat enkripsi file modern dan dapat diaudit menggantikan GPG dengan kunci X25519. |
+### Prinsip dan Arsitektur Infrastructure as Code
+IaC modern memperlakukan penyediaan infrastruktur sebagai pengembangan perangkat lunak yang deterministik dan terkontrol versi:
+- **Model Deklaratif vs. Imperatif**: Otomasi imperatif menentukan langkah-langkah temporal yang tepat ("alokasikan subnet A, lalu buat rute B"); IaC deklaratif menentukan grafik status target ("pastikan subnet A ada dengan rute B terpasang"). Mesin secara otomatis menyintesis mutasi yang diperlukan.
+- **Arsitektur Penyedia (Provider)**: Plugin biner Go yang dikompilasi (seperti `terraform-provider-aws` atau `terraform-provider-libvirt`) yang berkomunikasi dengan mesin inti melalui soket lokal `gRPC`. Penyedia menerjemahkan skema HCL generik ke dalam panggilan API cloud/hypervisor target yang konkret.
+- **Mesin Status (`terraform.tfstate`)**: Pemetaan JSON persisten yang menghubungkan alamat HCL yang dideklarasikan (`aws_instance.web`) dengan pengenal sumber daya penyedia sebenarnya (`i-0abc123...`) dan atribut yang dicatat. Berkas status berfungsi sebagai sumber kebenaran tunggal mesin di antara proses eksekusi.
+- **Drift Infrastruktur**: Perbedaan yang terjadi ketika sumber daya cloud atau hypervisor dunia nyata dimodifikasi di luar pita (melalui konsol web atau perintah CLI langsung) tanpa memperbarui kode HCL atau menjalankan rencana rekonsiliasi.
+- **Backend Jarak Jauh dan Penguncian Terdistribusi**: Mekanisme penyimpanan terpusat (S3, GCS, PostgreSQL, HTTP) yang dipadukan dengan sistem penguncian terdistribusi (seperti DynamoDB atau sewa objek) untuk menjamin integritas status dan mencegah kerusakan akibat eksekusi plan/apply bersamaan di antara tim.
+- **Directed Acyclic Graph (`DAG`)**: Grafik ketergantungan internal yang disintesis dari referensi atribut antar-sumber daya (`aws_subnet.main.vpc_id = aws_vpc.main.id`). Mesin menggunakan pengurutan topologis untuk menyediakan sumber daya independen secara paralel sambil memastikan penghancuran dengan urutan terbalik yang ketat.
+- **Rahasia GitOps Terenkripsi (`SOPS` & `age`)**: Manajemen rahasia yang terintegrasi ke dalam repositori kode. `SOPS` mengenkripsi *nilai* sensitif di dalam file YAML, JSON, atau INI sambil menjaga kunci tingkat atas tetap tidak terenkripsi agar diff Git terbaca, memanfaatkan kunci modern `age` (`X25519`) tanpa kerumitan GPG.
 
 ---
 

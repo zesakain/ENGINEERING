@@ -1,7 +1,7 @@
 ---
 i18n:
   source: subjects/engineering-operations/m1-git-cicd-and-engineering-ops.md
-  source_hash: 73ecef4c73e8
+  source_hash: 4744f315dfb5
   status: translated
 ---
 
@@ -48,25 +48,17 @@ Tanpa kontrol versi yang disiplin, CI/CD, dan dokumentasi operasional, infrastru
 - **CI/CD (2000-an–2020-an)**: Berevolusi dari CruiseControl dan Jenkins (server build yang sangat penting dan dikonfigurasi dengan GUI) menjadi **Pipeline-as-Code** (`.gitlab-ci.yml`, `.github/workflows/*.yml`), runner berbasis container sementara, identitas beban kerja OIDC, dan **GitOps** (diciptakan oleh Weaveworks pada tahun 2017).
 - **Operasi Teknik**: **ADRs** yang dipinjam (dipopulerkan oleh Michael Nygard pada tahun 2011), **Blameless Postmortems** (diadaptasi dari rekayasa faktor manusia penerbangan/kesehatan dan Google SRE), dan **NetBox/YAML IPAM** untuk menggantikan spreadsheet statis dan diagram Visio yang sudah usang.
 
-### 2.2 Kosakata Kanonik
-| Istilah | Definisi |
-| :--- | :--- |
-| **Penyimpanan Objek** | Basis data nilai kunci Git yang dapat dialamatkan konten di bawah `.git/objects/`, dikunci oleh intisari SHA-1 (atau SHA-256). |
-| **Gumpalan** | Objek Git yang tidak dapat diubah menyimpan konten file mentah tanpa nama file atau izin. |
-| **Pohon** | Nama file pemetaan objek Git, mode file, dan OID gumpalan/pohon anak (analog dengan direktori). |
-| **Berkomitmen** | Objek Git menunjuk ke OID pohon akar, nol atau lebih OID komit induk, metadata penulis/pengikut, dan pesan. |
-| **OID** | Pengidentifikasi Objek—hash 40-hex-char SHA-1 (atau 64-hex-char SHA-256) dari objek Git. |
-| **Referensi** | Pointer yang dapat dibaca manusia (misalnya `refs/heads/main`) yang berisi OID 40/64 karakter. |
-| **KEPALA** | Referensi simbolis (biasanya `ref: refs/heads/main`) yang mengidentifikasi cabang atau komit yang sedang diperiksa. |
-| **Indeks (Area Pementasan)** | File cache biner (`.git/index`) yang menyimpan usulan status pohon akar berikutnya dan metadata `stat()`. |
-| **DAG** | Grafik Asiklik Terarah yang dibentuk oleh komit yang menunjuk ke belakang ke komit induknya. |
-| **CI (Integrasi Berkelanjutan)** | Pembuatan otomatis, linting, pengujian, dan pemindaian keamanan pada setiap penerapan/PR. |
-| **CD (Pengiriman / Penerapan Berkelanjutan)** | Pengemasan otomatis dan promosi artefak terverifikasi ke lingkungan pementasan/produksi. |
-| **GitOps** | Model operasional yang mana Git adalah satu-satunya sumber kebenaran dan agen rekonsiliasi menyatukan keadaan aktif agar sesuai dengan Git. |
-| **IPAM** | Manajemen Alamat IP—pelacakan resmi awalan IP, subnet, VLAN, VRF, dan penetapan. |
-| **ADR** | Catatan Keputusan Arsitektur—dokumen singkat dan tidak dapat diubah yang berisi keputusan teknis yang signifikan, konteksnya, dan konsekuensinya. |
-| **Buku Run** | Prosedur operasional langkah demi langkah untuk pemeliharaan rutin, failover, atau mitigasi insiden. |
-| **Postmortem Tak Bercela** | Tinjauan insiden terstruktur berfokus pada penyebab dan upaya perlindungan sistemik, bukan kesalahan individu. |
+### 2.2 Kontrol Versi, Arsitektur Pipeline, dan Disiplin Operasional
+Rekayasa sistem modern mengoperasionalkan infrastruktur, kode, dan dokumentasi melalui kontrol versi deterministik dan rekonsiliasi otomatis:
+- **Basis Data Objek yang Dapat Dialamatkan Konten (Content-Addressable Object Database)**: Lapisan penyimpanan internal Git yang berlokasi di `.git/objects/`. Objek di-hash secara kriptografis dan diindeks berdasarkan intisari SHA-1 atau SHA-256 (`OID`), menjadikan riwayat repositori tahan rusak dan tidak dapat diubah (immutable).
+- **Primitif Objek Git (`Blob`, `Tree`, `Commit`)**: Tiga objek struktural fundamental. Sebuah **Blob** menyimpan byte file mentah tanpa metadata. Sebuah **Tree** memetakan nama file, mode eksekusi UNIX, dan OID blob/tree anak (mewakili direktori). Sebuah **Commit** merangkum pointer root tree, tautan commit induk, metadata penulis, dan tanda tangan kriptografi.
+- **Referensi dan Pointer Simbolis (`Ref` & `HEAD`)**: Pointer ramah manusia yang dapat diubah (`refs/heads/main`) yang menyimpan hash objek 40 atau 64 karakter tertentu. `HEAD` adalah referensi simbolis yang menunjukkan cabang aktif atau status commit yang sedang diperiksa.
+- **Index Staging (`.git/index`)**: Cache biner kritis yang menyimpan status pohon berikutnya yang diusulkan bersama metadata file `stat()`, memisahkan pengeditan direktori kerja dari pembuatan commit.
+- **Directed Acyclic Graph (`DAG`)**: Struktur matematis riwayat Git yang dibentuk oleh commit yang merujuk ke commit induk langsungnya mundur dalam waktu, memfasilitasi isolasi cabang yang cepat dan penggabungan tiga arah (three-way merge).
+- **Continuous Integration & Delivery (`CI` / `CD`)**: Pipeline pengiriman otomatis. CI memvalidasi setiap push kode melalui kompilasi, linting statis, pengujian unit, dan audit kerentanan. CD mengemas artefak yang diverifikasi dan mengorkestrasi promosi bertahap ke lingkungan target.
+- **Infrastructure as Code yang Terekonsiliasi (`GitOps`)**: Model operasional di mana Git berfungsi sebagai satu-satunya sumber kebenaran untuk status sistem yang dideklarasikan. Pengontrol rekonsiliasi di dalam kluster terus mengaudit infrastruktur langsung dan mengonvergensikan perbedaan kembali ke garis dasar Git.
+- **Manajemen Alamat IP (`IPAM`) & Architecture Decision Records (`ADR`)**: Sumber kebenaran operasional. Tim modern memelihara topologi jaringan dan alokasi subnet secara terprogram melalui NetBox atau definisi YAML terstruktur, sementara Architecture Decision Records mendokumentasikan keputusan teknis penting, pertukaran (trade-off), dan keputusan operasional dalam file markdown berversi yang tidak dapat diubah.
+- **Runbook & Postmortem Bebas Menyalahkan**: Prosedur operasional untuk pemeliharaan atau failover, dilengkapi dengan tinjauan insiden terstruktur yang menganalisis perlindungan sistemik alih-alih kesalahan operator individual.
 
 ---
 

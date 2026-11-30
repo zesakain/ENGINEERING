@@ -22,20 +22,16 @@ Relational DBMSs (PostgreSQL, MariaDB/MySQL) solve these using **the relational 
 
 ## 2. History and Terminology
 
-| Term / Acronym | Expansion / Origin | Meaning |
-| :--- | :--- | :--- |
-| **Relational Model** | E. F. Codd (1970, IBM) | Data represented as mathematical relations (tables) of tuples (rows) and attributes (columns), queried declaratively via relational algebra. |
-| **SQL** | Structured Query Language | Declarative language (DDL, DML, DCL, TCL) standardized by ANSI/ISO (ISO/IEC 9075). |
-| **ACID** | Atomicity, Consistency, Isolation, Durability | Coined by Haerder & Reuter (1983) to define transaction correctness guarantees. |
-| **MVCC** | Multi-Version Concurrency Control | Concurrency model where readers never block writers and writers never block readers by maintaining multiple row versions. |
-| **WAL** | Write-Ahead Logging | Durability invariant: log records describing a change must be flushed (`fsync`) to stable storage *before* dirty data pages are written. |
-| **LSN** | Log Sequence Number | Monotonically increasing 64-bit byte offset in the PostgreSQL WAL stream (e.g., `0/16B4A80`). |
-| **Binlog** | Binary Log (MySQL/MariaDB) | Ordered log of logical row/statement mutations used for replication and PITR (separate from InnoDB's physical redo log). |
-| **GTID** | Global Transaction Identifier | Unique cluster-wide transaction ID in MariaDB/MySQL (`domain-server_id-seq`) simplifying replica failover. |
-| **B+Tree** | Balanced Tree (Bayer & McCreight, 1972) | Page-oriented balanced search tree where keys reside in internal nodes and all data/tuple pointers reside in linked leaf pages. |
-| **LSM-Tree** | Log-Structured Merge-Tree (O'Neil et al., 1996) | Write-optimized index buffering writes in memory (`MemTable`) and flushing immutable sorted runs (`SSTables`) compacted in background. |
-| **PITR** | Point-in-Time Recovery | Restoring a physical base backup and replaying archived WAL/binlog segments up to a target timestamp, LSN, or transaction ID. |
-| **XID** | Transaction ID | 32-bit (PostgreSQL) or 64-bit identifier assigned to mutating transactions for MVCC visibility. |
+## 2. Database Architecture and Transaction Mechanics
+Relational database management systems guarantee structural integrity and isolation through foundational computer science mechanisms:
+- **Relational Data Model**: Conceived by E. F. Codd (1970, IBM). Entities and relationships are represented as mathematical relations (tables) composed of typed tuples (rows) and attributes (columns), queried via declarative relational algebra rather than physical disk offset pointers.
+- **Structured Query Language (`SQL`)**: An ISO/IEC standard language divided into operational sublanguages: Data Definition (`DDL`), Data Manipulation (`DML`), Data Control (`DCL`), and Transaction Control (`TCL`).
+- **ACID Transaction Guarantees**: Formulated by Haerder and Reuter (1983). **Atomicity** ensures all-or-nothing execution; **Consistency** preserves declared schema constraints; **Isolation** guarantees that concurrent transactions execute as if strictly serial; **Durability** guarantees committed mutations survive subsequent system crashes or power failures.
+- **Multi-Version Concurrency Control (`MVCC`)**: A non-locking concurrency architecture. Instead of acquiring exclusive table or row locks during reads, the database preserves multiple historical row versions tagged with transaction identifiers (`XID`). Readers never block mutating writers, and writers never block concurrent readers.
+- **Write-Ahead Logging (`WAL`)**: The fundamental durability invariant in database engines. Before any dirty in-memory data page is flushed to the table tablespace, the delta log entry describing the mutation must be forced to disk via `fsync()` into an append-only WAL segment. Progress is tracked via 64-bit monotonically increasing Log Sequence Numbers (`LSN`).
+- **Binary Logging and Replication (`binlog` & `GTID`)**: In MySQL/MariaDB architectures, the binary log records logical statement or row modifications for cross-node replication and recovery, separate from InnoDB's internal physical redo logs. Global Transaction Identifiers (`GTID`) assign cluster-unique IDs (`domain-server_id-seq`) allowing seamless replica failover without manual log coordinate calculation.
+- **Index Data Structures ($B^+$-Tree vs. LSM-Tree)**: Read-optimized database engines structure indexes as balanced, page-oriented $B^+$-Trees where internal nodes route searches and linked leaf nodes store row pointers. Write-heavy systems employ Log-Structured Merge-Trees (`LSM-Tree`), absorbing inserts into an in-memory `MemTable` and flushing sorted immutable runs (`SSTables`) compacted asynchronously.
+- **Point-in-Time Recovery (`PITR`)**: A disaster recovery procedure that restores a consistent physical base backup and continuously replays archived WAL or binlog stream segments up to an exact microsecond timestamp, LSN, or transaction boundary, recovering the database from catastrophic operational errors.
 
 ---
 

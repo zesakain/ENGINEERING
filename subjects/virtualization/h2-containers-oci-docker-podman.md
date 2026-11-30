@@ -39,11 +39,12 @@ Before containers, deploying applications across environments suffered from **"w
 - **2015 — OCI (Open Container Initiative)**: Standardized the **Runtime Specification** (`runc`), **Image Specification**, and **Distribution Specification** so containers are vendor-neutral.
 - **2018–present — Podman & `cgroups v2`**: Red Hat introduced **Podman** as a daemonless, rootless-first alternative to Docker's root-owned `dockerd` daemon, alongside `cgroups v2` (unified hierarchy) in Linux 4.5+.
 
-### 2.2 Canonical Vocabulary
-- **OCI Image**: An immutable, tar-layered bundle of rootfs diffs + JSON config + SHA-256 manifest.
-- **OCI Runtime (`runc` / `crun`)**: Low-level CLI that consumes an OCI bundle (`config.json` + `rootfs/`) and invokes kernel syscalls (`clone`, `unshare`, `pivot_root`) to spawn the container process.
-- **CRI (Container Runtime Interface)**: gRPC API used by Kubernetes (`kubelet`) to talk to high-level runtimes (`containerd`, `CRI-O`).
-- **Rootless Container**: A container created and executed by an unprivileged host user without `root` privileges, using `user` namespaces and UID/GID mapping (`/etc/subuid`, `/etc/subgid`).
+### 2.2 Container Isolation and OCI Architecture
+Containers are not emulated virtual machines; they are ordinary Linux processes governed by kernel isolation primitives and open packaging standards:
+- **Open Container Initiative (`OCI`) Image**: An immutable, content-addressable archive consisting of ordered tar layers (representing filesystem diffs), an execution configuration JSON document, and a cryptographic SHA-256 manifest.
+- **Low-Level OCI Runtime (`runc` / `crun`)**: A lightweight binary implementing the OCI Runtime Specification. It consumes an unpacked filesystem bundle (`config.json` + `rootfs/`), executes the underlying kernel syscalls (`clone`, `unshare`, `pivot_root`), configures namespaces and cgroups, and invokes `execve()` to launch the target process.
+- **Container Runtime Interface (`CRI`)**: A standardized `gRPC` interface allowing container orchestrators (such as the Kubernetes `kubelet`) to manage lifecycle operations across high-level runtimes (`containerd`, `CRI-O`) without vendor lock-in.
+- **Rootless Container Execution**: A security paradigm allowing unprivileged host users to launch containers without root access or a root daemon. By combining user namespaces (`CLONE_NEWUSER`) with subordinate UID/GID mappings (`/etc/subuid`, `/etc/subgid`), root inside the container maps to an unprivileged UID on the host, preventing host takeover upon container escape.
 
 ---
 
