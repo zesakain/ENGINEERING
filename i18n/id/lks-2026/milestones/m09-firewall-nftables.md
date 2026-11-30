@@ -1,14 +1,14 @@
 ---
 i18n:
   source: lks-2026/milestones/m09-firewall-nftables.md
-  source_hash: bdb0f18880e1
+  source_hash: 014f6ca65c49
   status: translated
 ---
 
 # Milestone 09: Perimeter Firewall & NAT dengan `nftables` (`fw`)
 
 **Lagu:** Jalur Pembelajaran Teknik Linier LKS 2026  
-**OS Utama:** Debian 12 (Kutu Buku)  
+**OS Utama:** Debian 12 (Bookworm)  
 **Host Sasaran:** `fw.nusantara.id` (`INT 10.0.1.254`, `DMZ 10.0.2.254`, `WAN 200.200.200.254`, `MGMT 172.20.0.12`)  
 **Prasyarat:** Pencapaian 01–08 (penerusan IP, pengalamatan zona, DNS `10.0.1.10`, HAProxy `10.0.2.10`)
 
@@ -327,6 +327,9 @@ table inet filter {                 # '{' opens table block
 
         ct state invalid drop
         ct state established,related accept
+
+        # TCP MSS clamping for VPN / MTU mismatch (prevents PMTUD black hole drops)
+        tcp flags syn tcp option maxseg size set rt mtu
 
         # Preserve MGMT TCP 9000 across all servers
         iifname $IF_MGMT tcp dport 9000 accept

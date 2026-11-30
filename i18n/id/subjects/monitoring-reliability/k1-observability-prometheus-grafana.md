@@ -502,29 +502,29 @@ sudo systemctl enable --now prometheus
 
 Buktikan kebenaran menyeluruh di setiap lapisan:
 1. **Sintaks & Aturan:**
-   ``` pesta
-   promtool periksa konfigurasi /etc/prometheus/prometheus.yml
+   ```bash
+   promtool check config /etc/prometheus/prometheus.yml
    amtool check-config /etc/alertmanager/alertmanager.yml
    rsyslogd -N1
    ```
 2. **Status Layanan & Soket:**
-   ``` pesta
-   status sistemctl prometheus alertmanager grafana-server
+   ```bash
+   systemctl status prometheus alertmanager grafana-server
    ss -tulpn | grep -E '9090|9093|9100|3000'
    ```
 3. **Pemeriksaan Tingkat Protokol:**
-   ``` pesta
+   ```bash
    # Verifikasi format eksposisi eksportir
-   curl -s http://localhost:9100/metrics | metrik pemeriksaan alat promosi
+   curl -s http://localhost:9100/metrics | promtool check metrics
    # Verifikasi kesehatan target Prometheus melalui API
-   curl -s http://localhost:9090/api/v1/targets | jq '.data.target aktif[] | {pekerjaan: .labels.job, kesehatan: .health, lastError: .lastError}'
+   curl -s http://localhost:9090/api/v1/targets | jq '.data.activeTargets[] | {job: .labels.job, health: .health, lastError: .lastError}'
    # Verifikasi evaluasi PromQL
-   curl -s --data-urlencode 'query=up' http://localhost:9090/api/v1/query | jq.
+   curl -s --data-urlencode 'query=up' http://localhost:9090/api/v1/query | jq .
    ```
 4. **Pemeriksaan Pipa Log:**
-   ``` pesta
-   logger -p local0.peringatkan "SEA_LOG_PROBE_TEST"
-   jurnalctl -n 5 --tanpa pager
+   ```bash
+   logger -p local0.warn "SEA_LOG_PROBE_TEST"
+   journalctl -n 5 --no-pager
    ```
 
 ---
@@ -605,7 +605,7 @@ OpenMetrics mendukung **Exemplars**: melampirkan sampel `trace_id` ke kenaikan b
 2. **Pengetahuan yang Diperlukan:** Linux `systemd`, HTTP, YAML, PromQL dasar.
 3. **Lingkungan yang Diperlukan:** 1 VM Linux (Debian 12 atau Rocky 9) atau 3 container OCI di jaringan jembatan bersama.
 4. **Topologi:**
-   ```teks
+   ```text
    [node_exporter :9100] <---scrape--- [Prometheus :9090] --- peringatan---> [Manajer Peringatan :9093]
                                               ^
                                               | PromQL
@@ -620,9 +620,9 @@ OpenMetrics mendukung **Exemplars**: melampirkan sampel `trace_id` ke kenaikan b
    - Validasi dengan `promtool check config` dan `promtool check rules`, lalu mulai layanan.
 8. **Perilaku yang Diharapkan:** Kedua target menunjukkan `health: "up"` di Prometheus; tidak ada peringatan yang menyala.
 9. **Perintah Verifikasi:**
-   ``` pesta
-   promtool periksa konfigurasi /etc/prometheus/prometheus.yml
-   curl -s http://127.0.0.1:9090/api/v1/targets | jq '.data.target aktif[].kesehatan'
+   ```bash
+   promtool check config /etc/prometheus/prometheus.yml
+   curl -s http://127.0.0.1:9090/api/v1/targets | jq '.data.activeTargets[].health'
    # Diharapkan: "naik", "naik"
    ```
 10. **Skenario Kegagalan (Injeksi Kesalahan yang Disengaja):**

@@ -97,10 +97,10 @@ Empty: head == tail | Full: (head - tail) == N
 - **Struct Padding & Alignment Math**: Kompiler menyisipkan byte padding sehingga anggota $k$-byte berada pada alamat yang habis dibagi $k$ (misalnya, `uint64_t` pada perataan 8-byte), dan memasukkan total ukuran struct ke kelipatan perataan anggota terbesarnya:
   ```c
   // Dibongkar: sizeof(struct bad) == 24 byte (14 byte terbuang!)
-  struct buruk { uint8_t a; /* bantalan 7B */ uint64_t b; uint8_t c; /* Bantalan ekor 7B */ };
+  struct bad  { uint8_t a; /* 7B pad */ uint64_t b; uint8_t c; /* 7B tail pad */ };
 
   // Diurutkan ulang dari yang terbesar ke terkecil: sizeof(struct good) == 16 byte (33% lebih kecil!)
-  struct bagus { uint64_t b; uint8_t a; uint8_t c; /* Bantalan ekor 6B */ };
+  struct good { uint64_t b; uint8_t a; uint8_t c; /* 6B tail pad */ };
   ```
   Bidang pengurutan ulang cocok dengan elemen **4** `struct good` per baris cache 64 byte, bukan **2**, sehingga secara langsung meningkatkan throughput loop.
 
@@ -224,8 +224,8 @@ Pengembangan C dan inspeksi ELF/syscall memerlukan:
 - **B. Identitas Perintah**: `/usr/bin/readelf` (`binutils`).
 - **C. Tata Bahasa Sintaks**: `readelf [options] <elf-file>` — setidaknya satu tanda tampilan (`-h`, `-l`, `-S`, `-d`, `-s`, `-r`, `-a`) dan satu file target bersifat wajib.
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
-  readelf -W -d /usr/bin/ls | grep -E "DIPERLUKAN|RUNPATH|BIND_NOW"
+  ```bash
+  readelf -W -d /usr/bin/ls | grep -E "NEEDED|RUNPATH|BIND_NOW"
   ```
   - `-W` (`--wide`): Menonaktifkan pemotongan 80 kolom sehingga nama simbol panjang dan jalur perpustakaan dicetak secara penuh. Menghilangkan `-W` memotong simbol tengah keluaran!
   - `-d` (`--dynamic`): Membuang bagian `.dynamic` (memerlukan perpustakaan bersama, `RUNPATH`, `BIND_NOW` / flag RELRO penuh).
@@ -236,7 +236,7 @@ Pengembangan C dan inspeksi ELF/syscall memerlukan:
 - **G. Eksekusi & Pengamatan**:
   - Perintah: `readelf -h /bin/ls | grep -E "Class:|Type:|Machine:|Entry"`
   - Contoh Keluaran:
-    ```teks
+    ```text
       Kelas: ELF64
       Jenis: DYN (file Eksekusi Independen Posisi)
       Mesin: Perangkat Mikro Tingkat Lanjut X86-64
@@ -256,8 +256,8 @@ Pengembangan C dan inspeksi ELF/syscall memerlukan:
 - **B. Identitas Perintah**: `/usr/bin/objdump` (`binutils`).
 - **C. Tata Bahasa Sintaks**: `objdump [options] <objfile>` — memerlukan tanda tindakan (`-d`, `-D`, `-S`, `-T`, `-h`) dan objek/file ELF.
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
-  objdump -d -M intel -j .plt /bin/ls | kepala -n 20
+  ```bash
+  objdump -d -M intel -j .plt /bin/ls | head -n 20
   ```
   - `-d` (`--disassemble`): Membongkar bagian **yang dapat dieksekusi** saja (`.text`, `.plt`, `.init`). Menggunakan `-D` membongkar *semua* bagian (termasuk data sebagai instruksi yang tidak masuk akal).
   - `-M intel`: Mengalihkan output ke sintaks Intel (`mov rax, rdi` — tujuan terlebih dahulu) dan bukan sintaksis AT&T default GNU (`mov %rdi, %rax` — sumber terlebih dahulu).
@@ -268,7 +268,7 @@ Pengembangan C dan inspeksi ELF/syscall memerlukan:
 - **G. Eksekusi & Pengamatan**:
   - Perintah: `objdump -d -M intel -j .plt /bin/ls | head -n 14`
   - Contoh Keluaran:
-    ```teks
+    ```text
     0000000000004020 <.plt>:
         4020: ff 35 7a 6f 01 00 tekan QWORD PTR [rip+0x16f7a] # GOT[1]
         4026: f2 ff 25 7b 6f 01 00 bnd jmp QWORD PTR [rip+0x16f7b] # GOT[2] (_dl_runtime_resolve)
@@ -286,7 +286,7 @@ Pengembangan C dan inspeksi ELF/syscall memerlukan:
 - **B. Identitas Perintah**: `/usr/bin/ldd` (pembungkus skrip shell memanggil `ld-linux.so` dengan `LD_TRACE_LOADED_OBJECTS=1`; paket: `libc-bin` di Debian/Ubuntu, `glibc-common` di RHEL).
 - **C. Tata Bahasa Sintaks**: `ldd [options] <file>...`
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
+  ```bash
   ldd -u -r /bin/ls
   ```
   - `-u`: Laporan **dependensi langsung yang tidak digunakan** (perpustakaan tertaut ke `NEEDED` yang simbolnya tidak pernah dipanggil—kandidat untuk `-Wl,--as-needed`).
@@ -297,7 +297,7 @@ Pengembangan C dan inspeksi ELF/syscall memerlukan:
 - **G. Eksekusi & Pengamatan**:
   - Perintah: `ldd /bin/ls`
   - Contoh Keluaran:
-    ```teks
+    ```text
             linux-vdso.so.1 (0x00007ffc...)
             libselinux.so.1 => /lib/x86_64-linux-gnu/libselinux.so.1 (0x00007f...)
             libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f...)
@@ -316,7 +316,7 @@ Pengembangan C dan inspeksi ELF/syscall memerlukan:
 - **B. Identitas Perintah**: `/usr/bin/strace` (`strace`).
 - **C. Tata Bahasa Sintaks**: `strace [options] <command [args]> | -p <pid>` — opsi harus muncul **sebelum** `<command>` (opsi setelah `<command>` diteruskan ke target!).
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
+  ```bash
   strace -f -tt -T -s 256 -e trace=file -o /tmp/trace.log ls /etc/hosts
   ```
   - `-f`: Mengikuti proses anak dan thread yang dibuat melalui `fork()`/`clone()`. Menghilangkan `-f` akan melewatkan proses pekerja!
@@ -330,7 +330,7 @@ Pengembangan C dan inspeksi ELF/syscall memerlukan:
 - **G. Eksekusi & Pengamatan**:
   - Perintah: `strace -e trace=openat,write ls /nonexistent 2>&1 | tail -n 5`
   - Contoh Keluaran:
-    ```teks
+    ```text
     openat(AT_FDCWD, "/nonexistent", O_RDONLY|O_NONBLOCK|...) = -1 ENOENT (Tidak ada file atau direktori seperti itu)
     write(2, "ls: tidak dapat mengakses '/tidak ada'...", 55) = 55
     ```
@@ -395,10 +395,10 @@ sudo ldconfig
 ## 10. Verifikasi dan Validasi
 
 1. **Verifikasi Jenis ELF & Mitigasi Keamanan**:
-   ``` pesta
-   readelf -h aplikasi | grep -E "Jenis:|Entri"
-   readelf -l aplikasi | grep -E "INTERP|GNU_STACK|GNU_RELRO"
-   readelf -d aplikasi | grep -E "DIPERLUKAN|BIND_NOW|RUNPATH"
+   ```bash
+   readelf -h app | grep -E "Type:|Entry"
+   readelf -l app | grep -E "INTERP|GNU_STACK|GNU_RELRO"
+   readelf -d app | grep -E "NEEDED|BIND_NOW|RUNPATH"
    ```
    Yang diharapkan: `Type: DYN (Position-Independent Executable file)`, `GNU_STACK` adalah `RW` (bukan `RWE`), dan `BIND_NOW` hadir (RELRO Penuh).
 2. **Verifikasi Resolusi Perpustakaan Bersama**:
@@ -456,7 +456,7 @@ sudo ldconfig
 2. **Pengetahuan yang Diperlukan**: Bagian 3–8 modul ini.
 3. **Lingkungan yang Diperlukan**: VM Linux dengan `gcc`, `binutils`, `strace`, dan `libc-bin`/`glibc-common`.
 4. **Topologi Sistem**:
-   ```teks
+   ```text
    [halo.c] --(gcc)--> [halo ELF] --(PT_INTERP: ld-linux.so)--> [libdemo.so + libc.so.6]
    ```
 5. **Rencana Pengalamatan & Penamaan**: Direktori kerja `~/lab-a3/`.

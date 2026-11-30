@@ -460,32 +460,32 @@ sudo nmcli con mod enp2s0 +ipv4.routing-rules "priority 100 from 198.51.100.10/3
 5. **Rencana Pengalamatan:** `10.1.0.0/24` (kiri), `10.2.0.0/24` (kanan).
 6. **Kondisi Awal:** Bersihkan namespace.
 7. **Tugas:**
-   ``` pesta
-   sudo ip netns tambahkan ns-host && sudo ip netns tambahkan ns-r1 && sudo ip netns tambahkan ns-dst
-   sudo ip link tambahkan tipe v1 dan nama rekan r1a
-   sudo ip link tambahkan r1b ketik nama rekan veth v2
+   ```bash
+   sudo ip netns add ns-host && sudo ip netns add ns-r1 && sudo ip netns add ns-dst
+   sudo ip link add v1 type veth peer name r1a
+   sudo ip link add r1b type veth peer name v2
    sudo ip link set v1 netns ns-host
    sudo ip link set r1a netns ns-r1 && sudo ip link set r1b netns ns-r1
    sudo ip link set v2 netns ns-dst
 
-   sudo ip -n ns-host addr tambahkan 10.1.0.10/24 dev v1 && sudo ip -n ns-host link set v1 up
-   sudo ip -n rute ns-host tambahkan default melalui 10.1.0.1
+   sudo ip -n ns-host addr add 10.1.0.10/24 dev v1 && sudo ip -n ns-host link set v1 up
+   sudo ip -n ns-host route add default via 10.1.0.1
 
-   sudo ip -n ns-r1 addr tambahkan 10.1.0.1/24 dev r1a && sudo ip -n ns-r1 tautan atur r1a up
-   sudo ip -n ns-r1 addr tambahkan 10.2.0.1/24 dev r1b && sudo ip -n ns-r1 tautan atur r1b up
+   sudo ip -n ns-r1 addr add 10.1.0.1/24 dev r1a && sudo ip -n ns-r1 link set r1a up
+   sudo ip -n ns-r1 addr add 10.2.0.1/24 dev r1b && sudo ip -n ns-r1 link set r1b up
    sudo ip netns exec ns-r1 sysctl -w net.ipv4.ip_forward=1
 
-   sudo ip -n ns-dst addr tambahkan 10.2.0.20/24 dev v2 && sudo ip -n ns-dst tautan set v2 up
-   sudo ip -n rute ns-dst tambahkan default melalui 10.2.0.1
+   sudo ip -n ns-dst addr add 10.2.0.20/24 dev v2 && sudo ip -n ns-dst link set v2 up
+   sudo ip -n ns-dst route add default via 10.2.0.1
 
 # Konfigurasikan tabel Perutean Kebijakan 100 di ns-host untuk 10.2.0.0/24
-   sudo ip -n rute ns-host tambahkan 10.2.0.0/24 melalui 10.1.0.1 tabel 100
-   sudo ip -n aturan ns-host tambahkan dari 10.1.0.10/32 tabel 100 prioritas 100
+   sudo ip -n ns-host route add 10.2.0.0/24 via 10.1.0.1 table 100
+   sudo ip -n ns-host rule add from 10.1.0.10/32 table 100 priority 100
    ```
 8. **Perilaku yang Diharapkan:** `ip -n ns-host route get 10.2.0.20 from 10.1.0.10` diselesaikan melalui `table 100`, dan `ping` + `traceroute -n 10.2.0.20` berhasil dalam 2 lompatan (`10.1.0.1`, `10.2.0.20`).
 9. **Perintah Verifikasi:**
-   ``` pesta
-   sudo ip -n rute ns-host dapatkan 10.2.0.20 dari 10.1.0.10
+   ```bash
+   sudo ip -n ns-host route get 10.2.0.20 from 10.1.0.10
    sudo ip netns exec ns-host traceroute -n 10.2.0.20
    ```
 10. **Skenario Kegagalan (Injeksi Kesalahan — Rute Kembali Hilang + Penerusan Dinonaktifkan):**
@@ -495,7 +495,7 @@ sudo nmcli con mod enp2s0 +ipv4.routing-rules "priority 100 from 198.51.100.10/3
 11. **Panduan Mengatasi Masalah Sistematis:**
     - Capture pada `r1a` dan `r1b` secara bersamaan: jika paket masuk ke `r1a` dan tidak pernah keluar dari `r1b`, centang `ip_forward` dan `rp_filter`. Jika mereka keluar dari `r1b` dan mencapai `v2` tanpa balasan, jalankan `ip -n ns-dst route get 10.1.0.10`.
 12. **Pembersihan dan Pemulihan:**
-    ``` pesta
+    ```bash
     sudo ip netns del ns-host && sudo ip netns del ns-r1 && sudo ip netns del ns-dst
     ```
 13. **Eksperimen Lebih Lanjut:** Tambahkan router kedua `ns-r2` antara `ns-host` dan `ns-dst` untuk membuat jalur asimetris, lalu atur `rp_filter=1` vs `rp_filter=2` pada `ns-dst` untuk mengamati penurunan jalur balik yang ketat.

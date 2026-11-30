@@ -8,7 +8,7 @@ i18n:
 # Tonggak Pencapaian 07: Tingkat Web Backend Nginx (`web-01` & `web-02`)
 
 **Lagu:** Jalur Pembelajaran Teknik Linier LKS 2026  
-**OS Utama:** Debian 12 (Kutu Buku)  
+**OS Utama:** Debian 12 (Bookworm)  
 **Host Sasaran:** `web-01.nusantara.id` (`10.0.2.11`), `web-02.nusantara.id` (`10.0.2.12`)  
 **Prasyarat:** Pencapaian 01–06 (OS Dasar, IP/Routing, DNS, PKI/TLS)
 
@@ -502,7 +502,7 @@ Berlatihlah mendiagnosis kesalahan yang disengaja sebelum melanjutkan ke Milesto
 ### Kesalahan 1: Kesalahan Sintaks Titik Koma Hilang
 1. **Injeksi:** Edit `/etc/nginx/sites-available/nusantara-backend.conf` pada `web-01` dan hapus sisa `;` pada `index index.html;`.
 2. **Perhatikan:** Jalankan `sudo systemctl reload nginx` (gagal) dan `sudo nginx -t`:
-   ```teks
+   ```text
    nginx: [emerg] "}" tak terduga di /etc/nginx/sites-enabled/nusantara-backend.conf:8
    nginx: file konfigurasi /etc/nginx/nginx.conf tes gagal
    ```
@@ -512,7 +512,7 @@ Berlatihlah mendiagnosis kesalahan yang disengaja sebelum melanjutkan ke Milesto
 ### Kesalahan 2: Penolakan Izin File (`403 Forbidden`)
 1. **Suntikkan:** Jalankan `sudo chmod 0700 /var/www/nusantara/html && sudo chown root:root /var/www/nusantara/html/index.html && sudo chmod 0600 /var/www/nusantara/html/index.html`.
 2. **Perhatikan:** `curl -i http://10.0.2.11:8080/` mengembalikan `HTTP/1.1 403 Forbidden`. Periksa `error.log`:
-   ```teks
+   ```text
    [kesalahan] ... open() "/var/www/nusantara/html/index.html" gagal (13: Izin ditolak)
    ```
 3. **Pulihkan:** Pulihkan `sudo chown -R www-data:www-data /var/www/nusantara && sudo chmod 0755 /var/www/nusantara/html && sudo chmod 0644 /var/www/nusantara/html/index.html`.

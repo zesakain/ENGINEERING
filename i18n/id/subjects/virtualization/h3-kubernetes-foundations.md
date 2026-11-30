@@ -169,7 +169,7 @@ Karena Pod bersifat sementara, **Layanan** menyediakan IP virtual yang stabil (`
 - **B. Identitas Perintah**: `/usr/bin/kubectl` (Go biner, paket `kubectl`).
 - **C. Tata Bahasa Sintaks**: `kubectl [-n <ns>] <verb> <-f file | resource [name]> [flags]`
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
+  ```bash
   kubectl -n prod apply --server-side --dry-run=server -f deployment.yaml
   ```
   - `-n prod` — Menargetkan namespace `prod` (menggantikan namespace default konteks saat ini).
@@ -180,9 +180,9 @@ Karena Pod bersifat sementara, **Layanan** menyediakan IP virtual yang stabil (`
 - **E. Analisis Keputusan Teknik**: Lebih memilih `--dry-run=server` daripada `--dry-run=client` di CI/CD karena uji coba `client` melewatkan pemeriksaan RBAC dan mutasi/validasi webhook penerimaan (misalnya, Standar Keamanan Pod).
 - **F. Semantik Input/Output**: Membaca `~/.kube/config` (atau `$KUBECONFIG`) dan `deployment.yaml`; mengeluarkan HTTPS `PATCH` ke `/apis/apps/v1/namespaces/prod/deployments/...`; mencetak `deployment.apps/web-api serverside-applied (server dry run)` ke `stdout`.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
-  kubectl -n prod dapatkan pod -l app=web-api -o wide
-  kubectl -n penyebaran status peluncuran prod/web-api --timeout=60s
+  ```bash
+  kubectl -n prod get pods -l app=web-api -o wide
+  kubectl -n prod rollout status deployment/web-api --timeout=60s
   ```
 - **H. Variasi & Contoh Kontra**:
   - *Variasi*: `kubectl diff -f deployment.yaml` menunjukkan perbedaan terpadu antara status cluster aktif dan YAML lokal Anda sebelum menerapkan.
@@ -293,12 +293,12 @@ sudo sysctl --system
 ## 10. Verifikasi
 
 1. **Kesehatan Cluster & Control Plane**:
-   ``` pesta
-   kubectl get node -o wide # Semua node Status=Siap
-   kubectl get pods -n kube-system # apiserver, etcd, scheduler, controller-manager, coredns, cni Running
+   ```bash
+   kubectl get nodes -o wide            # Semua node Status=Siap
+   kubectl get pods -n kube-system      # apiserver, etcd, scheduler, controller-manager, coredns, cni Running
    ```
 2. **Penyelidikan Penemuan DNS & Layanan**:
-   ``` pesta
+   ```bash
    kubectl run dns-test --rm -it --restart=Never --image=busybox:1.36 -- nslookup kubernetes.default
    # Diharapkan: Menyelesaikan ke ClusterIP 10.96.0.1
    ```
@@ -378,8 +378,8 @@ sudo sysctl --system
     - Untuk Kesalahan A: `kubectl -n lab-k8s get endpointslices` tidak menunjukkan titik akhir (`<none>`); `kubectl describe svc web-svc` mengungkapkan `Selector: app=wrong` vs label Pod `app=web`.
     - Untuk Kesalahan B: `kubectl -n lab-k8s get pods` menunjukkan `0/1 Ready`; `kubectl describe pod` menampilkan `Readiness probe failed: HTTP probe failed with statuscode: 404`, menghapus Pod dari `EndpointSlice` sambil tetap menjalankannya.
 12. **Pembersihan dan Pemulihan**:
-    ``` pesta
-    kubectl hapus ns lab-k8s
+    ```bash
+    kubectl delete ns lab-k8s
     ```
 13. **Eksperimen Lebih Lanjut**: Tambahkan `NetworkPolicy` yang menolak semua masuknya `lab-k8s`, verifikasi waktu habis `curl`, lalu tambahkan aturan `allow` eksplisit dari Pod `role=client`.
 

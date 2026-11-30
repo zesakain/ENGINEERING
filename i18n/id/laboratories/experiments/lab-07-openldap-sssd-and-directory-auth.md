@@ -35,7 +35,7 @@ Rancang, terapkan, dan perkuat direktori identitas terpusat menggunakan OpenLDAP
 | Komponen | Spesifikasi |
 | :--- | :--- |
 | **Virtualisasi** | KVM/QEMU + libvirt (atau VirtualBox/Vagrant) |
-| **OS Utama (Server)** | Debian 12 (Kutu Buku) atau Ubuntu 24.04 LTS — `slapd` 2.5+ |
+| **OS Utama (Server)** | Debian 12 (Bookworm) atau Ubuntu 24.04 LTS — `slapd` 2.5+ |
 | **OS Utama (Klien)** | Debian 12 / Ubuntu 24.04 LTS (catatan RHEL 9 / Rocky 9 disediakan) |
 | **Hitung** | 2 vCPU, RAM 2 GB per VM |
 | **Domain** | `sea.lab` (`dc=sea,dc=lab`) |
@@ -99,15 +99,15 @@ flowchart LR
 ### Tugas 1: Instal OpenLDAP (`slapd`) dan Stage TLS Material di `ldap01.sea.lab`
 
 1. Instal paket secara non-interaktif dan atur akhiran dasar `dc=sea,dc=lab`:
-   ``` pesta
-   sudo pembaruan apt-get
-   sudo DEBIAN_FRONTEND=apt-get install noninteraktif -y slapd ldap-utils
-   sudo dpkg-reconfigure -f slapd noninteraktif || benar
+   ```bash
+   sudo apt-get update
+   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y slapd ldap-utils
+   sudo dpkg-reconfigure -f noninteractive slapd || true
    ```
    *(Jika `slapd` ditetapkan secara default ke domain lain, konfigurasikan ulang secara interaktif dengan `sudo dpkg-reconfigure slapd`, atur domain DNS `sea.lab`, organisasi `SEA Lab`, backend database `MDB`, dan kata sandi admin.)*
 
 2. Pastikan sertifikat TLS memiliki kepemilikan yang ketat sehingga `openldap` dapat membaca kunci privat tanpa memaparkannya ke world-read:
-   ``` pesta
+   ```bash
    sudo mkdir -p /etc/ldap/tls
    # Dengan asumsi ca.crt, ldap01.sea.lab.crt, ldap01.sea.lab.key disalin ke /etc/ldap/tls/
    sudo chown -R root:openldap /etc/ldap/tls
@@ -119,26 +119,26 @@ flowchart LR
 3. Konfigurasikan `cn=config` untuk TLS dan aktifkan `ldaps:///` bersama `ldap:///`:
    Buat `tls-config.ldif`:
    ```ldif
-   dn: cn=konfigurasi
-   tipe perubahan: modifikasi
-   ganti: olcTLSCACertificateFile
+   dn: cn=config
+   changetype: modify
+   replace: olcTLSCACertificateFile
    olcTLSCACertificateFile: /etc/ldap/tls/ca.crt
    -
-   ganti: olcTLSCertificateFile
+   replace: olcTLSCertificateFile
    olcTLSCertificateFile: /etc/ldap/tls/ldap01.sea.lab.crt
    -
-   ganti: olcTLSCertificateKeyFile
+   replace: olcTLSCertificateKeyFile
    olcTLSCertificateKeyFile: /etc/ldap/tls/ldap01.sea.lab.key
    -
-   ganti: olcTLSProtocolMin
+   replace: olcTLSProtocolMin
    olcTLSProtocolMin: 3.3
    ```
    Terapkan melalui `LDAPI` (auth `EXTERNAL` SASL sebagai root):
-   ``` pesta
-   sudo ldapmodify -Y EKSTERNAL -H ldapi:/// -f tls-config.ldif
+   ```bash
+   sudo ldapmodify -Y EXTERNAL -H ldapi:/// -f tls-config.ldif
    ```
    Perbarui `/etc/default/slapd` jadi `SLAPD_SERVICES="ldap:/// ldapi:/// ldaps:///"` dan mulai ulang `slapd`:
-   ``` pesta
+   ```bash
    sudo sed -i 's|^SLAPD_SERVICES=.*|SLAPD_SERVICES="ldap:/// ldapi:/// ldaps:///"|' /etc/default/slapd
    sudo systemctl restart slapd
    ```
@@ -148,36 +148,36 @@ flowchart LR
 Keanggotaan grup terbalik (`memberOf`) memungkinkan SSSD dan aplikasi menanyakan grup pengguna langsung dari entri pengguna, sementara `refint` mencegah DN anggota yang menggantung saat pengguna dihapus atau diganti namanya.
 
 1. Periksa modul yang sedang dimuat:
-   ``` pesta
-   sudo ldapsearch -Y EKSTERNAL -H ldapi:/// -b cn=config "(objectClass=olcModuleList)"
+   ```bash
+   sudo ldapsearch -Y EXTERNAL -H ldapi:/// -b cn=config "(objectClass=olcModuleList)"
    ```
 2. Buat `overlays.ldif` (sesuaikan `cn=module{0}` jika ada daftar modul lain):
    ```ldif
-   dn: cn=modul{0},cn=config
-   tipe perubahan: modifikasi
-   tambahkan: olcModuleLoad
-   olcModuleLoad: anggotaof
-   olcModuleLoad: menyempurnakan
+   dn: cn=module{0},cn=config
+   changetype: modify
+   add: olcModuleLoad
+   olcModuleLoad: memberof
+   olcModuleLoad: refint
 
    dn: olcOverlay=memberof,olcDatabase={1}mdb,cn=config
-   kelas objek: olcOverlayConfig
-   Kelas objek: olcMemberOf
+   objectClass: olcOverlayConfig
+   objectClass: olcMemberOf
    olcOverlay: memberof
-   olcMemberOfDangling: abaikan
-   olcMemberOfRefInt: BENAR
+   olcMemberOfDangling: ignore
+   olcMemberOfRefInt: TRUE
    olcMemberOfGroupOC: groupOfNames
-   olcMemberOfMemberAD: anggota
-   olcMemberOfMemberOfAD: anggota
+   olcMemberOfMemberAD: member
+   olcMemberOfMemberOfAD: memberOf
 
    dn: olcOverlay=refint,olcDatabase={1}mdb,cn=config
-   kelas objek: olcOverlayConfig
-   kelas objek: olcRefintConfig
-   olcOverlay: menyempurnakan
-   olcRefintAttribute: anggota dari pemilik manajer anggota
+   objectClass: olcOverlayConfig
+   objectClass: olcRefintConfig
+   olcOverlay: refint
+   olcRefintAttribute: memberof member manager owner
    ```
    Terapkan:
-   ``` pesta
-   sudo ldapmodify -Y EKSTERNAL -H ldapi:/// -f overlay.ldif
+   ```bash
+   sudo ldapmodify -Y EXTERNAL -H ldapi:/// -f overlays.ldif
    ```
 
 ### Tugas 3: Menerapkan ACL Aman di `olcDatabase={1}mdb,cn=config`
@@ -293,14 +293,14 @@ ldapadd -ZZ -H ldap://ldap01.sea.lab -D "cn=admin,dc=sea,dc=lab" -W -f dit-base.
 ### Tugas 5: Konfigurasi SSSD, NSS, dan PAM di `app01.sea.lab`
 
 1. Instal utilitas klien SSSD dan LDAP:
-   ``` pesta
-   sudo pembaruan apt-get
+   ```bash
+   sudo apt-get update
    sudo apt-get install -y sssd sssd-ldap libnss-sss libpam-sss ldap-utils
    ```
 2. Instal sertifikat CA internal ke dalam penyimpanan kepercayaan sistem:
-   ``` pesta
+   ```bash
    sudo cp ca.crt /usr/local/share/ca-certificates/sea-ca.crt
-   sudo perbarui-ca-sertifikat
+   sudo update-ca-certificates
    ```
    *(RHEL/Rocky: salin ke `/etc/pki/ca-trust/source/anchors/sea-ca.crt` dan jalankan `sudo update-ca-trust`.)*
 
@@ -308,12 +308,12 @@ ldapadd -ZZ -H ldap://ldap01.sea.lab -D "cn=admin,dc=sea,dc=lab" -W -f dit-base.
    ``` ini
    [sssd]
    config_file_version = 2
-   jasa = nss, pam
-   domain = sea.lab
+   services = nss, pam
+   domains = sea.lab
 
-   [tidak]
-   filter_groups = akar
-   filter_users = akar
+   [nss]
+   filter_groups = root
+   filter_users = root
 
    [pam]
 
@@ -324,28 +324,28 @@ ldapadd -ZZ -H ldap://ldap01.sea.lab -D "cn=admin,dc=sea,dc=lab" -W -f dit-base.
    access_provider = ldap
 
    ldap_uri = ldaps://ldap01.sea.lab:636
-   ldap_search_base = dc=laut,dc=lab
-   ldap_user_search_base = ou=Orang,dc=laut,dc=lab
-   ldap_group_search_base = ou=Grup,dc=laut,dc=lab
+   ldap_search_base = dc=sea,dc=lab
+   ldap_user_search_base = ou=People,dc=sea,dc=lab
+   ldap_group_search_base = ou=Groups,dc=sea,dc=lab
 
-ldap_default_bind_dn = cn=sssd-bind,ou=Akun Layanan,dc=laut,dc=lab
-   ldap_default_authtok_type = kata sandi
+   ldap_default_bind_dn = cn=sssd-bind,ou=ServiceAccounts,dc=sea,dc=lab
+   ldap_default_authtok_type = password
    ldap_default_authtok = SSSD_BIND_PLAINTEXT_PASSWORD
 
-   ldap_id_use_start_tls = salah
-   ldap_tls_reqcert = permintaan
+   ldap_id_use_start_tls = false
+   ldap_tls_reqcert = demand
    ldap_tls_cacert = /etc/ssl/certs/ca-certificates.crt
 
-   ldap_access_filter = (memberOf=cn=ssh-diizinkan,ou=Peran,dc=laut,dc=lab)
-   cache_credentials = benar
-   menghitung = salah
+   ldap_access_filter = (memberOf=cn=ssh-allowed,ou=Roles,dc=sea,dc=lab)
+   cache_credentials = true
+   enumerate = false
    ```
    Tetapkan izin dan aktifkan `pam_mkhomedir`:
-   ``` pesta
+   ```bash
    sudo chmod 0600 /etc/sssd/sssd.conf
    sudo chown root:root /etc/sssd/sssd.conf
-   sudo pam-auth-update --aktifkan mkhomedir
-   sudo systemctl aktifkan --sekarang sssd
+   sudo pam-auth-update --enable mkhomedir
+   sudo systemctl enable --now sssd
    ```
 
 ---
@@ -365,29 +365,29 @@ ldap_default_bind_dn = cn=sssd-bind,ou=Akun Layanan,dc=laut,dc=lab
 Jalankan pemeriksaan ini dari `app01.sea.lab`:
 
 1. **Verifikasi sertifikat TLS & StartTLS / LDAPS**:
-   ``` pesta
-   openssl s_client -hubungkan ldap01.sea.lab:636 -CAfile /etc/ssl/certs/ca-certificates.crt </dev/null | grep -E "Verifikasi kode pengembalian|subjek="
+   ```bash
+   openssl s_client -connect ldap01.sea.lab:636 -CAfile /etc/ssl/certs/ca-certificates.crt </dev/null | grep -E "Verify return code|subject="
    # Diharapkan: Verifikasi kode pengembalian: 0 (ok)
    ```
 2. **Verifikasi atribut operasional `memberOf`**:
-   ``` pesta
+   ```bash
    ldapsearch -H ldaps://ldap01.sea.lab -D "cn=sssd-bind,ou=ServiceAccounts,dc=sea,dc=lab" -W \
-     -b "uid=alice,ou=Orang,dc=laut,dc=lab" "(objectClass=*)" uid memberOf
+     -b "uid=alice,ou=People,dc=sea,dc=lab" "(objectClass=*)" uid memberOf
    ```
    Output yang diharapkan meliputi:
-   ```teks
+   ```text
    uid: alice
    memberOf: cn=ssh-diizinkan,ou=Peran,dc=laut,dc=lab
    ```
 3. **Verifikasi resolusi NSS melalui SSSD**:
-   ``` pesta
-   dapatkan sandi alice
+   ```bash
+   getent passwd alice
    # Diharapkan: alice:*:10001:10000:Alice Engineer:/home/alice:/bin/bash
-   nama alice
+   id alice
    # Diharapkan: uid=10001(alice) gid=10000(devs) groups=10000(devs)
    ```
 4. **Verifikasi autentikasi PAM & kontrol akses**:
-   ``` pesta
+   ```bash
    ssh alice@app01.sea.lab 'pwd && ls -ld /home/alice'
    # Diharapkan: /home/alice dibuat secara otomatis
    ssh bob@app01.sea.lab
@@ -439,13 +439,13 @@ Ikuti urutan diagnostik berlapis:
 ## 13. Bersihkan dan Reset
 
 - **Pada `app01.sea.lab`**:
-  ``` pesta
-  sudo systemctl menghentikan sssd
+  ```bash
+  sudo systemctl stop sssd
   sudo rm -rf /var/lib/sss/db/* /etc/sssd/sssd.conf /home/alice
   ```
 - **Pada `ldap01.sea.lab`**:
-  ``` pesta
-  sudo systemctl berhenti menampar
+  ```bash
+  sudo systemctl stop slapd
   sudo apt-get purge -y slapd ldap-utils
   sudo rm -rf /etc/ldap/slapd.d /var/lib/ldap /etc/ldap/tls
   ```

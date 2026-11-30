@@ -8,7 +8,7 @@ i18n:
 # Milestone 04: DNS Resmi & Rekursif dengan BIND 9 (`bind9`)
 
 **Target Host**: `int-mail.nusantara.id` (`10.0.1.10/24`, `NET-INT` `vmbr3`)  
-**OS Utama**: Debian 12 (Kutu Buku) — dengan catatan setara RHEL 9 / Rocky 9  
+**OS Utama**: Debian 12 (Bookworm) — dengan catatan setara RHEL 9 / Rocky 9  
 **Layanan**: `named` (paket `bind9`) di `UDP/TCP 53` dan `TCP 953` (`rndc`)
 
 ---
@@ -419,13 +419,13 @@ zone "2.0.10.in-addr.arpa" {
 #### Anatomi Tingkat Semantik
 - **Parser Lifecycle**: Dimuat ke Pohon Merah-Hitam dalam memori saat startup atau `rndc reload`.
 - **Bidang Catatan SOA**:
-  ```mengikat
-  @ DALAM SOA int-mail.nusantara.id. hostmaster.nusantara.id. (
-              2026010101 ; Serial (YYYYMMDDnn — HARUS bertambah pada setiap pengeditan)
-              3600 ; Segarkan (seberapa sering jajak pendapat sekunder)
-              900 ; Coba lagi (tunggu setelah penyegaran gagal)
-              604800 ; Kedaluwarsa (sekunder berhenti melayani jika primer tidak dapat dijangkau)
-              300 ) ; TTL Cache Minimum / Negatif (RFC 2308)
+  ```bind
+  @   IN  SOA int-mail.nusantara.id. hostmaster.nusantara.id. (
+              2026010101  ; Serial (YYYYMMDDnn — HARUS bertambah pada setiap pengeditan)
+              3600        ; Segarkan (seberapa sering jajak pendapat sekunder)
+              900         ; Coba lagi (tunggu setelah penyegaran gagal)
+              604800      ; Kedaluwarsa (sekunder berhenti melayani jika primer tidak dapat dijangkau)
+              300 )       ; TTL Cache Minimum / Negatif (RFC 2308)
   ```
   *(Catatan: Di `RNAME`, `hostmaster.nusantara.id.` mewakili `hostmaster@nusantara.id` karena `@` dicadangkan untuk `$ORIGIN`.)*
 - **Perilaku Runtime Reload**: Mengedit file zona pada disk memiliki **efek nol** hingga `sudo rndc reload` (atau `sudo systemctl reload named`) dijalankan **dan** SOA `Serial` bertambah untuk konsistensi cache/sekunder.
@@ -544,35 +544,35 @@ Pastikan `/etc/resolv.conf` (atau `/etc/network/interfaces` `dns-nameservers 10.
 Jalankan semua pemeriksaan dari `int-mail` dan dari host `NET-DMZ` (mis., `web-01`):
 
 1. **Pengikatan Soket**:
-   ``` pesta
+   ```bash
    sudo ss -tulnp | grep :53
    ```
    Diharapkan: `named` mendengarkan di `10.0.1.10:53` dan `127.0.0.1:53` untuk `udp` dan `tcp`.
 
 2. **Pencarian Teruskan `A` dan `CNAME`**:
-   ``` pesta
-   gali @10.0.1.10 www.nusantara.id A +pendek #200.200.200.254
-   gali @10.0.1.10 int-mail.nusantara.id A +pendek # 10.0.1.10
-   gali @10.0.1.10 web-lb.nusantara.id A +pendek # 10.0.2.10
-   gali @10.0.1.10 web-01.nusantara.id A +pendek # 10.0.2.11
-   gali @10.0.1.10 web-02.nusantara.id A +pendek # 10.0.2.12
-   dig @10.0.1.10 ansible.nusantara.id A +pendek # 10.0.2.12
-   gali @10.0.1.10 ldap.nusantara.id +noall +jawaban # CNAME int-mail.nusantara.id. + A 10.0.1.10
-   gali @10.0.1.10 www.int.nusantara.id +noall +jawaban # CNAME web-lb.nusantara.id. + A 10.0.2.10
+   ```bash
+   dig @10.0.1.10 www.nusantara.id A +short          # 200.200.200.254
+   dig @10.0.1.10 int-mail.nusantara.id A +short     # 10.0.1.10
+   dig @10.0.1.10 web-lb.nusantara.id A +short       # 10.0.2.10
+   dig @10.0.1.10 web-01.nusantara.id A +short       # 10.0.2.11
+   dig @10.0.1.10 web-02.nusantara.id A +short       # 10.0.2.12
+   dig @10.0.1.10 ansible.nusantara.id A +short      # 10.0.2.12
+   dig @10.0.1.10 ldap.nusantara.id +noall +answer    # CNAME int-mail.nusantara.id. + A 10.0.1.10
+   dig @10.0.1.10 www.int.nusantara.id +noall +answer # CNAME web-lb.nusantara.id. + A 10.0.2.10
    ```
 
 3. **Pencarian `NS` dan `MX`**:
-   ``` pesta
-   gali @10.0.1.10 nusantara.id NS +short # int-mail.nusantara.id.
-   gali @10.0.1.10 nusantara.id MX +short #10 int-mail.nusantara.id.
+   ```bash
+   dig @10.0.1.10 nusantara.id NS +short             # int-mail.nusantara.id.
+   dig @10.0.1.10 nusantara.id MX +short             # 10 int-mail.nusantara.id.
    ```
 
 4. **Pencarian `PTR` Terbalik**:
-   ``` pesta
-   gali @10.0.1.10 -x 10.0.1.10 +pendek # int-mail.nusantara.id.
-   gali @10.0.1.10 -x 10.0.2.10 +pendek # web-lb.nusantara.id.
-   gali @10.0.1.10 -x 10.0.2.11 +pendek # web-01.nusantara.id.
-   gali @10.0.1.10 -x 10.0.2.12 +pendek # web-02.nusantara.id.
+   ```bash
+   dig @10.0.1.10 -x 10.0.1.10 +short                # int-mail.nusantara.id.
+   dig @10.0.1.10 -x 10.0.2.10 +short                # web-lb.nusantara.id.
+   dig @10.0.1.10 -x 10.0.2.11 +short                # web-01.nusantara.id.
+   dig @10.0.1.10 -x 10.0.2.12 +short                # web-02.nusantara.id.
    ```
 
 5. **Pemeriksaan Bendera Resmi**:

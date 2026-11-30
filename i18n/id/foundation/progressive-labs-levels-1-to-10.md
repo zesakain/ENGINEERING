@@ -1,13 +1,13 @@
 ---
 i18n:
   source: foundation/progressive-labs-levels-1-to-10.md
-  source_hash: 4670a2a80416
+  source_hash: abf06a891cf9
   status: translated
 ---
 
 # Lab Progresif: Level 1 hingga 10
 
-**Prasyarat**: [Tahap 0: Literasi Digital](stage-00-digital-computer-literacy.md) hingga [Tahap 4: Landasan Jaringan](stage-04-networking-foundations.md)  
+**Prasyarat**: [Tahap 0: Literasi Digital](stage-00-digital-computer-literacy.md) (untuk Level 1); tahapan progresif berlaku per tingkat (Level 2 memerlukan Tahap 2, Level 5–10 memerlukan Tahap 4–7)  
 **Sasaran**: Membangun kepercayaan diri praktis secara progresif mulai dari memeriksa stasiun kerja Anda yang ada (Level 1) hingga menerapkan arsitektur perusahaan multi-VM yang lengkap (Level 10).  
 **Capstone**: [LKS 2026 Linear Engineering Pathway](../lks-2026/index.md) · **Referensi**: [Glosarium Teknis Progresif](progressive-glossary.md)
 
@@ -230,20 +230,20 @@ Bangun komunikasi jaringan antara komputer fisik Anda (host) dan mesin virtual A
 ### Petunjuk Langkah demi Langkah
 1. Konfigurasikan adaptor jaringan khusus host atau yang dijembatani pada VM.
 2. Masuk ke konsol VM dan periksa IP yang ditetapkan:
-   ``` pesta
+   ```bash
    ip a
    ```
 3. Hasilkan keypair SSH Ed25519 di host fisik Anda (jika belum ada):
-   ``` pesta
+   ```bash
    ssh-keygen -t ed25519 -C "admin@academy"
    ```
 4. Salin kunci publik ke VM:
-   ``` pesta
-   ssh-copy-id pengguna@<VM-IP-ADDRESS>
+   ```bash
+   ssh-copy-id user@<VM-IP-ADDRESS>
    ```
 5. Masuk dari terminal host tanpa kata sandi:
-   ``` pesta
-   ssh pengguna@<VM-IP-ADDRESS>
+   ```bash
+   ssh user@<VM-IP-ADDRESS>
    ```
 
 ---
@@ -300,14 +300,14 @@ flowchart LR
 1. Kloning VM Anda untuk membuat `vm-client`.
 2. Konfigurasikan IP statis pada kedua node di subnet `10.0.1.0/24`.
 3. Ping dari `vm-client` ke `vm-server`:
-   ``` pesta
+   ```bash
    ping -c 3 10.0.1.10
    ```
 4. Pada `vm-server`, blokir permintaan ping dengan `nftables`:
-   ``` pesta
-   sudo nft tambahkan tabel filter inet
-   sudo nft tambahkan rantai input filter inet { ketik prioritas input kait filter 0 \; kebijakan menerima \; }
-   sudo nft tambahkan aturan filter inet masukan protokol ip icmp drop
+   ```bash
+   sudo nft add table inet filter
+   sudo nft add chain inet filter input { type filter hook input priority 0 \; policy accept \; }
+   sudo nft add rule inet filter input ip protocol icmp drop
    ```
 5. Jalankan kembali ping dari `vm-client`. Konfirmasikan paket dihapus, sementara `curl http://10.0.1.10` terus bekerja.
 

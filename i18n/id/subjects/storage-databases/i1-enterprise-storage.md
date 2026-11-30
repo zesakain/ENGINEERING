@@ -302,8 +302,8 @@ Bagian 7.1–7.5 menyediakan **referensi cepat 13 dimensi** untuk semua alat pen
   -`zpool create [-f] [-o pool_prop=val] [-O fs_prop=val] <pool> <vdev_type> <dev1> [<dev2> ...]`
   -`zfs <snapshot|send|recv|set|get> [options] <dataset[@snap]>`
 - **D. Penjelasan Token demi Token dari Perintah Sebenarnya**:
-  ``` pesta
-  sudo zpool create -o ashift=12 -O kompresi=lz4 -O atime=off tank mirror /dev/disk/by-id/nvme-eui.01 /dev/disk/by-id/nvme-eui.02
+  ```bash
+  sudo zpool create -o ashift=12 -O compression=lz4 -O atime=off tank mirror /dev/disk/by-id/nvme-eui.01 /dev/disk/by-id/nvme-eui.02
   ```
   - `sudo`: Naik ke `root` untuk menulis label vdev dan mengeluarkan `ioctl` ke `/dev/zfs`.
   - `zpool create`: Subperintah yang menginisialisasi kumpulan penyimpanan baru dan memasang kumpulan data akarnya.
@@ -316,12 +316,12 @@ Bagian 7.1–7.5 menyediakan **referensi cepat 13 dimensi** untuk semua alat pen
 - **E. Analisis Keputusan Rekayasa**: Mengapa `mirror` vs `raidz2`? Menghapus beberapa vdev `mirror` (setara dengan RAID-10) menghasilkan IOPS acak $N_{\text{vdevs}}\times$ dan resilvering berurutan yang cepat—ideal untuk database dan image VM. `raidz2` memaksimalkan kapasitas yang dapat digunakan sekaligus bertahan dari 2 kegagalan disk, dengan mengorbankan IOPS vdev tunggal—ideal untuk pencadangan dan NAS massal.
 - **F. Semantik Input/Output**: `zpool status` membaca status kernel `spa` melalui `/dev/zfs` `ioctl` dan mencetak `ONLINE`/`DEGRADED` plus Penghitung `READ`/`WRITE`/`CKSUM`. `zfs send` membuat serial delta snapshot ke `stdout` sebagai aliran biner; `zfs recv` membaca aliran itu dari `stdin` dan menerapkannya secara atom.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
+  ```bash
   # Buat kumpulan lab yang didukung file 2 disk, ambil snapshot, dan periksa
-  memotong -s 1G /tmp/d1.img /tmp/d2.img
-  sudo zpool buat -o ashift=12 labpool mirror /tmp/d1.img /tmp/d2.img
-  sudo zfs buat -o kompresi=lz4 labpool/app
-  gema "v1" | sudo tee /labpool/app/data.txt
+  truncate -s 1G /tmp/d1.img /tmp/d2.img
+  sudo zpool create -o ashift=12 labpool mirror /tmp/d1.img /tmp/d2.img
+  sudo zfs create -o compression=lz4 labpool/app
+  echo "v1" | sudo tee /labpool/app/data.txt
   sudo zfs snapshot labpool/app@s1
   sudo zpool status labpool
   ```
@@ -339,7 +339,7 @@ Bagian 7.1–7.5 menyediakan **referensi cepat 13 dimensi** untuk semua alat pen
 - **B. Identitas Perintah**: `/sbin/iscsiadm` (dari `open-iscsi` di Debian/Ubuntu, `iscsi-initiator-utils` di RHEL). Berkomunikasi dengan `iscsid` melalui soket Unix dan mengelola `/etc/iscsi/nodes/`.
 - **C. Tata Bahasa Sintaks**: `iscsiadm -m <discovery|node|session> [-t sendtargets] [-p ip:port] [-T iqn] [-l|-u|-o op] [-P level]`
 - **D. Penjelasan Token demi Token dari Perintah Sebenarnya**:
-  ``` pesta
+  ```bash
   sudo iscsiadm -m node -T iqn.2026-11.local.sea:storage.lun0 -p 10.10.1.10:3260 --login
   ```
   - `-m node`: Beroperasi pada database node persisten (`/etc/iscsi/nodes/`) yang diisi oleh proses `-m discovery` sebelumnya.
@@ -349,10 +349,10 @@ Bagian 7.1–7.5 menyediakan **referensi cepat 13 dimensi** untuk semua alat pen
 - **E. Analisis Keputusan Rekayasa**: Selalu jalankan penemuan (`-m discovery -t st -p <ip>`) *sebelum* `--login` sehingga `iscsiadm` mengisi `/etc/iscsi/nodes/` dengan parameter target (`node.startup = automatic`). Dalam lingkungan multipath, masuk ke *kedua* portal (`10.10.1.10` dan `10.10.2.10`) sehingga `dm-multipath` melihat dua jalur independen (`/dev/sda`, `/dev/sdb`) ke WWID yang sama.
 - **F. Semantik Input/Output**: Discovery mengeluarkan `<portal>,<tpgt> <iqn>` ke `stdout` dan menulis file node di bawah `/etc/iscsi/nodes/<iqn>/<portal>`. Mode sesi (`-m session -P 3`) mencetak parameter yang dinegosiasikan, host SCSI yang terpasang, dan nama perangkat `/dev/sdX`.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
-  sudo iscsiadm -m penemuan -t kirimtarget -p 10.10.1.10:3260
+  ```bash
+  sudo iscsiadm -m discovery -t sendtargets -p 10.10.1.10:3260
   sudo iscsiadm -m node -T iqn.2026-11.local.sea:storage.lun0 -p 10.10.1.10:3260 --login
-  sudo iscsiadm -m sesi -P 3
+  sudo iscsiadm -m session -P 3
   ```
 - **H. Variasi & Contoh Kontra**:
   - *Contoh tandingan*: Menjalankan `iscsiadm -m node --login` *tanpa* `-T` atau `-p` masuk ke **setiap** target yang ditemukan di `/etc/iscsi/nodes/`, yang secara tidak sengaja dapat memasang LUN yang tidak diinginkan pada fabric SAN bersama.
@@ -368,8 +368,8 @@ Bagian 7.1–7.5 menyediakan **referensi cepat 13 dimensi** untuk semua alat pen
 - **B. Identitas Perintah**: `/usr/bin/fio` (paket `fio`).
 - **C. Tata Bahasa Sintaks**: `fio [--global-options] --name=<job> [job-options] | fio <jobfile.fio>`
 - **D. Penjelasan Token demi Token dari Perintah Sebenarnya**:
-  ``` pesta
-  fio --name=db_oltp --filename=/mnt/app/bench.dat --size=4G --ioengine=libaio --direct=1 --rw=randrw --rwmixread=70 --bs=8k --io depth=32 --numjobs=4 --time_based --runtime=60 --group_reporting
+  ```bash
+  fio --name=db_oltp --filename=/mnt/app/bench.dat --size=4G --ioengine=libaio --direct=1 --rw=randrw --rwmixread=70 --bs=8k --iodepth=32 --numjobs=4 --time_based --runtime=60 --group_reporting
   ```
   - `--name=db_oltp`: Memulai definisi pekerjaan bernama `db_oltp`.
   - `--filename=/mnt/app/bench.dat`: File target pada sistem file yang terpasang (aman; tidak menimpa tabel partisi mentah).
@@ -400,7 +400,7 @@ Bagian 7.1–7.5 menyediakan **referensi cepat 13 dimensi** untuk semua alat pen
 #### Tingkat Karakter & Mekanika Leksikal
 - **Parser**: `exportfs` (`nfs-utils` / `nfs-kernel-server`) membaca `/etc/exports` dan `/etc/exports.d/*.exports` (urutan leksikografis).
 - **Struktur baris**: Setiap baris mendefinisikan satu direktori yang diekspor diikuti oleh satu atau lebih tupel `<client>(<options>)`:
-  ```teks
+  ```text
   /srv/nfs/export/shared 10.10.20.0/24(rw,sinkronisasi,no_subtree_check,root_squash) 10.10.20.50(ro,all_squash)
   ```
 - **Komentar & Kelanjutan Baris**: `#` memulai komentar hingga akhir baris; `\` yang tertinggal bergabung dengan baris berikutnya.

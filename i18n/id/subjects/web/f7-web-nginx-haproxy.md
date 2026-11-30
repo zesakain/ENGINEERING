@@ -383,11 +383,11 @@ code=200 proto=2 ttfb=0.004120s
 - **Array-Directive Inheritance Gotcha**: Directive seperti `add_header` dan `proxy_set_header` mewarisi dari blok luar **hanya jika tidak ada arahan dengan nama yang sama di blok dalam**. Mendefinisikan satu `add_header Cache-Control ...;` di dalam `location` **secara diam-diam menghapus** semua header keamanan `add_header` (HSTS, CSP) yang dideklarasikan di `server` atau `http`!
 - **Jejak Prioritas `location`**:
   Misalkan blok `server` memiliki:
-  ```nginx.dll
-  lokasi = /app { ... } # (1) Tepat
-  lokasi ^~ /statis/ { ... } # (2) Awalan stop-regex
-  lokasi ~ \.php$ { ... } # (3) Regex (peka huruf besar-kecil)
-  lokasi /aplikasi { ... } # (4) Awalan standar
+  ```nginx
+  location = /app        { ... }   # (1) Tepat
+  location ^~ /static/   { ... }   # (2) Awalan stop-regex
+  location ~ \.php$      { ... }   # (3) Regex (peka huruf besar-kecil)
+  location /app          { ... }   # (4) Awalan standar
   ```
   - Minta `/app` → segera cocokkan `(1) = /app`.
   - Permintaan `/static/logo.php` → cocok dengan `(2) ^~ /static/`, **berhenti** sebelum `(3) ~ \.php$` (pertahanan keamanan penting: mencegah file yang diunggah di `/static/` dieksekusi sebagai PHP!).
@@ -537,21 +537,21 @@ server {
 ## 10. Verifikasi dan Validasi
 
 1. **Validasi Konfigurasi**:
-   ``` pesta
+   ```bash
    sudo haproxy -c -f /etc/haproxy/haproxy.cfg
    sudo nginx -t
    ```
 2. **Kepemilikan VIP VRRP**:
-   ``` pesta
-   ip -br addr show dev eth0 # Konfirmasi 10.10.20.100/24 aktif MASTER
+   ```bash
+   ip -br addr show dev eth0   # Konfirmasi 10.10.20.100/24 aktif MASTER
    ```
 3. **TLS, ALPN (`h2`), dan Pemeriksaan Perutean**:
-   ``` pesta
+   ```bash
    curl -v --http2 -I https://app.example.org/healthz
    ```
 4. **Status Waktu Proses HAProxy**:
-   ``` pesta
-   gema "tampilkan status" | sudo socat stdio /run/haproxy/admin.sock | potong -d, -f1,2,18
+   ```bash
+   echo "show stat" | sudo socat stdio /run/haproxy/admin.sock | cut -d, -f1,2,18
    ```
 5. **Uji Pembatasan Kecepatan & Failover**:
    Hentikan `nginx` di `web1` dan verifikasi HAProxy menandai `web1` `DOWN` dalam waktu 9 detik (`3s * 3`) sementara `curl` terus mengembalikan `200 OK` dari `web2`.
@@ -607,7 +607,7 @@ server {
 2. **Pengetahuan yang Diperlukan**: F7 Bagian 1–13, B1 (TCP/IP), D1 (TLS).
 3. **Lingkungan yang Diperlukan**: 4 VM/kontainer Linux (`lb1`, `lb2`, `web1`, `web2`).
 4. **Topologi**:
-   ```teks
+   ```text
    [Klien] --> [VIP 10.10.20.100 (lb1 MASTER / lb2 BACKUP)] --> [web1 / web2 (Nginx :8080 + PHP-FPM)]
    ```
 5. **Pengalamatan & Penamaan**: `10.10.20.11` (`lb1`), `10.10.20.12` (`lb2`), `10.10.20.100` (VIP), `10.10.20.21` (`web1`), `10.10.20.22` (`web2`).

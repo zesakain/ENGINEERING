@@ -168,7 +168,7 @@ Di VPC cloud, VM tamu tidak mengirimkan frame Ethernet mentah ke fabric fisik:
 - **B. Identitas Perintah:** `/usr/sbin/swanctl` (`strongswan-swanctl` di Debian/Ubuntu; `strongswan` di RHEL/EPEL).
 - **C. Tata Bahasa Sintaks:** `swanctl --<command> [options]`
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
+  ```bash
   sudo swanctl --list-sas --ike aws-tunnel1
   ```
   - `swanctl`: Memanggil CLI klien VICI.
@@ -180,10 +180,10 @@ Di VPC cloud, VM tamu tidak mengirimkan frame Ethernet mentah ke fabric fisik:
   - **VTI IPsec Berbasis Rute (Antarmuka Terowongan Virtual — Pilihan untuk Cloud):** Menggunakan pemilih lalu lintas wildcard `0.0.0.0/0` yang terikat ke antarmuka kernel `vti0` melalui tanda `if_id_in`/`if_id_out` XFRM. Daemon perutean standar (`FRR`/`bgpd`) menjalankan eBGP langsung melalui `vti0` dengan **overhead GRE nol** dan **ECMP** asli di terowongan ganda.
 - **F. Semantik Input/Output:** Membaca `/etc/swanctl/swanctl.conf` dan `/etc/swanctl/conf.d/*.conf`; mencetak status SA (`ESTABLISHED`, `INSTALLED`), SPI, dan penghitung `bytes_i`/`bytes_o` ke `stdout`; VICI/kesalahan parsing ke `stderr`.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi:**
-  ``` pesta
-  sudo swanctl --load-all # Memuat koneksi + PSK/sertifikat secara atom
-  sudo swanctl --list-sas # Verifikasi DIDIRIKAN & DIINSTAL
-  sudo ip xfrm state # Verifikasi silang SPI kernel dan cipher suite
+  ```bash
+  sudo swanctl --load-all          # Memuat koneksi + PSK/sertifikat secara atom
+  sudo swanctl --list-sas          # Verifikasi DIDIRIKAN & DIINSTAL
+  sudo ip xfrm state               # Verifikasi silang SPI kernel dan cipher suite
   ```
 - **H. Variasi & Contoh Kontra:**
   - *Variasi:* `sudo swanctl --initiate --child vti-child` (membuka terowongan secara manual alih-alih menunggu `dpd_action=start` atau lalu lintas menarik).
@@ -199,8 +199,8 @@ Di VPC cloud, VM tamu tidak mengirimkan frame Ethernet mentah ke fabric fisik:
 - **B. Identitas Perintah:** `/usr/bin/vtysh` (paket `frr` di Debian/Ubuntu & RHEL).
 - **C. Tata Bahasa Sintaks:** `vtysh -c "<command>"` (batch/skrip) atau `vtysh` (TTY interaktif).
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
-  sudo vtysh -c "tampilkan bgp ipv4 unicast tetangga 169.254.10.1 rute yang diterima"
+  ```bash
+  sudo vtysh -c "show bgp ipv4 unicast neighbors 169.254.10.1 received-routes"
   ```
   - `vtysh`: Memanggil shell terintegrasi FRR.
   - `-c "..."`: Menjalankan satu perintah non-interaktif dan keluar (ideal untuk skrip dan verifikasi).
@@ -211,9 +211,9 @@ Di VPC cloud, VM tamu tidak mengirimkan frame Ethernet mentah ke fabric fisik:
   - **eBGP:** Mendeteksi kegagalan rekan melalui hold-timer (`keepalive 10s`, `hold 30s`) atau BFD (sub-detik), mendukung **ECMP** aktif/aktif di seluruh terowongan VPN ganda, dan mengontrol simetri melalui **AS-Path prepending** dan **Local Preference**.
 - **F. Semantik Input/Output:** Membaca `/etc/frr/frr.conf`; menghasilkan tabel tetangga BGP, entri RIB/FIB, dan jalur AS ke `stdout`. Keluar dari `0` jika berhasil; bukan nol pada kesalahan soket daemon atau sintaksis tidak valid.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi:**
-  ``` pesta
-  sudo vtysh -c "tampilkan ringkasan bgp"
-  ip rute tampilkan proto bgp # Konfirmasi rute BGP yang diinstal zebra ke dalam kernel FIB
+  ```bash
+  sudo vtysh -c "show bgp summary"
+  ip route show proto bgp          # Konfirmasi rute BGP yang diinstal zebra ke dalam kernel FIB
   ```
 - **H. Variasi & Contoh Kontra:**
   - *Variasi:* `sudo vtysh -c "clear bgp 169.254.10.1 soft in"` (evaluasi ulang peta rute yang tidak mengganggu tanpa merusak sesi TCP `179`).
@@ -306,30 +306,30 @@ Sebelum mengotomatisasi dengan Terraform/Ansible, buat router hybrid Linux secar
    *(Menonaktifkan `rp_filter` atau menggunakan mode longgar `2` diperlukan untuk ECMP multi-terowongan asimetris; `disable_policy` pada VTI/antarmuka fisik mencegah penurunan kebijakan ganda.)* Terapkan dengan `sudo sysctl --system`.
 
 3. **Buat Antarmuka Terowongan VTI:**
-   ``` pesta
-   sudo ip link tambahkan vti0 ketik vti lokal 203.0.113.10 jarak jauh 198.51.100.20 kunci 100
-   sudo ip addr tambahkan 169.254.10.2/30 dev vti0
-   sudo ip link atur vti0 mtu 1419 ke atas
+   ```bash
+   sudo ip link add vti0 type vti local 203.0.113.10 remote 198.51.100.20 key 100
+   sudo ip addr add 169.254.10.2/30 dev vti0
+   sudo ip link set vti0 mtu 1419 up
    sudo sysctl -w net.ipv4.conf.vti0.disable_policy=1
    ```
 
 4. **Konfigurasi `swanctl` (`/etc/swanctl/conf.d/aws-vpn.conf`):**
    ```hcl
-   koneksi {
+   connections {
      aws-tunnel1 {
-       versi = 2
-       local_addrs = 203.0.113.10
+       version = 2
+       local_addrs  = 203.0.113.10
        remote_addrs = 198.51.100.20
        if_id_in = 100
        if_id_out = 100
-       lokal { autentikasi = psk; nomor identitas = 203.0.113.10 }
-       jarak jauh { auth = psk; nomor identitas = 198.51.100.20 }
-       anak-anak {
-         vti-anak {
-           lokal_ts = 0.0.0.0/0
-           jarak jauh_ts = 0.0.0.0/0
-           esp_proposal = aes256gcm16-prfsha256-ecp256
-           dpd_action = mulai ulang
+       local { auth = psk; id = 203.0.113.10 }
+       remote { auth = psk; id = 198.51.100.20 }
+       children {
+         vti-child {
+           local_ts  = 0.0.0.0/0
+           remote_ts = 0.0.0.0/0
+           esp_proposals = aes256gcm16-prfsha256-ecp256
+           dpd_action = restart
          }
        }
      }
@@ -338,7 +338,7 @@ Sebelum mengotomatisasi dengan Terraform/Ansible, buat router hybrid Linux secar
 
 5. **Konfigurasi FRR BGP (`/etc/frr/daemons` & `/etc/frr/frr.conf`):**
    Aktifkan `bgpd=yes` di `/etc/frr/daemons`, lalu konfigurasikan `/etc/frr/frr.conf`:
-   ```teks
+   ```text
    router bgp 65010
     bgp router-id 169.254.10.2
     tetangga 169.254.10.1 jarak jauh-seperti 64512
@@ -359,29 +359,29 @@ Sebelum mengotomatisasi dengan Terraform/Ansible, buat router hybrid Linux secar
 ## 10. Verifikasi
 
 1. **Terowongan IPSec & Verifikasi XFRM:**
-   ``` pesta
+   ```bash
    sudo swanctl --list-sas
-   sudo ip status xfrm | grep -E 'src|dst|spi'
+   sudo ip xfrm state | grep -E 'src|dst|spi'
    ```
    *Diharapkan:* Penghitung `ESTABLISHED`, `INSTALLED`, bukan nol `bytes_i` / `bytes_o`.
 
 2. **Peering BGP & Pertukaran Rute:**
-   ``` pesta
-   sudo vtysh -c "tampilkan ringkasan bgp"
-   rute ip tampilkan proto bgp
+   ```bash
+   sudo vtysh -c "show bgp summary"
+   ip route show proto bgp
    ```
    *Diharapkan:* Rekan `169.254.10.1` dalam status `Established` (jumlah numerik `PfxRcd`, bukan `Active`/`Idle`), dan cloud VPC CIDR (`10.10.0.0/16`) yang diinstal melalui `dev vti0`.
 
 3. **Cloud Control-Plane & Verifikasi IAM:**
-   ``` pesta
-   aws sts dapatkan identitas penelepon
-   aws ec2 deskripsikan-rute-tabel --filter Nama=vpc-id,Nilai=vpc-0123456789abcdef0 --query 'RouteTables[].Rute'
+   ```bash
+   aws sts get-caller-identity
+   aws ec2 describe-route-tables --filters Name=vpc-id,Values=vpc-0123456789abcdef0 --query 'RouteTables[].Routes'
    ```
    *Diharapkan:* ARN/Akun yang Valid; tabel rute menunjukkan `10.100.0.0/16` menunjuk ke `tgw-*` atau `vgw-*`.
 
 4. **Pesawat Data End-to-End & Pemeriksaan MTU:**
-   ``` pesta
-   ping -M lakukan -s 1372 -c 4 10.10.1.50
+   ```bash
+   ping -M do -s 1372 -c 4 10.10.1.50
    ```
    *Diharapkan:* Paket hilang 0% tanpa fragmentasi.
 
@@ -440,7 +440,7 @@ Jaringan cloud dan harga komputasi sangat merugikan desain terdistribusi yang na
 2. **Pengetahuan yang Diperlukan:** `ip netns`, `nftables`, `strongSwan`/`vtysh`, subnetting CIDR, rute VPC cloud/semantik SG/NACL.
 3. **Lingkungan yang Diperlukan:** Host Linux (VM) dengan `iproute2`, `nftables`, `frr`, `tcpdump`, dan opsional akun sandbox AWS/GCP.
 4. **Topologi:**
-   ```teks
+   ```text
    [Klien NS: 203.0.113.2] <--> [Edge/IGW NS] <--> [Subnet Publik: 10.10.1.0/24]
                                                           |
                                                     (NACL+Router)
@@ -459,8 +459,8 @@ Jaringan cloud dan harga komputasi sangat merugikan desain terdistribusi yang na
    - Baseline: `nc -zv 10.10.2.10 443` dari `ns-client` berhasil.
    - Dalam Kesalahan 1 & 2: Koneksi terhenti di `SYN_SENT` atau transfer besar terhenti.
 9. **Perintah Verifikasi & Hasil yang Diharapkan:**
-   ``` pesta
-   sudo ip netns exec ns-klien curl -v http://10.10.2.10:443
+   ```bash
+   sudo ip netns exec ns-client curl -v http://10.10.2.10:443
    # Diharapkan: HTTP 200 OK
    ```
 10. **Skenario Kegagalan (Injeksi Kesalahan):**

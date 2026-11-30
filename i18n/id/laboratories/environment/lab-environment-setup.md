@@ -41,7 +41,7 @@ flowchart TB
 - **CPU**: 4+ inti dengan virtualisasi perangkat keras (Ekstensi Virtualisasi `VT-x` / `AMD-V` / ARMv8)
 - **RAM**: minimum 16 GB (8 GB dapat digunakan untuk lab namespace/kontainer ringan; 16–32 GB untuk lab multi-VM)
 - **Disk**: Ruang kosong 60 GB pada SSD/NVMe (menggunakan image pendukung `qcow2` yang disediakan secara tipis)
-- **OS**: Debian 12 (Kutu Buku), Ubuntu 24.04 LTS (Noble), Rocky Linux 9 / AlmaLinux 9, atau RHEL 9
+- **OS**: Debian 12 (Bookworm), Ubuntu 24.04 LTS (Noble), Rocky Linux 9 / AlmaLinux 9, atau RHEL 9
 
 ### 2.2 Verifikasi Virtualisasi Perangkat Keras dan Modul Kernel
 

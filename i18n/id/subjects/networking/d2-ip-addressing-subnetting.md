@@ -383,7 +383,7 @@ IPv6AcceptRA=yes
 
 ### Implementasi Pengalamatan Keluarga Debian/Ubuntu vs. RHEL
 1.**Debian (`ifupdown`):** `/etc/network/interfaces`
-   ```teks
+   ```text
    enp1s0 otomatis
    iface enp1s0 inet statis
        alamat 192.0.2.10/24
@@ -393,10 +393,10 @@ IPv6AcceptRA=yes
    Terapkan: `sudo systemctl restart networking` (atau `sudo ifreload -a` dengan `ifupdown2`).
 2. **Ubuntu (`Netplan`):** `/etc/netplan/01-static.yaml` (`mode 0600`), menggunakan `addresses: [192.0.2.10/24]` dan `routes: [{to: default, via: 192.0.2.1}]` (catatan `gateway4:` tidak digunakan lagi di Netplan modern dan digantikan oleh `routes:`). Terapkan: `sudo netplan try`.
 3.**RHEL 9 (`NetworkManager`):**
-   ``` pesta
-   sudo nmcli dengan mod "enp1s0" ipv4.addresses 192.0.2.10/24 ipv4.gateway 192.0.2.1 \
-     ipv4.dns 1.1.1.1 ipv4.metode manual
-   sudo nmcli mengkonfigurasi "enp1s0"
+   ```bash
+   sudo nmcli con mod "enp1s0" ipv4.addresses 192.0.2.10/24 ipv4.gateway 192.0.2.1 \
+     ipv4.dns 1.1.1.1 ipv4.method manual
+   sudo nmcli con up "enp1s0"
    ```
    Bertahan hingga `/etc/NetworkManager/system-connections/enp1s0.nmconnection` (`root:root`, `0600`).
 
@@ -461,29 +461,29 @@ IPv6AcceptRA=yes
    - ULA IPv6: `fd00:10::/64`
 6. **Kondisi Awal:** Tidak ada namespace `ns-a` atau `ns-b`.
 7. **Tugas:**
-   ``` pesta
-   sudo ip netns tambahkan ns-a && sudo ip netns tambahkan ns-b
-   sudo ip link tambahkan va ketik dan nama rekan vb
+   ```bash
+   sudo ip netns add ns-a && sudo ip netns add ns-b
+   sudo ip link add va type veth peer name vb
    sudo ip link set va netns ns-a && sudo ip link set vb netns ns-b
-   sudo ip netns exec ns-a ip addr tambahkan 10.10.0.10/25 dev va
-   sudo ip netns exec ns-a ip addr tambahkan fd00:10::10/64 dev va
-   sudo ip netns exec ns-tautan ip mengatur va up
+   sudo ip netns exec ns-a ip addr add 10.10.0.10/25 dev va
+   sudo ip netns exec ns-a ip addr add fd00:10::10/64 dev va
+   sudo ip netns exec ns-a ip link set va up
 
-sudo ip netns exec ns-b ip addr tambahkan 10.10.0.20/25 dev vb
-   sudo ip netns exec ns-b ip addr tambahkan fd00:10::20/64 dev vb
-   sudo ip netns exec ns-b tautan ip mengatur vb up
+   sudo ip netns exec ns-b ip addr add 10.10.0.20/25 dev vb
+   sudo ip netns exec ns-b ip addr add fd00:10::20/64 dev vb
+   sudo ip netns exec ns-b ip link set vb up
    ```
 8. **Perilaku yang Diharapkan:** `ping -c 2 10.10.0.20` dan `ping -6 -c 2 fd00:10::20` dari `ns-a` berhasil.
 9. **Perintah Verifikasi:**
-   ``` pesta
+   ```bash
    sudo ip netns exec ns-a ping -n -c 2 10.10.0.20
    sudo ip netns exec ns-a ping -6 -n -c 2 fd00:10::20
    ```
 10. **Skenario Kegagalan (Injeksi Kesalahan — Ketidakcocokan Subnet Mask Asimetris):**
     Ubah `ns-b` menjadi `/24` sambil mempertahankan `ns-a` di `/25`, dan ubah IP `ns-b` menjadi `10.10.0.200/24`:
-    ``` pesta
+    ```bash
     sudo ip netns exec ns-b ip addr flush dev vb
-    sudo ip netns exec ns-b ip addr tambahkan 10.10.0.200/24 dev vb
+    sudo ip netns exec ns-b ip addr add 10.10.0.200/24 dev vb
     ```
     Sekarang ping `10.10.0.200` dari `ns-a`: gagal dengan `Network is unreachable` (jika tidak ada rute default) atau rute ke GW, sedangkan `ns-b` melakukan ping ke `10.10.0.10` mengirimkan Permintaan ARP on-link!
 11. **Panduan Mengatasi Masalah Sistematis:**

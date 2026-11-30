@@ -1,6 +1,6 @@
 ---
 i18n:
-  source_hash: 6c0a1a6a6ea1
+  source_hash: a9ad1eb0c489
 ---
 
 # Tahap 0: Literasi Digital dan Komputer
@@ -153,14 +153,57 @@ Sebuah perintah bukanlah mantra sihir yang harus dihafal membabi buta. Perintah 
 
 $$\text{executable}\quad\text{[opsi/flag]}\quad\text{[argumen]}$$
 
-Mari kita bedah tiga perkakas penting yang digunakan setiap pemula:
+Untuk mengoperasikan komputer apa pun dari terminal, Anda memerlukan dua keahlian mendasar: **mengetahui di mana Anda berada dan berpindah tempat** (navigasi), serta **membuat, mengubah, menyalin, dan menghapus objek** (manipulasi). Mari kita bedah perangkat peralatan fondasi ini:
 
 #### 1. `pwd` — Di Mana Saya Berdiri?
-- **Executable**: `pwd` merupakan singkatan dari **Print Working Directory** (Cetak Direktori Kerja).
-- **Aksi**: Meminta kernel sistem operasi untuk melaporkan jalur persis direktori tempat proses shell Anda sedang berpijak saat ini.
-- **Keluaran**: `/home/student`
+- **Nama**: Print Working Directory (Cetak Direktori Kerja).
+- **Masalah**: Saat bekerja di terminal teks, tidak ada jendela visual atau ikon desktop yang menunjukkan di mana Anda berada.
+- **Aksi**: Meminta kernel sistem operasi untuk melaporkan jalur mutlak persis direktori tempat proses shell Anda sedang berpijak saat ini.
+- **Contoh**: `pwd` menghasilkan keluaran `/home/student`.
 
-#### 2. `nano` — Penyunting Teks Terminal yang Bersahabat
+#### 2. `ls` — Apa yang Ada di Sekitar Saya?
+- **Nama**: List (Daftar).
+- **Masalah**: Anda tidak dapat melihat isi suatu direktori sampai Anda meminta shell untuk memeriksanya.
+- **Aksi**: Membaca indeks direktori dan mencetak nama berkas dan folder di dalamnya.
+- **Daftar Panjang (`ls -l`)**: Saat diberikan opsi `-l` (*long format*), `ls` menampilkan metadata terperinci untuk setiap berkas:
+  ```text
+  -rw-r--r--  1 student student  142 Nov 30 10:15 journey.txt
+  ┬─────────  ┬ ─────── ───────  ─── ──────────── ───────────
+  │           │    │       │      │       │            └── File name
+  │           │    │       │      │       └─────────────── Last modification timestamp
+  │           │    │       │      └─────────────────────── File size in bytes (142 bytes)
+  │           │    │       └────────────────────────────── Owning group (student)
+  │           │    └────────────────────────────────────── Owning user (student)
+  │           └─────────────────────────────────────────── Link count
+  └─────────────────────────────────────────────────────── File type and permission bits
+  ```
+- **Berkas Tersembunyi (`ls -a`)**: Berkas yang namanya dimulai dengan titik (seperti `.bashrc`) disembunyikan secara bawaan. Teruskan opsi `-a` (*all*) untuk melihatnya, termasuk direktori penunjuk diri sendiri `.` dan direktori induk `..`.
+
+#### 3. `cd` — Berpindah Ruang
+- **Nama**: Change Directory (Ganti Direktori).
+- **Masalah**: Anda perlu berpindah ke bagian lain dari hierarki berkas untuk bekerja dengan berkas-berkas di sana.
+- **Aksi**: Memperbarui penunjuk direktori kerja saat ini milik proses shell Anda di dalam kernel.
+- **Aturan Navigasi**:
+  - `cd foldername`: Berpindah maju ke dalam subfolder yang ada di direktori aktif saat ini.
+  - `cd ..`: Berpindah mundur satu tingkat ke direktori induk.
+  - `cd ~` (atau hanya `cd` tanpa argumen): Melompat langsung kembali ke direktori beranda pribadi Anda (`/home/username`).
+  - `cd /`: Melompat langsung ke akar (*root*) sistem.
+- **Verifikasi**: Selalu jalankan `pwd` setelah `cd` untuk memverifikasi di mana Anda mendarat.
+
+#### 4. `mkdir` — Membuat Ruang Baru
+- **Nama**: Make Directory (Buat Direktori).
+- **Masalah**: Anda memerlukan folder yang tertata rapi untuk menampung berkas-berkas proyek terkait.
+- **Aksi**: Membuat direktori baru pada diska.
+- **Contoh**: `mkdir project` membuat folder bernama `project`.
+- **Flag `-p` (Parents)**: `mkdir -p lab/day1` membuat folder `lab` dan `day1` sekaligus dalam satu perintah tanpa gagal jika `lab` sudah ada sebelumnya.
+
+#### 5. `touch` — Membuat Lembaran Kosong
+- **Nama**: Touch (Sentuh).
+- **Masalah**: Anda ingin membuat berkas baru yang benar-benar kosong tanpa membuka penyunting terlebih dahulu, atau memperbarui stempel waktu berkas yang sudah ada.
+- **Aksi**: Jika berkas belum ada, `touch` membuat berkas kosong berukuran 0 bita. Jika sudah ada, ia memperbarui stempel waktu modifikasi terakhir ke saat ini tanpa mengubah isinya.
+- **Contoh**: `touch notes.txt` menghasilkan berkas kosong yang siap ditulisi.
+
+#### 6. `nano` — Penyunting Teks Terminal yang Bersahabat
 Pada tahun 1989, Universitas Washington membuat program email bernama Pine, yang menyertakan penyunting teks sederhana bernama `pico` (dinamai dari awalan metrik $10^{-12}$). Karena `pico` bukanlah perangkat lunak sumber terbuka yang bebas, Chris Allegretta menulis pengganti gratisnya pada tahun 1999 dan menamainya `tip` ("TIP Isn't Pico"). Ia segera mengganti namanya menjadi **`nano`** (dari awalan SI $10^{-9}$, secara jenaka menunjukkan bahwa program ini seribu kali lebih besar daripada `pico`).
 
 Untuk menyunting atau membuat berkas:
@@ -178,13 +221,39 @@ Simbol tanda sisip **`^`** (*caret*) adalah notasi terminal untuk tombol **`Ctrl
 - **`Ctrl+O` (`^O`)**: "Write Out" (Tulis Keluar)—menginstruksikan `nano` untuk mengalirkan penyangga teks dari memori sementara ke penyimpanan fisik diska. Program meminta konfirmasi nama berkas; Anda menekan `Enter` untuk menyetujuinya.
 - **`Ctrl+X` (`^X`)**: "Exit" (Keluar)—menghentikan proses penyunting dan mengembalikan kendali terminal ke prompt shell Anda.
 
-#### 3. `cat` — Penyambung Rantai Kuno
+#### 7. `cat` — Penyambung Rantai Kuno
 Setelah Anda keluar dari `nano`, bagaimana cara membaca berkas Anda tanpa membuka penyunting interaktif?
 ```bash
 cat journey.txt
 ```
 - **Executable**: `cat` adalah kependekan dari **concatenate** (dari bahasa Latin *concatenare*, "menyambungkan bersama seperti rantai").
 - **Tujuan bahasa**: Desain asli Unix-nya adalah mengambil beberapa berkas dan menyambungkannya ujung-ke-ujung (`cat file1 file2 > combined`). Ketika hanya diberi satu berkas, ia sekadar membaca aliran bita dan memancarkannya langsung ke layar terminal Anda.
+
+#### 8. `cp` — Menduplikasi Artefak
+- **Nama**: Copy (Salin).
+- **Masalah**: Anda ingin mencadangkan salinan aman suatu berkas sebelum memodifikasinya.
+- **Aksi**: Membaca bita dari berkas sumber dan menuliskan salinan yang identik ke jalur tujuan.
+- **Sintaks**: `cp <source> <destination>`
+- **Contoh**: `cp notes.txt notes.txt.bak` membuat cadangan aman bernama `notes.txt.bak`.
+- **Salin Direktori**: Untuk menyalin seluruh folder beserta isinya, flag rekursif `-r` wajib digunakan: `cp -r project project-backup`.
+
+#### 9. `mv` — Memindahkan dan Mengganti Nama
+- **Nama**: Move (Pindah).
+- **Masalah**: Anda ingin memindahkan berkas ke folder lain atau memberinya nama baru.
+- **Aksi**: Memindahkan atau mengganti nama berkas. Di Linux, **mengganti nama adalah memindahkan**: memindahkan `old.txt` menjadi `new.txt` dalam direktori yang sama sekadar memperbarui penunjuk indeks direktori pada diska tanpa menyalin blok data.
+- **Sintaks**: `mv <source> <destination>`
+- **Contoh (Ganti Nama)**: `mv draft.txt final.txt`
+- **Contoh (Pindah)**: `mv final.txt docs/` memindahkan berkas ke folder `docs`.
+
+#### 10. `rm` — Penghapus Tak Terbalikkan (Keselamatan Utama)
+- **Nama**: Remove (Hapus).
+- **Masalah**: Ruang penyimpanan terbatas; berkas sementara atau usang harus dibersihkan.
+- **Aksi**: Melepaskan tautan berkas dari indeks direktori dan membebaskan blok penyimpanannya.
+- **BATAS KESELAMATAN KRITIS**:
+  - Pada desktop grafis, menghapus berkas akan memindahkannya ke "Trash Can" atau "Recycle Bin", memberi Anda kesempatan untuk memulihkannya.
+  - **Di terminal, `rm` menghapus berkas secara permanen dan seketika.** Tidak ada tong sampah. Begitu Anda menekan `Enter`, blok data langsung dibebaskan.
+  - **Jangan pernah menjalankan `rm -rf /` atau `rm -rf *`**: Flag `-r` (rekursif) menghapus semua berkas di seluruh subdirektori, dan `-f` (*force*) menonaktifkan semua peringatan serta konfirmasi. Menjalankan `rm -rf` dengan hak administratif pada jalur root akan memusnahkan seluruh sistem operasi dalam hitungan detik.
+  - **Praktik Aman**: Selalu verifikasi lokasi Anda dengan `pwd` dan periksa apa yang akan Anda hapus dengan `ls` sebelum mengetik `rm`. Pada tahap awal belajar, selalu bekerja di dalam direktori sandbox khusus (seperti `~/sea-sandbox`).
 
 ---
 
@@ -209,53 +278,95 @@ Para insinyur harus menanamkan empat prinsip dasar ini sejak Hari Pertama:
 
 ---
 
-## 6. Laboratorium Verifikasi Praktis
+## 6. Laboratorium Verifikasi Praktik: Eksperimen Sandbox yang Aman
 
-Mari kita mantapkan perjalanan ini dengan membuat dan memverifikasi artefak rekayasa pertama Anda di sistem:
+Mari kita konsolidasikan pemahaman ini dengan mempraktikkan seluruh rangkaian perintah navigasi dan manipulasi di dalam ruang kerja yang aman dan terisolasi:
 
-### Langkah 1: Temukan Lokasi Fisik Anda
-Buka terminal Anda dan ketik:
+### Langkah 1: Ketahui Lokasi Anda dan Buat Sandbox
+Buka terminal Anda dan jalankan:
 ```bash
 pwd
+mkdir -p ~/sea-sandbox
+cd ~/sea-sandbox
+pwd
 ```
-Amati jawabannya. Anda sedang berdiri di dalam direktori beranda Anda (`/home/username`).
+- `pwd` melaporkan lokasi awal Anda (`/home/username`).
+- `mkdir -p ~/sea-sandbox` membuat direktori latihan khusus.
+- `cd ~/sea-sandbox` memindahkan proses shell Anda ke dalamnya.
+- `pwd` kedua mengonfirmasi lokasi baru Anda: `/home/username/sea-sandbox`.
 
-### Langkah 2: Buat Artefak Pertama Anda
-Jalankan `nano` untuk membuat catatan pribadi perjalanan komputasi Anda:
+### Langkah 2: Buat Berkas dengan `touch` dan `nano`
 ```bash
+touch log.txt
 nano journey.txt
 ```
-Di dalam penyunting, ketikkan:
+Di dalam penyunting `nano`, ketik:
 ```text
 I am not using a magic box.
 I am commanding a machine made of switches, running code written by humans.
 My files are threads on a digital loom.
 ```
+Tekan **`Ctrl+O`**, tekan **`Enter`** untuk menyetujui nama berkas, lalu tekan **`Ctrl+X`** untuk keluar.
 
-### Langkah 3: Simpan ke Penyimpanan Fisik
-1. Tekan **`Ctrl+O`** untuk menulis berkas (*write out*).
-2. Perhatikan baris terbawah: `File Name to Write: journey.txt`. Tekan **`Enter`** untuk mengonfirmasi.
-3. Tekan **`Ctrl+X`** untuk keluar kembali ke prompt shell Anda.
-
-### Langkah 4: Buktikan Kenyataan Fisiknya
-Verifikasi bahwa berkas tersebut benar-benar ada di diska, periksa ukurannya, dan baca isinya kembali:
+### Langkah 3: Periksa Berkas dengan `ls` dan `ls -l`
 ```bash
-ls -l journey.txt
+ls
+ls -l
+```
+Pada keluaran `ls -l`:
+- Perhatikan izin akses (`-rw-r--r--`).
+- Perhatikan ukuran: `log.txt` berukuran persis `0` bita, sedangkan `journey.txt` berukuran lebih dari `100` bita (satu bita per karakter yang Anda ketik).
+- Perhatikan pemilik, grup, dan stempel waktunya.
+
+### Langkah 4: Periksa Isi Berkas dengan `cat`
+```bash
 cat journey.txt
 ```
+Shell membaca urutan bita mentah dari media penyimpanan dan langsung memancarkannya ke layar terminal Anda.
 
-Pada keluaran `ls -l`, perhatikan ukuran bita yang tertera. Setiap karakter yang Anda ketik (termasuk karakter baris baru ketika Anda menekan `Enter`) menempati tepat satu bita fisik penyimpanan. Anda kini telah bertransisi dari penonton teknologi menjadi seorang praktisi yang berkesadaran.
+### Langkah 5: Duplikasi dan Ganti Nama dengan `cp` dan `mv`
+```bash
+# 1. Create a backup copy
+cp journey.txt journey.txt.bak
+
+# 2. Rename log.txt to audit.log
+mv log.txt audit.log
+
+# 3. Create a subfolder and move the backup into it
+mkdir archive
+mv journey.txt.bak archive/
+
+# 4. Verify the new layout
+ls -l
+ls -l archive/
+```
+
+### Langkah 6: Pembersihan Aman dengan `rm`
+```bash
+# Remove the audit file
+rm audit.log
+
+# Verify that audit.log is gone while journey.txt and archive remain
+ls -l
+```
+
+### Langkah 7: Kembali ke Beranda
+```bash
+cd ~
+pwd
+```
+Anda telah kembali ke direktori beranda. Seluruh latihan Anda berlangsung dengan aman di dalam `~/sea-sandbox` tanpa mengubah berkas sistem apa pun.
 
 ---
 
-## Uji Penguasaan Tahap 0
+## Pemeriksaan Penguasaan Tahap 0
 
-Sebelum melangkah ke **[Tahap 1: Fondasi Komputasi](stage-01-computing-foundations.md)**, pastikan Anda dapat menjawab pertanyaan-pertanyaan prinsip pertama ini:
+Sebelum melanjutkan ke **[Tahap 1: Fondasi Komputasi](stage-01-computing-foundations.md)**, pastikan Anda dapat menjawab pertanyaan-pertanyaan prinsip pertama berikut:
 
 1. **Genealogi**: Mengapa manusia pernah disebut sebagai "komputer" selama berabad-abad, dan krisis sejarah apa yang mendorong Charles Babbage merancang mesin hitung mekanis?
-2. **Etimologi**: Dari mana kata *digital*, *file*, dan *terminal* berasal secara bahasa, dan bagaimana asal-usul historis tersebut menjelaskan peran teknis modernnya?
+2. **Etimologi**: Dari mana kata *digital*, *berkas* (*file*), dan *terminal* berasal secara bahasa, dan bagaimana asal-usul historis tersebut menjelaskan peran teknis modernnya?
 3. **Siklus Universal**: Identifikasi komponen Masukan (*Input*), Pemrosesan (*Processing*), Keluaran (*Output*), dan Penyimpanan (*Storage*) pada ponsel pintar modern saat menerima pesan teks.
 4. **Topologi Jalur**: Dalam sistem Linux, apa perbedaan mendasar antara tanda garis miring tunggal `/` dan tanda tilde `~`?
-5. **Semantik Perintah**: Apa kepanjangan harfiah dari perintah `pwd`, `cat`, dan `nano`, serta apa fungsi tombol `Ctrl` saat berkomunikasi dengan aplikasi terminal?
+5. **Semantik Perintah**: Apa kepanjangan harfiah dari `pwd`, `ls`, `cd`, `mkdir`, `touch`, `cp`, `mv`, dan `rm`, serta mengapa `rm` memerlukan kehati-hatian luar biasa di terminal dibandingkan pada desktop grafis?
 
 **Selanjutnya**: [Tahap 1: Fondasi Komputasi →](stage-01-computing-foundations.md)

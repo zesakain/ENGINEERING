@@ -181,7 +181,7 @@ Pengguna yang tidak memiliki hak istimewa tidak dapat membuat pasangan `veth` di
 - **B. Identitas Perintah**: `/usr/bin/podman` (paket `podman`, `libpod` + `crun`).
 - **C. Tata Bahasa Sintaks**: `podman run [isolation_and_cgroup_flags] <image[:tag]> [command...]`
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
+  ```bash
   podman run -d --name api --read-only --cap-drop=ALL -m 256m -p 127.0.0.1:8080:8080 -v ./data:/data:Z ghcr.io/org/api:1.0
   ```
   - `run` — Menarik gambar jika hilang, membuat bundel OCI + namespace/cgroups, dan memulai proses.
@@ -196,7 +196,7 @@ Pengguna yang tidak memiliki hak istimewa tidak dapat membuat pasangan `veth` di
 - **E. Analisis Keputusan Rekayasa**: Mengikat `-p 127.0.0.1:8080:8080` dan bukan `-p 8080:8080` mencegah melewati ekspektasi firewall host (atau mengekspos layanan internal di `eth0`) saat berada di belakang proxy terbalik seperti `nginx`.
 - **F. Semantik Input/Output**: Membaca lapisan gambar OCI dari penyimpanan/registrasi lokal; mencetak ID kontainer 64 karakter ke `stdout` dalam mode `-d`.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
+  ```bash
   podman run --rm --read-only --cap-drop=ALL -m 64m alpine:3.20 cat /proc/self/status | grep CapEff
   # Keluaran: CapEff: 0000000000000000
   ```
@@ -229,7 +229,7 @@ Pengguna yang tidak memiliki hak istimewa tidak dapat membuat pasangan `veth` di
 - **B. Identitas Perintah**: `/usr/bin/docker` (`docker-ce-cli` / `docker.io`).
 - **C. Tata Bahasa Sintaks**: `docker build [options] <context_path>` / `docker <object> <verb> [options]`
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
+  ```bash
   docker build --no-cache --pull -f Containerfile -t registry.example.com/app:1.2.0 .
   ```
   - `build` — Memanggil BuildKit untuk mengurai instruksi dan menghasilkan gambar OCI.
@@ -241,8 +241,8 @@ Pengguna yang tidak memiliki hak istimewa tidak dapat membuat pasangan `veth` di
 - **E. Analisis Keputusan Rekayasa**: Selalu teruskan `.` (atau subdirektori minimal) dengan `.dockerignore` tidak termasuk `.git/` dan `node_modules/`—jika tidak, `docker build .` akan memasukkan gigabyte file lokal ke dalam `dockerd` di setiap build.
 - **F. Semantik Input/Output**: Mengalirkan konteks build ke `dockerd`/`buildkitd` melalui soket Unix; mencetak kemajuan BuildKit langkah demi langkah ke `stderr` dan intisari gambar akhir ke `stdout`.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
-  gambar buruh pelabuhan memeriksa registry.example.com/app:1.2.0 --format '{{.Id}} {{.Architecture}}'
+  ```bash
+  docker image inspect registry.example.com/app:1.2.0 --format '{{.Id}} {{.Architecture}}'
   ```
 - **H. Variasi & Contoh Kontra**:
   - *Variasi*: `docker compose up -d --wait` memulai tumpukan multikontainer dan memblokir hingga pemeriksaan kesehatan berhasil.
@@ -292,15 +292,15 @@ ENTRYPOINT ["/server"]
 
 ### 9.1 Instalasi Podman (Direkomendasikan Tanpa Daemon/Tanpa Root)
 - **Debian / Ubuntu**:
-  ``` pesta
-  sudo apt update && sudo apt install -y podman uidmap lalu
+  ```bash
+  sudo apt update && sudo apt install -y podman uidmap passt
   ```
 - **RHEL 9 / Rocky / AlmaLinux**:
-  ``` pesta
+  ```bash
   sudo dnf install -y podman
   ```
 - **Verifikasi ID Bawahan Tanpa Root**:
-  ``` pesta
+  ```bash
   grep "$USER" /etc/subuid /etc/subgid
   # Diharapkan: lux:100000:65536
   # Jika tidak ada: sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$USER"
@@ -322,17 +322,17 @@ sudo usermod -aG docker "$USER"
 ## 10. Verifikasi
 
 1. **Verifikasi Runtime & Cgroup**:
-   ``` pesta
-   info podman --format '{{.Host.CgroupsVersion}} {{.Host.OCIRuntime.Name}} {{.Host.Security.Rootless}}'
+   ```bash
+   podman info --format '{{.Host.CgroupsVersion}} {{.Host.OCIRuntime.Name}} {{.Host.Security.Rootless}}'
    # Diharapkan: v2 gagal
    ```
 2. **Namespace & Inspeksi Proses**:
-   ``` pesta
-   podman jalankan -d --nama verifikasi-nginx -p 8080:80 nginx:alpine
-   keriting -Saya http://127.0.0.1:8080
+   ```bash
+   podman run -d --name verify-nginx -p 8080:80 nginx:alpine
+   curl -I http://127.0.0.1:8080
    # Amati proses container langsung di host:
-   ps -ef | terima nginx
-   ls -l /proc/$(podman memeriksa -f '{{.State.Pid}}' verifikasi-nginx)/ns/
+   ps -ef | grep nginx
+   ls -l /proc/$(podman inspect -f '{{.State.Pid}}' verify-nginx)/ns/
    ```
 
 ---
@@ -361,11 +361,11 @@ sudo usermod -aG docker "$USER"
 
 - **Jangan pernah dijalankan sebagai hak istimewa (`--privileged`)**: Memberikan semua kemampuan Linux, menonaktifkan seccomp/AppArmor/SELinux, dan mengekspos host `/dev/*`—setara dengan root pada host.
 - **Tanda runtime dengan hak istimewa paling rendah**:
-  ``` pesta
-  podman jalankan -d --read-only --tmpfs /tmp:rw,noexec,nosuid \
-    --cap-drop=SEMUA --keamanan-opt=tidak ada hak istimewa baru:benar \
-    --pids-limit=100 -m 256m --cpus=0,5 \
-    --pengguna 65532:65532 gambar saya:1.0
+  ```bash
+  podman run -d --read-only --tmpfs /tmp:rw,noexec,nosuid \
+    --cap-drop=ALL --security-opt=no-new-privileges:true \
+    --pids-limit=100 -m 256m --cpus=0.5 \
+    --user 65532:65532 myimage:1.0
   ```
 - **Keamanan Rantai Pasokan**: Menyematkan gambar dasar dengan intisari SHA-256 yang tidak dapat diubah (`FROM alpine@sha256:...`), memindai gambar untuk CVE (`trivy image`), menghasilkan SBOM (`syft`), dan memverifikasi tanda tangan (`cosign verify`).
 - **Rahasia**: Jangan pernah memasukkan rahasia ke dalam `ENV`, `ARG`, atau `COPY` di `Containerfile` (rahasia tetap ada di lapisan gambar). Meneruskan rahasia saat runtime melalui file `tmpfs` yang terpasang atau volume Rahasia orkestrator.
@@ -407,8 +407,8 @@ sudo usermod -aG docker "$USER"
     - Untuk Kesalahan A: Periksa kode keluar (`echo $?` → `137`) dan `dmesg` / `journalctl --user` untuk `Memory cgroup out of memory`.
     - Untuk Kesalahan B: `nobody` (UID 65534) dipetakan ke host bawahan UID `165533`, yang tidak memiliki akses tulis ke `~/lab-vol` (`chmod 700`, dimiliki oleh host UID 1000). Perbaiki melalui `podman unshare chown` atau `--userns=keep-id`.
 12. **Pembersihan dan Pemulihan**:
-    ``` pesta
-    podman rm -f aplikasi lab; rm -rf ~/lab-vol
+    ```bash
+    podman rm -f lab-app; rm -rf ~/lab-vol
     ```
 13. **Eksperimen Lebih Lanjut**: Buat Podman Quadlet `~/.config/containers/systemd/lab.container`, jalankan `systemctl --user daemon-reload && systemctl --user start lab`, dan verifikasi restart otomatis saat kill.
 

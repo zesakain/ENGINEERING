@@ -37,7 +37,7 @@ Kurikulum ini secara eksklusif bergantung pada spesifikasi teknis utama, RFC IET
 
 ## 2. Sistem Operasi & Manual Hypervisor
 
-### Debian 12 (Kutu Buku) — OS Lab Utama
+### Debian 12 (Bookworm) — OS Lab Utama
 - Buku Panduan Administrator Debian: <https://www.debian.org/doc/manuals/debian-handbook/>
 - Catatan Rilis & Referensi Debian 12: <https://www.debian.org/doc/manuals/debian-reference/>
 - Portal Halaman Manual Debian: <https://manpages.debian.org/bookworm/>

@@ -101,7 +101,7 @@ flowchart LR
 
 ## 5. Tabel Topologi 6-VM yang Tepat
 
-Keenam VM menjalankan **Debian 12 (Kutu Buku)** netinst minimal (tidak ada GUI di server; X11/XFCE ringan opsional atau CLI+SSH+OpenVPN di `client`).
+Keenam VM menjalankan **Debian 12 (Bookworm)** netinst minimal (tidak ada GUI di server; X11/XFCE ringan opsional atau CLI+SSH+OpenVPN di `client`).
 
 | VMID | Nama host | sistem operasi | `vmbr1` (`INT-MGMT`) | `vmbr2` (`NET-WAN`) | `vmbr3` (`NET-INT`) | `vmbr4` (`NET-DMZ`) | GW bawaan | Layanan / Peran Utama |
 | :---: | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -125,7 +125,7 @@ Keenam VM menjalankan **Debian 12 (Kutu Buku)** netinst minimal (tidak ada GUI d
 ### Mode 2: Terhubung ke Internet melalui NAT / NIC Fisik yang Dirutekan (Untuk Pembuatan Awal)
 - **Desain**: Host Proxmox terhubung ke internet melalui `vmbr0` (`enp1s0`, `192.168.100.22/24`, Gateway `192.168.100.1`) semata-mata untuk menjalankan `apt update && apt install` selama penyediaan VM (misalnya, melalui NAT penyamaran sementara dari `vmbr1` `172.20.0.0/24` keluar `vmbr0`). Setelah paket diinstal, hapus aturan penyamaran NAT atau nonaktifkan penerusan sehingga `vmbr1`–`vmbr4` tetap terisolasi.
 - **Contoh Uplink Host & NAT Sementara** (di Proxmox `/etc/network/interfaces`):
-  ```teks
+  ```text
   vmbr0 otomatis
   iface vmbr0 inet statis
       alamat 192.168.100.22/24

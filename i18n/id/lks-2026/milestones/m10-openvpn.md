@@ -8,7 +8,7 @@ i18n:
 # Tonggak Pencapaian 10: OpenVPN VPN Akses Jarak Jauh (`fw`)
 
 **Lagu:** Jalur Pembelajaran Teknik Linier LKS 2026  
-**OS Utama:** Debian 12 (Kutu Buku)  
+**OS Utama:** Debian 12 (Bookworm)  
 **Host Sasaran:** `fw.nusantara.id` (`vmbr2=WAN 200.200.200.254`, `vmbr3=INT 10.0.1.254`, `vmbr4=DMZ 10.0.2.254`, `VPN 10.0.10.0/24`)  
 **Prasyarat:** Milestone 09 (`nftables` mengizinkan UDP `1194` di `input` dan `tun0` → `INT`/`DMZ` di `forward`), Nusantara Root CA
 
@@ -88,7 +88,7 @@ flowchart LR
 1. **Saluran Kontrol (TLS melalui UDP `1194`):** OpenVPN menggabungkan jabat tangan TLS 1.2/1.3 di dalam lapisan pembingkaian UDP miliknya yang andal (`P_CONTROL_HARD_RESET_CLIENT_V2`, `P_CONTROL_V1`). Dengan `tls-crypt`, setiap paket kontrol dienkripsi dan diautentikasi dengan `ta.key`, menghapus paket UDP yang tidak diautentikasi bahkan sebelum TLS dimulai.
 2. **Verifikasi PAM:** Saat klien mengirimkan kredensial `PUSH_REQUEST` (`boaz` + kata sandi), OpenVPN memanggil `openvpn-plugin-auth-pam.so`, yang membagi proses pembantu untuk memanggil `pam_authenticate()` terhadap `/etc/pam.d/login` (membaca `/etc/shadow`).
 3. **Jalur Kernel Antarmuka TUN (`tun0`):**
-   ```teks
+   ```text
    WAN NIC (vmbr2) -> Kernel UDP :1194 -> Dekripsi ruang pengguna OpenVPN
      -> tulis() ke /dev/net/tun (IFF_TUN | IFF_NO_PI)
      -> Kernel menyuntikkan paket IP sebagai masuknya di tun0

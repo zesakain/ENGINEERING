@@ -9,7 +9,7 @@ i18n:
 
 **Dari Infrastruktur Sederhana hingga Jaringan Perusahaan yang Operasional Penuh**
 
-Kurikulum ini dirancang berdasarkan **Proyek Uji LKS 2026 Modul A (Lingkungan Linux) (v1.1, 05.04.26)**, menggunakan **Debian 12 (Kutu Buku)** sebagai sistem operasi laboratorium utama bersama **RHEL 9 (AlmaLinux / Rocky Linux 9)** catatan paritas arsitektur. Hal ini mengubah spesifikasi kompetisi multi-VM menjadi kemajuan rekayasa yang ketat dan mengutamakan sistem.
+Kurikulum ini dirancang berdasarkan **Proyek Uji LKS 2026 Modul A (Lingkungan Linux) (v1.1, 05.04.26)**, menggunakan **Debian 12 (Bookworm)** sebagai sistem operasi laboratorium utama bersama **RHEL 9 (AlmaLinux / Rocky Linux 9)** catatan paritas arsitektur. Hal ini mengubah spesifikasi kompetisi multi-VM menjadi kemajuan rekayasa yang ketat dan mengutamakan sistem.
 
 ---
 

@@ -499,45 +499,45 @@ router bgp 65001
 5. **Rencana Pengalamatan:** VLAN 10: `10.10.0.0/24`; Terowongan WireGuard: `10.99.0.0/30`.
 6. **Kondisi Awal:** Memuat modul `sudo modprobe wireguard`.
 7. **Tugas:**
-   ``` pesta
+   ```bash
    # Bagian A: Bridge + Namespace yang mendukung VLAN
-   sudo ip netns tambahkan ns-a
-   sudo ip link tambahkan va ketik dan nama rekan br-va
+   sudo ip netns add ns-a
+   sudo ip link add va type veth peer name br-va
    sudo ip link set va netns ns-a
-   sudo ip link tambahkan br0 ketik jembatan vlan_filtering 1
-   sudo ip link setel br-va master br0
+   sudo ip link add br0 type bridge vlan_filtering 1
+   sudo ip link set br-va master br0
    sudo ip link set br0 up && sudo ip link set br-va up
-   sudo jembatan vlan del dev br-va vid 1
-   sudo bridge vlan tambahkan dev br-va vid 10 pvid tanpa tanda
-   sudo ip -n ns-a addr tambahkan 10.10.0.2/24 dev va && sudo ip -n ns-a tautan atur va up
+   sudo bridge vlan del dev br-va vid 1
+   sudo bridge vlan add dev br-va vid 10 pvid untagged
+   sudo ip -n ns-a addr add 10.10.0.2/24 dev va && sudo ip -n ns-a link set va up
 
    # Bagian B: WireGuard antara root netns dan ns-wg
-   sudo ip netns tambahkan ns-wg
-   sudo ip link tambahkan tipe v-root dan nama rekan v-wg
+   sudo ip netns add ns-wg
+   sudo ip link add v-root type veth peer name v-wg
    sudo ip link set v-wg netns ns-wg
-   sudo ip addr tambahkan 172.30.0.1/30 dev v-root && sudo ip link atur v-root up
-   sudo ip -n ns-wg addr tambahkan 172.30.0.2/30 dev v-wg && sudo ip -n ns-wg tautan set v-wg up
+   sudo ip addr add 172.30.0.1/30 dev v-root && sudo ip link set v-root up
+   sudo ip -n ns-wg addr add 172.30.0.2/30 dev v-wg && sudo ip -n ns-wg link set v-wg up
 
    K1=$(wg genkey) && P1=$(echo "$K1" | wg pubkey)
    K2=$(wg genkey) && P2=$(echo "$K2" | wg pubkey)
 
-sudo ip link tambahkan wireguard tipe wg0
-   sudo ip addr tambahkan 10.99.0.1/30 dev wg0
-   gema "$K1" | sudo wg mengatur wg0 mendengarkan-port 51820 kunci pribadi /dev/stdin \
-     rekan "$P2" diizinkan-ips 10.99.0.2/32 titik akhir 172.30.0.2:51820
-   sudo ip link atur wg0 ke atas
+   sudo ip link add wg0 type wireguard
+   sudo ip addr add 10.99.0.1/30 dev wg0
+   echo "$K1" | sudo wg set wg0 listen-port 51820 private-key /dev/stdin \
+     peer "$P2" allowed-ips 10.99.0.2/32 endpoint 172.30.0.2:51820
+   sudo ip link set wg0 up
 
-   sudo ip -n ns-wg link tambahkan wireguard tipe wg1
-   sudo ip -n ns-wg addr tambahkan 10.99.0.2/30 dev wg1
-   gema "$K2" | sudo ip netns exec ns-wg wg set wg1 mendengarkan-port 51820 kunci pribadi /dev/stdin \
-     peer "$P1" diperbolehkan-ips 10.99.0.1/32 titik akhir 172.30.0.1:51820
-   sudo ip -n tautan ns-wg atur wg1 ke atas
+   sudo ip -n ns-wg link add wg1 type wireguard
+   sudo ip -n ns-wg addr add 10.99.0.2/30 dev wg1
+   echo "$K2" | sudo ip netns exec ns-wg wg set wg1 listen-port 51820 private-key /dev/stdin \
+     peer "$P1" allowed-ips 10.99.0.1/32 endpoint 172.30.0.1:51820
+   sudo ip -n ns-wg link set wg1 up
    ```
 8. **Perilaku yang Diharapkan:** `ping -c 2 10.99.0.2` berhasil; `sudo wg show wg0` menampilkan `latest handshake` dan penambahan byte.
 9. **Perintah Verifikasi:**
-   ``` pesta
-   pertunjukan vlan jembatan sudo
-   sudo wg tampilkan wg0
+   ```bash
+   sudo bridge vlan show
+   sudo wg show wg0
    ping -c 2 10.99.0.2
    ```
 10. **Skenario Kegagalan (Injeksi Kesalahan — Penurunan Perutean Cryptokey WireGuard):**
@@ -548,12 +548,12 @@ sudo ip link tambahkan wireguard tipe wg0
     - Jalankan `sudo wg show wg0` : perhatikan `allowed ips: 10.99.0.99/32` tidak cocok dengan `10.99.0.2`.
     - Pulihkan `allowed-ips 10.99.0.2/32` dan verifikasi pemulihan ping.
 12. **Pembersihan dan Pemulihan:**
-    ``` pesta
-    sudo ip tautan del wg0 || benar
-    sudo ip tautan del br0 || benar
-    sudo ip tautan del v-root || benar
-    sudo ip netns del ns-a || benar
-    sudo ip netns del ns-wg || benar
+    ```bash
+    sudo ip link del wg0 || true
+    sudo ip link del br0 || true
+    sudo ip link del v-root || true
+    sudo ip netns del ns-a || true
+    sudo ip netns del ns-wg || true
     ```
 13. **Eksperimen Lebih Lanjut:** Tambahkan SVI (`ip link add link br0 name br0.10 type vlan id 10`) pada `br0` (`bridge vlan add dev br0 vid 10 self`) dan rutekan `10.10.0.0/24` melintasi `wg0` ke `ns-wg`.
 

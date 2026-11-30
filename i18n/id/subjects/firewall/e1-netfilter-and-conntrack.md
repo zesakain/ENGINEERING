@@ -391,12 +391,12 @@ net.netfilter.nf_conntrack_helper = 0
 
 ### Langkah 1: Instal Peralatan Ruang Pengguna
 - **Debian 13/12 & Ubuntu 22.04/24.04**:
-  ``` pesta
-  sudo apt perbarui && sudo apt install -y koneksi
+  ```bash
+  sudo apt update && sudo apt install -y conntrack
   ```
 - **RHEL 9 / Rocky Linux 9**:
-  ``` pesta
-  sudo dnf install -y alat penghubung
+  ```bash
+  sudo dnf install -y conntrack-tools
   ```
 
 ### Langkah 2: Pastikan Pemuatan Modul Awal
@@ -421,19 +421,19 @@ sudo sysctl -p /etc/sysctl.d/90-conntrack.conf
 ## 10. Verifikasi
 
 1. **Verifikasi modul kernel dan ukuran hash**:
-   ``` pesta
+   ```bash
    lsmod | grep nf_conntrack
    cat /sys/module/nf_conntrack/parameters/hashsize
    ```
    *Diharapkan*: `nf_conntrack` dimuat (bersamaan dengan `nf_defrag_ipv4`/`nf_defrag_ipv6` ketika ada aturan stateful); `hashsize` bukan nol.
 2. **Verifikasi nilai sysctl yang diterapkan**:
-   ``` pesta
+   ```bash
    sysctl net.netfilter.nf_conntrack_count net.netfilter.nf_conntrack_max net.netfilter.nf_conntrack_tcp_loose
    ```
    *Diharapkan*: `nf_conntrack_max = 262144`, `nf_conntrack_tcp_loose = 0`.
 3. **Verifikasi pelacakan aliran langsung**:
-   ``` pesta
-   sudo koneksi -L -o diperpanjang | kepala -n 5
+   ```bash
+   sudo conntrack -L -o extended | head -n 5
    ```
    *Diharapkan*: Alur aktif menampilkan `[ASSURED]` untuk sesi dua arah.
 
@@ -483,7 +483,7 @@ sudo sysctl -p /etc/sysctl.d/90-conntrack.conf
 2. **Pengetahuan yang diperlukan**: Linux `ip netns`, pasangan `veth`, dasar-dasar `nft`.
 3. **Lingkungan yang diperlukan**: Host Linux dengan hak akses root, `iproute2`, `nftables`, `conntrack-tools`, `curl`, `python3`.
 4. **Topologi**:
-   ```teks
+   ```text
    [ns_client: 10.10.1.2/24] <-- veth_c -- veth_r1 --> [ns_router: 10.10.1.1 & 10.10.2.1] <-- veth_r2 -- veth_s --> [ns_server: 10.10.2.2/24]
    ```
 5. **Pengalamatan**:
@@ -492,31 +492,31 @@ sudo sysctl -p /etc/sysctl.d/90-conntrack.conf
    - `ns_server`: `10.10.2.2/24`, defaultnya gw `10.10.2.1`
 6. **Kondisi awal**: Bersihkan namespace dengan `ip_forward=1` di `ns_router`.
 7. **Tugas**:
-   ``` pesta
+   ```bash
    # 1. Bangun topologi
-   untuk ns di ns_client ns_router ns_server; lakukan ip netns tambahkan $ns; ip netns exec $ns ip link diatur; selesai
-   tautan ip tambahkan veth_c ketik nama rekan veth veth_r1
-   tautan ip tambahkan veth_r2 ketik nama rekan veth veth_s
-   set tautan ip veth_c netns ns_client; tautan ip disetel veth_r1 netns ns_router
-   set tautan ip veth_r2 netns ns_router; tautan ip disetel ke veth_s netns ns_server
+   for ns in ns_client ns_router ns_server; do ip netns add $ns; ip netns exec $ns ip link set lo up; done
+   ip link add veth_c type veth peer name veth_r1
+   ip link add veth_r2 type veth peer name veth_s
+   ip link set veth_c netns ns_client; ip link set veth_r1 netns ns_router
+   ip link set veth_r2 netns ns_router; ip link set veth_s netns ns_server
 
-ip netns exec ns_client ip addr tambahkan 10.10.1.2/24 dev veth_c && ip netns exec ns_client ip link atur veth_c up
-   ip netns exec ns_client ip rute tambahkan default melalui 10.10.1.1
-   ip netns exec ns_router ip addr tambahkan 10.10.1.1/24 dev veth_r1 && ip netns exec ns_router ip link atur veth_r1 ke atas
-   ip netns exec ns_router ip addr tambahkan 10.10.2.1/24 dev veth_r2 && ip netns exec ns_router ip link atur veth_r2 ke atas
+   ip netns exec ns_client ip addr add 10.10.1.2/24 dev veth_c && ip netns exec ns_client ip link set veth_c up
+   ip netns exec ns_client ip route add default via 10.10.1.1
+   ip netns exec ns_router ip addr add 10.10.1.1/24 dev veth_r1 && ip netns exec ns_router ip link set veth_r1 up
+   ip netns exec ns_router ip addr add 10.10.2.1/24 dev veth_r2 && ip netns exec ns_router ip link set veth_r2 up
    ip netns exec ns_router sysctl -w net.ipv4.ip_forward=1
-   ip netns exec ns_server ip addr tambahkan 10.10.2.2/24 dev veth_s && ip netns exec ns_server ip link atur veth_s up
-   ip netns exec ns_server ip rute tambahkan default melalui 10.10.2.1
+   ip netns exec ns_server ip addr add 10.10.2.2/24 dev veth_s && ip netns exec ns_server ip link set veth_s up
+   ip netns exec ns_server ip route add default via 10.10.2.1
 
    # 2. Muat kebijakan penerusan stateful di ns_router
    ip netns exec ns_router nft -f - << 'EOF'
-   aturan siram
-   filter inet tabel {
-       rantai ke depan {
-           tipe filter kait filter prioritas maju; penurunan kebijakan;
-           ct menyatakan penurunan tidak valid
-           ct negara didirikan, terkait menerima
-           tcp dport 8080 ct status baru diterima
+   flush ruleset
+   table inet filter {
+       chain forward {
+           type filter hook forward priority filter; policy drop;
+           ct state invalid drop
+           ct state established,related accept
+           tcp dport 8080 ct state new accept
        }
    }
    EOF

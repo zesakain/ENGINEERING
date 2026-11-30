@@ -216,8 +216,8 @@ Bagian 7.1–7.2 menyediakan **referensi cepat 13 dimensi** untuk `auditctl` dan
 - **B. Identitas Perintah**: `/usr/sbin/auditctl` (`auditd` di Debian/Ubuntu; `audit` di RHEL).
 - **C. Tata Bahasa Sintaks**: `auditctl [-s|-l|-D|-R <file>]` | `auditctl -a <list>,<action> [-F <field><op><val>] [-S <syscall>] [-k <key>]`
 - **D. Penjelasan Token demi Token dari Perintah Sebenarnya**:
-  ``` pesta
-  sudo auditctl -a selalu,keluar -F arch=b64 -S execve -F auid>=1000 -F auid!=unset -k exec_user
+  ```bash
+  sudo auditctl -a always,exit -F arch=b64 -S execve -F auid>=1000 -F auid!=unset -k exec_user
   ```
   - `sudo`: Mengakuisisi `CAP_AUDIT_CONTROL` yang diperlukan untuk mengubah tabel audit kernel.
   - `-a always,exit`: Menambahkan aturan ke daftar filter syscall `exit` dengan tindakan `always` (memancarkan catatan audit setiap kali syscall selesai dan mencocokkan semua filter `-F`).
@@ -229,7 +229,7 @@ Bagian 7.1–7.2 menyediakan **referensi cepat 13 dimensi** untuk `auditctl` dan
 - **E. Analisis Keputusan Rekayasa**: Mengapa menggunakan `auditctl` secara interaktif untuk pengujian tetapi `augenrules --load` (`/etc/audit/rules.d/*.rules`) dalam produksi? Aturan yang ditambahkan melalui `auditctl` di CLI aktif *hanya di RAM kernel* dan hilang saat reboot. Sebaliknya, menguji aturan dengan `auditctl` sebelum menerapkannya ke `rules.d/` memungkinkan Anda memverifikasi sintaksis dan volume peristiwa tanpa risiko penguncian boot `-e 2`.
 - **F. Semantik Input/Output**: `auditctl -s` mencetak status kernel (`enabled`, `failure`, `pid`, `rate_limit`, `backlog_limit`, `lost`, `backlog`). `auditctl -l` membuang aturan aktif dalam bentuk `-a always,exit` yang dinormalisasi (meskipun awalnya dimuat melalui `-w`).
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
+  ```bash
   sudo auditctl -s
   sudo auditctl -l
   ```
@@ -247,8 +247,8 @@ Bagian 7.1–7.2 menyediakan **referensi cepat 13 dimensi** untuk `auditctl` dan
 - **B. Identitas Perintah**: `/usr/sbin/ausearch` (`auditd` / `audit`).
 - **C. Tata Bahasa Sintaks**: `ausearch [-k <key>] [-m <type>] [-ua <auid>] [-ts <start>] [-te <end>] [-i] [--raw]`
 - **D. Penjelasan Token demi Token dari Perintah Sebenarnya**:
-  ``` pesta
-  sudo ausearch -k exec_user -ua 1000 -ts terbaru -i
+  ```bash
+  sudo ausearch -k exec_user -ua 1000 -ts recent -i
   ```
   - `sudo`: Diperlukan karena `/var/log/audit/audit.log` adalah `0600 root:root`.
   - `-k exec_user`: Hanya cocok dengan peristiwa yang ditandai dengan kunci `exec_user`.
@@ -258,9 +258,9 @@ Bagian 7.1–7.2 menyediakan **referensi cepat 13 dimensi** untuk `auditctl` dan
 - **E. Analisis Keputusan Rekayasa**: Semua tanda yang diteruskan ke `ausearch` **DAN** secara bersamaan (bukan ORed). Jika Anda meneruskan `-k identity -k scope`, `ausearch` mencari satu peristiwa yang memiliki *keduanya* kunci dan mengembalikan `<no matches>`! Jalankan kueri terpisah atau gunakan `aureport` untuk ringkasan multi-kunci.
 - **F. Semantik Input/Output**: Membaca `/var/log/audit/audit.log*` (atau `-if <offline_file>` untuk respons insiden). Output acara yang dikelompokkan dipisahkan oleh `----`. Kode keluar `0` berarti kecocokan ditemukan; `1` berarti `<no matches>` (belum tentu merupakan kesalahan—penting dalam skrip!).
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
+  ```bash
   sudo id
-  sudo ausearch -k exec_user -ts terbaru -i | ekor -n 15
+  sudo ausearch -k exec_user -ts recent -i | tail -n 15
   ```
 - **H. Variasi & Contoh Kontra**:
   - *Penolakan SELinux AVC*: `sudo ausearch -m AVC,USER_AVC -ts recent -i`.
@@ -285,7 +285,7 @@ Bagian 7.1–7.2 menyediakan **referensi cepat 13 dimensi** untuk `auditctl` dan
      - `-f 1`: Mode kegagalan (`0`=diam, `1`=printk, `2`=panik).
      - `-e 2`: Aktifkan + kunci tidak dapat diubah hingga reboot.
   2. **Tonton Sistem File (`-w`, `-p rwxa`, `-k`)**:
-     ```teks
+     ```text
      -w /etc/sudoers -p wa -k cakupan
      ```
      - `-w <path>`: Menonton file atau direktori (di belakang `/` opsional, misalnya `/etc/sudoers.d/`).
@@ -297,7 +297,7 @@ Bagian 7.1–7.2 menyediakan **referensi cepat 13 dimensi** untuk `auditctl` dan
        *(Catatan: `-p wa` menangkap pengeditan konten dan gangguan izin/kepemilikan tanpa membanjiri log pada setiap pembacaan `r`!)*
      - `-k <key>`: Tag alfanumerik (maks 31 byte) yang dilampirkan pada peristiwa yang cocok.
   3. **Aturan Syscall (`-a <list>,<action> -F ... -S ... -k ...`)**:
-     ```teks
+     ```text
      -a selalu,keluar -F arch=b64 -S buka, potong -F exit=-EACCES -F auid>=1000 -F auid!=unset -k access_denied
      ```
      - `-a always,exit` (atau `never,exit`): `<list>` adalah `exit` (dievaluasi pada pengembalian syscall); `<action>` adalah `always` (log) atau `never` (menekan).
@@ -385,25 +385,25 @@ $ActionSendStreamDriverMode 1
 ## 10. Verifikasi
 
 1. **Audit & Aturan Dimuat**:
-   ``` pesta
+   ```bash
    sudo auditctl -s
    # Diharapkan: diaktifkan 1, hilang 0
    sudo auditctl -l
    # Diharapkan: Mencantumkan semua aturan dari 10-sea-baseline.rules
    ```
 2. **Uji Atribusi `execve` & `auid`**:
-   ``` pesta
+   ```bash
    sudo id
-   sudo ausearch -k exec_user -i -ts terbaru | ekor -n 15
+   sudo ausearch -k exec_user -i -ts recent | tail -n 15
    # Diharapkan: Menampilkan eksekutif SYSCALL dengan exe=/usr/bin/id, uid=root, auid=<your_user>
    ```
 3. **Pemeriksaan Integritas AIDE**:
-   ``` pesta
-   sudo ajudan --periksa
+   ```bash
+   sudo aide --check
    # Diharapkan: Kode keluar 0, "AIDE tidak menemukan perbedaan antara database dan sistem file."
    ```
 4. **Penerusan SIEM**:
-   ``` pesta
+   ```bash
    logger -p authpriv.notice "SEA-SIEM-TEST-EVENT"
    # Verifikasi kedatangan di pengumpul SIEM dan periksa file antrian lokal jika tidak dapat dijangkau.
    ```

@@ -70,9 +70,9 @@ Ansible menyusun otomatisasi armada server berdasarkan deklarasi status deklarat
 
 - **Contoh Minimal & Mode Kegagalan (Masalah Norwegia)**:
   ``` yaml
-  country_code: NO # PyYAML (YAML 1.1) menguraikan ini sebagai boolean False!
-  country_safe: "TIDAK" # String "TIDAK"
-  file_mode: 0644 # Diurai sebagai oktal 420 -> desimal 420; gunakan string "0644"!
+  country_code: NO      # PyYAML (YAML 1.1) menguraikan ini sebagai boolean False!
+  country_safe: "NO"    # String "TIDAK"
+  file_mode: 0644       # Diurai sebagai oktal 420 -> desimal 420; gunakan string "0644"!
   ```
 
 ### 3.2 Templat Jinja2
@@ -80,10 +80,10 @@ Ansible menyusun otomatisasi armada server berdasarkan deklarasi status deklarat
 - **Model Mental**: Jinja2 adalah **praprosesor pembuatan teks** yang dijalankan pada node kontrol *sebelum* file yang dihasilkan dikirimkan ke node terkelola.
 - **Contoh & Dekonstruksi Minimal**:
   ```jinja2
-  {# Dirender pada node kontrol ke /etc/haproxy/backends.cfg #}
-  {% untuk host di grup['server web'] %}
-  server {{ host }} {{ hostvars[host]['ansible_host'] }}:{{ http_port | default(8080) }} periksa
-  {% akhir untuk %}
+  {# Rendered on control node into /etc/haproxy/backends.cfg # }
+  {% for host in groups['webservers'] %}
+  server {{ host }} {{ hostvars[host]['ansible_host'] }}:{{ http_port | default(8080) }} check
+  {% endfor %}
   ```
   - `{# ... #}` — Komentar dihapus seluruhnya dari keluaran.
   - `{% for ... %}` — Tag pernyataan yang mengontrol iterasi/kondisional (tidak ada keluarannya sendiri).
@@ -96,17 +96,17 @@ Ansible menyusun otomatisasi armada server berdasarkan deklarasi status deklarat
 - **Contoh Minimal (Contoh Tandingan Imperatif vs. Perbaikan Deklaratif)**:
   ``` yaml
   # BURUK (non-idempoten): selalu melaporkan 'berubah' dan bermutasi setiap kali dijalankan
-  - nama: Tambahkan pengaturan SSH (anti-pola)
+  - name: Append SSH setting (anti-pattern)
     ansible.builtin.shell: echo "PermitRootLogin no" >> /etc/ssh/sshd_config
 
 # BAIK (idempoten): memeriksa garis, memodifikasi hanya jika tidak ada/berbeda
-  - nama: Pastikan login root SSH dinonaktifkan
-    kemungkinan.builtin.lineinfile:
-      jalur: /etc/ssh/sshd_config
-      ekspresi reguler: '^#?PermitRootLogin\s+'
-      baris: 'IzinRootLogin no'
-      validasi: '/usr/sbin/sshd -t -f %s'
-    beri tahu: Mulai ulang sshd
+  - name: Ensure root SSH login is disabled
+    ansible.builtin.lineinfile:
+      path: /etc/ssh/sshd_config
+      regexp: '^#?PermitRootLogin\s+'
+      line: 'PermitRootLogin no'
+      validate: '/usr/sbin/sshd -t -f %s'
+    notify: Restart sshd
   ```
 - **Mode Kegagalan**: Menggunakan `command:`/`shell:` untuk probe baca-saja tanpa `changed_when: false` menyebabkan setiap playbook yang dijalankan melaporkan `changed > 0`, sehingga merusak gerbang idempotensi CI.
 
@@ -228,8 +228,8 @@ flowchart TB
 - **B. Identitas Perintah**: `/usr/bin/ansible-playbook` (titik masuk Python dari `ansible-core`).
 - **C. Tata Bahasa Sintaks**: `ansible-playbook -i <inventory> [options] <playbook.yml>`
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
-  ansible-playbook -i inventory/prod.yml -l server web -t nginx --check --diff site.yml
+  ```bash
+  ansible-playbook -i inventory/prod.yml -l webservers -t nginx --check --diff site.yml
   ```
   - `-i inventory/prod.yml` — Memilih inventaris produksi (bukan `/etc/ansible/hosts` default).
   - `-l webservers` (`--limit`) — Membatasi eksekusi pada host di grup `webservers`.
@@ -240,9 +240,9 @@ flowchart TB
 - **E. Analisis Keputusan Teknik**: Menggabungkan `--check --diff -l <one_canary_host>` memungkinkan Anda melihat pratinjau perbedaan `/etc/` yang tepat pada satu kenari sebelum diluncurkan ke armada. Ingat `-e` vars tambahan menimpa semuanya jika Anda memerlukan penggantian satu kali.
 - **F. Semantik Input/Output**: Membaca playbook YAML, `group_vars`/`host_vars`, dan mendekripsi rahasia Vault di memori; memancarkan status tugas (`ok`/`changed`/`skipping`/`failed`) dan `PLAY RECAP` ke `stdout`.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
-  buku pedoman yang mungkin -i localhost, -c situs lokal.yml --syntax-check
-  buku pedoman yang mungkin -i localhost, -c situs lokal.yml --check --diff
+  ```bash
+  ansible-playbook -i localhost, -c local site.yml --syntax-check
+  ansible-playbook -i localhost, -c local site.yml --check --diff
   ```
 - **H. Variasi & Contoh Kontra**:
   - *Variasi*: pratinjau `--list-tasks --list-hosts` host dan tugas mana yang cocok dengan `-l` dan `-t` tanpa terhubung melalui SSH.
@@ -274,8 +274,8 @@ flowchart TB
 - **B. Identitas Perintah**: `/usr/bin/ansible-vault` (`ansible-core`).
 - **C. Tata Bahasa Sintaks**: `ansible-vault <subcommand> [--vault-id label@source] [options] [file]`
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
-  kemungkinan-vault encrypt_string --vault-id prod@~/.vault_prod --stdin-name 'db_password'
+  ```bash
+  ansible-vault encrypt_string --vault-id prod@~/.vault_prod --stdin-name 'db_password'
   ```
   - `encrypt_string` — Mengenkripsi nilai variabel tunggal (membiarkan kunci YAML dapat dibaca dalam perbedaan Git, tidak seperti `encrypt` seluruh file).
   - `--vault-id prod@~/.vault_prod` — Menggunakan file kata sandi `~/.vault_prod` dan menandai header ciphertext dengan ID vault `prod` (`$ANSIBLE_VAULT;1.2;AES256;prod`).
@@ -283,8 +283,8 @@ flowchart TB
 - **E. Analisis Keputusan Rekayasa**: Lebih memilih `encrypt_string` (`!vault |` sebaris di dalam `vars.yml`) daripada mengenkripsi seluruh `vault.yml` bila Anda ingin `git diff` menampilkan *variabel* mana yang diubah tanpa memperlihatkan *nilainya*.
 - **F. Semantik Input/Output**: Membaca rahasia dari `stdin` (atau prompt TTY); mengeluarkan blok YAML `!vault |` ke `stdout` tanpa mengubah file pada disk.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
-  printf 'sangat rahasia' | kemungkinan-vault encrypt_string --vault-password-file <(echo 'masterpass') --stdin-name 'api_key'
+  ```bash
+  printf 'supersecret' | ansible-vault encrypt_string --vault-password-file <(echo 'masterpass') --stdin-name 'api_key'
   # Keluaran:
   # api_key: !vault |
   # $ANSIBLE_VAULT;1.1;AES256
@@ -458,7 +458,7 @@ visudo -c -f /etc/sudoers.d/ansible
 2. **Pengetahuan yang Diperlukan**: YAML, Jinja2, kunci SSH, systemd.
 3. **Lingkungan yang Diperlukan**: Node kontrol dengan `ansible-core` + `ansible-lint`; 1–2 container/VM Ubuntu/Debian atau Rocky Linux dengan `sshd` dan `python3`.
 4. **Topologi Sistem**:
-   ```putri duyung
+   ```mermaid
    diagram alur LR
        C["Control Node (buku pedoman yang memungkinkan)"] -->|"SSH TCP/22 (auth key)"| N1["web01 (10.20.0.11)"]
        C -->|"SSH TCP/22 (autentikasi kunci)"| N2["web02 (10.20.0.12)"]
@@ -471,10 +471,10 @@ visudo -c -f /etc/sudoers.d/ansible
    - Jalankan `ansible-lint` dan `ansible-playbook --check --diff`.
 8. **Perilaku yang Diharapkan**: Proses pertama menyatu (`changed > 0`); laporan putaran kedua `changed=0`.
 9. **Perintah Verifikasi**:
-   ``` pesta
-   situs lint yang memungkinkan.yml
+   ```bash
+   ansible-lint site.yml
    ansible-playbook -i inventory/hosts.yml site.yml --vault-password-file ~/.vault_pass
-   ansible-playbook -i inventory/hosts.yml site.yml --vault-password-file ~/.vault_pass | grep 'berubah=0'
+   ansible-playbook -i inventory/hosts.yml site.yml --vault-password-file ~/.vault_pass | grep 'changed=0'
    ```
 10. **Skenario Kegagalan (Injeksi Kesalahan yang Disengaja)**:
     - **Kesalahan A**: Tambahkan tugas `shell: echo "managed" >> /etc/motd` tanpa `changed_when` atau `lineinfile` → amati idempotensi yang rusak (`changed=1` setiap proses).

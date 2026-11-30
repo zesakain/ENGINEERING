@@ -111,8 +111,8 @@ Segera terapkan: `sysctl --system`.
 ### 5.2 Antarmuka VLAN
 - **Debian/Ubuntu (`systemd-networkd`)**: Tentukan file `/etc/systemd/network/10-eth1.network` (`VLAN=eth1.10`, `VLAN=eth1.20`, dll.), `.netdev` (`Kind=vlan`, `Id=10`), dan file per-VLAN `.network` dengan IP gateway statis.
 - **RHEL/Berbatu (`NetworkManager`)**:
-  ``` pesta
-  nmcli con tambahkan tipe vlan con-name vlan10 dev eth1 id 10 ipv4.addresses 10.20.1.1/26 ipv4.method manual
+  ```bash
+  nmcli con add type vlan con-name vlan10 dev eth1 id 10 ipv4.addresses 10.20.1.1/26 ipv4.method manual
   ```
   Ulangi untuk VLAN 20, 30, dan 40.
 

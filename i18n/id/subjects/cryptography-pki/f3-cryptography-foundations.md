@@ -284,12 +284,12 @@ openssl speed -evp aes-256-gcm chacha20-poly1305
 
 - **Kesehatan CSPRNG:** `openssl rand -hex 32` (mengembalikan 64 karakter hex = 256 bit acak).
 - **Perjalanan Pulang Pergi Ed25519 Signature:**
-  ``` pesta
-  (umask 077 && openssl genpkey -algoritma Ed25519 -out sign.key)
+  ```bash
+  (umask 077 && openssl genpkey -algorithm Ed25519 -out sign.key)
   openssl pkey -in sign.key -pubout -out sign.pub
-  printf "rilis-v1.0\n" > pesan.txt
-  openssl pkeyutl -tanda -inkey tanda.kunci -rawin -in msg.txt -out msg.sig
-  openssl pkeyutl -verifikasi -pubin -inkey sign.pub -rawin -in msg.txt -sigfile msg.sig
+  printf "release-v1.0\n" > msg.txt
+  openssl pkeyutl -sign -inkey sign.key -rawin -in msg.txt -out msg.sig
+  openssl pkeyutl -verify -pubin -inkey sign.pub -rawin -in msg.txt -sigfile msg.sig
   # Diharapkan: Tanda Tangan Berhasil Diverifikasi (keluar 0)
   ```
 

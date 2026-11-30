@@ -508,8 +508,8 @@ OpenLDAP menggunakan dua bahasa teks yang berkaitan erat: **LDIF (RFC 2849)** un
 3. **Pelipatan Spasi Putih (Kelanjutan Garis)**:
    - Baris yang melebihi 76 kolom dilipat dengan menyisipkan **baris baru diikuti tepat satu spasi ASCII (`0x20`)**:
      ```ldif
-     deskripsi: Ini adalah deskripsi yang sangat panjang yang telah dilipat
-      dua garis menggunakan satu spasi terdepan.
+     description: This is a very long description that has been folded across
+      two lines using a single leading space.
      ```
    - Parser LDIF **dibuka** dengan menghapus `\n ` (baris baru dan spasi tunggal tersebut). Jika Anda secara tidak sengaja menempatkan *dua* spasi pada baris lanjutan, spasi kedua menjadi bagian dari nilai atribut!
 4. **Batas Masuk Jalur Kosong**:
@@ -522,15 +522,15 @@ OpenLDAP menggunakan dua bahasa teks yang berkaitan erat: **LDIF (RFC 2849)** un
 2. **Pemisah `-` di `changetype: modify`**:
    - Satu data `changetype: modify` dapat menggabungkan beberapa sub-operasi `add:`, `delete:`, atau `replace:` pada DN yang sama, dipisahkan oleh satu tanda hubung `-` pada barisnya sendiri:
      ```ldif
-     dn: uid=alice,ou=orang,dc=contoh,dc=org
-     tipe perubahan: modifikasi
-     ganti: loginShell
+     dn: uid=alice,ou=people,dc=example,dc=org
+     changetype: modify
+     replace: loginShell
      loginShell: /bin/zsh
      -
-     hapus: deskripsi
+     delete: description
      -
-     tambahkan: surat
-     surat: alice.ops@example.org
+     add: mail
+     mail: alice.ops@example.org
      ```
    - **Atomicity**: Semua sub-operasi di antara baris kosong diterapkan sebagai **transaksi atom tunggal**—jika `add: mail` gagal dalam validasi skema, `replace: loginShell` dibatalkan.
 
@@ -558,15 +558,15 @@ olcAccess: {<n>}to <what>
   *(Setiap level memberikan semua izin di bawahnya: `read` mencakup `search`, `compare`, `auth`, `disclose`.)*
 - **Contoh Produksi Beranotasi**:
   ```ldif
-  olcAccess: {0}ke attrs=userPassword,shadowLastChange
-    dengan menulis sendiri
-    oleh autentikasi anonim
-    oleh dn.exact="uid=sssd-bind,ou=services,dc=example,dc=org" tidak ada
-    oleh * tidak ada
-  olcAccess: {1}ke *
-    oleh dn.exact="gidNumber=0+uidNumber=0,cn=peercred,cn=external,cn=auth" kelola
-    oleh pengguna membaca
-    oleh * tidak ada
+  olcAccess: {0}to attrs=userPassword,shadowLastChange
+    by self write
+    by anonymous auth
+    by dn.exact="uid=sssd-bind,ou=services,dc=example,dc=org" none
+    by * none
+  olcAccess: {1}to *
+    by dn.exact="gidNumber=0+uidNumber=0,cn=peercred,cn=external,cn=auth" manage
+    by users read
+    by * none
   ```
   - Mengapa `by anonymous auth` di `{0}`? Selama Simple Bind, klien bersifat **anonim** hingga `userPassword` diverifikasi. Tanpa `by anonymous auth`, setiap login pengguna gagal dengan `Invalid credentials (49)`!
   - Mengapa `by self write` sebelum `by * none`? Pengguna dapat mengubah kata sandinya sendiri, tetapi tidak dapat membaca hash `userPassword` orang lain.
@@ -691,33 +691,33 @@ enumerate = False
 ## 10. Verifikasi dan Validasi
 
 1. **Pemeriksaan Layanan & Soket**: Konfirmasikan `slapd` mendengarkan di `389`, `636`, dan `ldapi`:
-   ``` pesta
-   status sistemctl menampar
+   ```bash
+   systemctl status slapd
    ss -tlnp | grep -E '389|636'
-   ss -xl | ambil ldapi
+   ss -xl | grep ldapi
    ```
 2. **Integritas Konfigurasi**:
-   ``` pesta
+   ```bash
    sudo slaptest -u -F /etc/ldap/slapd.d
    ```
 3. **TLS & StartTLS Probe**: Verifikasi rantai sertifikat dan nama host SAN yang cocok:
-   ``` pesta
-   openssl s_client -hubungkan ldap1.example.org:636 -CAfile /etc/ldap/certs/ca.crt </dev/null
+   ```bash
+   openssl s_client -connect ldap1.example.org:636 -CAfile /etc/ldap/certs/ca.crt </dev/null
    ldapsearch -ZZ -H ldap://ldap1.example.org -x -b dc=example,dc=org -s base "(objectClass=*)"
    ```
 4. **Verifikasi Overlay (`memberOf`)**: Konfirmasikan keanggotaan grup terbalik telah diisi:
-   ``` pesta
+   ```bash
    ldapsearch -H ldaps://ldap1.example.org -x -b uid=alice,ou=people,dc=example,dc=org memberOf
    ```
 5. **Pemeriksaan Sinkronisasi Replikasi (paritas `contextCSN`)**: Penyedia dan konsumen harus melaporkan stempel waktu `contextCSN` yang identik:
-   ``` pesta
-   ldapsearch -H ldaps://ldap1.example.org -x -b dc=example,dc=org -s konteks dasarCSN
-   ldapsearch -H ldaps://ldap2.example.org -x -b dc=example,dc=org -s konteks dasarCSN
+   ```bash
+   ldapsearch -H ldaps://ldap1.example.org -x -b dc=example,dc=org -s base contextCSN
+   ldapsearch -H ldaps://ldap2.example.org -x -b dc=example,dc=org -s base contextCSN
    ```
 6. **Verifikasi SSSD / NSS / PAM**:
-   ``` pesta
-   dapatkan sandi alice
-   nama alice
+   ```bash
+   getent passwd alice
+   id alice
    ```
 
 ---
@@ -768,10 +768,10 @@ enumerate = False
 ### 13.2 Pengindeksan & Penyetelan LMDB
 - Filter pencarian yang tidak diindeks memaksa pemindaian berurutan penuh pada `id2entry`. Tambahkan indeks ke `olcDbIndex`:
   ```ldif
-  olcDbIndex: persamaan kelas objek
+  olcDbIndex: objectClass eq
   olcDbIndex: uid,mail,cn eq,pres,sub
-  olcDbIndex: anggota, memberOf eq
-  olcDbIndex: entriUUID, entriCSN eq
+  olcDbIndex: member,memberOf eq
+  olcDbIndex: entryUUID,entryCSN eq
   ```
   Jalankan `slapindex` (offline, sebagai `openldap`) setelah menambahkan indeks baru ke data yang ada.
 - Atur `olcDbMaxSize` dengan nyaman di atas ukuran data yang diproyeksikan (misalnya, `4294967296` untuk 4 GiB) dan `olcDbCheckpoint: 1024 5` untuk ketahanan tulis.
@@ -789,7 +789,7 @@ enumerate = False
 2. **Pengetahuan yang Diperlukan**: F5 Bagian 1–13, D1 (X.509 PKI).
 3. **Lingkungan yang Diperlukan**: 3 VM atau container Linux (`ldap1`, `ldap2`, `client1`) di Debian 12 atau Rocky 9.
 4. **Topologi**:
-   ```teks
+   ```text
    [client1 (SSSD)] --(ldaps:636)--> [ldap1 (Penyedia, SID=1)] <--(syncrepl/ldaps)--> [ldap2 (Konsumen, SID=2)]
    ```
 5. **Pengalamatan & Penamaan**: `10.10.20.11` (`ldap1.lab.local`), `10.10.20.12` (`ldap2.lab.local`), `10.10.20.20` (`client1.lab.local`), Basis DN `dc=lab,dc=local`.

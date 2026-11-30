@@ -13,7 +13,7 @@ Pada akhir pencapaian ini, Anda akan dapat:
 
 1. Bedakan hypervisor Tipe 1 (bare-metal) dan Tipe 2 (yang dihosting) dan jelaskan bagaimana Linux KVM (`kvm.ko`, `kvm_intel.ko`/`kvm_amd.ko`) dikombinasikan dengan emulasi perangkat ruang pengguna QEMU mengimplementasikan virtualisasi berbantuan perangkat keras.
 2. Rancang dan konfigurasikan sakelar virtual jembatan Linux (`vmbr0` hingga `vmbr4`) pada Proxmox VE 8.x untuk memisahkan uplink host fisik (`vmbr0`), Manajemen (`vmbr1` / `INT-MGMT`), WAN Eksternal (`vmbr2` / `NET-WAN`), Internal (`vmbr3` / `NET-INT`), dan bidang jaringan Demiliterisasi (`vmbr4` / `NET-DMZ`).
-3. Menyediakan, mengkonfigurasi, dan mengelola siklus hidup keenam mesin virtual Debian 12 (Kutu Buku) (`fw`, `int-mail`, `web-lb`, `web-01`, `web-02`, `client` di bawah `nusantara.id`) menggunakan `qm`, File konfigurasi `pvesh`, `bridge`, dan Proxmox.
+3. Menyediakan, mengkonfigurasi, dan mengelola siklus hidup keenam mesin virtual Debian 12 (Bookworm) (`fw`, `int-mail`, `web-lb`, `web-01`, `web-02`, `client` di bawah `nusantara.id`) menggunakan `qm`, File konfigurasi `pvesh`, `bridge`, dan Proxmox.
 4. Menerapkan snapshot VM dan prosedur rollback untuk membuat titik pemulihan deterministik sebelum perubahan sistem atau jaringan.
 
 ---
@@ -520,7 +520,7 @@ snaptime: 1732870000
 
 1. **Memahami**: KVM tidak dapat mengakselerasi VM tanpa tanda virtualisasi CPU (`vmx` untuk Intel, `svm` untuk AMD) dan memuat modul kernel.
 2. **Periksa**:
-   ``` pesta
+   ```bash
    egrep -c '(vmx|svm)' /proc/cpuinfo
    lsmod | grep kvm
    ```
@@ -531,14 +531,14 @@ snaptime: 1732870000
 
 1. **Memahami**: `vmbr0` menjembatani `enp1s0` fisik (`192.168.100.22/24`, GW `192.168.100.1`), `vmbr1` (`INT-MGMT`, `172.20.0.1/24`) dan `vmbr2` (`NET-WAN`, `200.200.200.1/24`) menyediakan manajemen yang dapat dijangkau host/jangkar WAN, sementara `vmbr3` (`NET-INT`) dan `vmbr4` (`NET-DMZ`) tetap menjadi switch Layer 2 tanpa IP.
 2. **Implementasikan**: Cadangkan `/etc/network/interfaces` (`cp /etc/network/interfaces /etc/network/interfaces.bak`), tulis konfigurasi dari Bagian H.1, dan uji sebelum menerapkan:
-   ``` pesta
-   ifreload -a --kering-lari
-   jika memuat ulang -a
+   ```bash
+   ifreload -a --dry-run
+   ifreload -a
    ```
 3. **Amati & Verifikasi**:
-   ``` pesta
-   pertunjukan tautan jembatan
-   ip -br addr tampilkan jembatan tipe
+   ```bash
+   bridge link show
+   ip -br addr show type bridge
    ```
    Konfirmasikan:
    -`vmbr0`: `192.168.100.22/24` (`UP`)
@@ -550,45 +550,45 @@ snaptime: 1732870000
 
 1. **Memahami**: Setiap VM menerima `vmbr1` (`INT-MGMT`) sebagai `net0` (`ens18`) dan jembatan bidang data yang ditetapkan sebagai `net1`+ (`ens19`+).
 2. **Implementasi**: Jalankan `qm create` untuk VM `100` (`fw.nusantara.id` — ditunjukkan di Bagian G.1) dan VM `101`–`105`:
-   ``` pesta
+   ```bash
    #VM 101: int-mail.nusantara.id (INT-MGMT + NET-INT)
-   qm buat 101 --nama int-mail.nusantara.id --memori 4096 --core 2 --cpu x86-64-v2-AES \
+   qm create 101 --name int-mail.nusantara.id --memory 4096 --cores 2 --cpu x86-64-v2-AES \
      --scsihw virtio-scsi-single --scsi0 local-lvm:32,iothread=1,discard=on \
-     --net0 virtio,jembatan=vmbr1 --net1 virtio,jembatan=vmbr3 \
-     --ostype l26 --cdrom lokal:iso/debian-12.7.0-amd64-netinst.iso --boot order=scsi0\;ide2
+     --net0 virtio,bridge=vmbr1 --net1 virtio,bridge=vmbr3 \
+     --ostype l26 --cdrom local:iso/debian-12.7.0-amd64-netinst.iso --boot order=scsi0\;ide2
 
    #VM 102: web-lb.nusantara.id (INT-MGMT + NET-DMZ)
-   qm buat 102 --nama web-lb.nusantara.id --memori 1024 --core 2 --cpu x86-64-v2-AES \
+   qm create 102 --name web-lb.nusantara.id --memory 1024 --cores 2 --cpu x86-64-v2-AES \
      --scsihw virtio-scsi-single --scsi0 local-lvm:16,iothread=1,discard=on \
-     --net0 virtio,jembatan=vmbr1 --net1 virtio,jembatan=vmbr4 \
-     --ostype l26 --cdrom lokal:iso/debian-12.7.0-amd64-netinst.iso --boot order=scsi0\;ide2
+     --net0 virtio,bridge=vmbr1 --net1 virtio,bridge=vmbr4 \
+     --ostype l26 --cdrom local:iso/debian-12.7.0-amd64-netinst.iso --boot order=scsi0\;ide2
 
    #VM 103: web-01.nusantara.id (INT-MGMT+NET-DMZ)
-   qm buat 103 --nama web-01.nusantara.id --memori 1024 --core 1 --cpu x86-64-v2-AES \
+   qm create 103 --name web-01.nusantara.id --memory 1024 --cores 1 --cpu x86-64-v2-AES \
      --scsihw virtio-scsi-single --scsi0 local-lvm:16,iothread=1,discard=on \
-     --net0 virtio,jembatan=vmbr1 --net1 virtio,jembatan=vmbr4 \
-     --ostype l26 --cdrom lokal:iso/debian-12.7.0-amd64-netinst.iso --boot order=scsi0\;ide2
+     --net0 virtio,bridge=vmbr1 --net1 virtio,bridge=vmbr4 \
+     --ostype l26 --cdrom local:iso/debian-12.7.0-amd64-netinst.iso --boot order=scsi0\;ide2
 
 #VM 104: web-02.nusantara.id (INT-MGMT + NET-DMZ)
-   qm buat 104 --nama web-02.nusantara.id --memori 1024 --core 1 --cpu x86-64-v2-AES \
+   qm create 104 --name web-02.nusantara.id --memory 1024 --cores 1 --cpu x86-64-v2-AES \
      --scsihw virtio-scsi-single --scsi0 local-lvm:16,iothread=1,discard=on \
-     --net0 virtio,jembatan=vmbr1 --net1 virtio,jembatan=vmbr4 \
-     --ostype l26 --cdrom lokal:iso/debian-12.7.0-amd64-netinst.iso --boot order=scsi0\;ide2
+     --net0 virtio,bridge=vmbr1 --net1 virtio,bridge=vmbr4 \
+     --ostype l26 --cdrom local:iso/debian-12.7.0-amd64-netinst.iso --boot order=scsi0\;ide2
 
    #VM 105: client.nusantara.id (INT-MGMT+NET-WAN)
-   qm buat 105 --nama client.nusantara.id --memori 1024 --core 1 --cpu x86-64-v2-AES \
+   qm create 105 --name client.nusantara.id --memory 1024 --cores 1 --cpu x86-64-v2-AES \
      --scsihw virtio-scsi-single --scsi0 local-lvm:16,iothread=1,discard=on \
-     --net0 virtio,jembatan=vmbr1 --net1 virtio,jembatan=vmbr2 \
-     --ostype l26 --cdrom lokal:iso/debian-12.7.0-amd64-netinst.iso --boot order=scsi0\;ide2
+     --net0 virtio,bridge=vmbr1 --net1 virtio,bridge=vmbr2 \
+     --ostype l26 --cdrom local:iso/debian-12.7.0-amd64-netinst.iso --boot order=scsi0\;ide2
    ```
 3. **Instal Debian 12**: Mulai setiap VM (`qm start 100`, dll.) dan instal Debian 12 Bookworm melalui konsol dengan:
    - Partisi terpandu (`ext4` di `/dev/sda1`), tanpa lingkungan desktop (hanya **server SSH** dan **utilitas sistem standar**).
    - Keluarkan ISO setelah instalasi (`qm set <vmid> --ide2 none,media=cdrom`).
 4. **Foto**:
-   ``` pesta
-   untuk id di 100 101 102 103 104 105; lakukan
-     qm snapshot "$id" baseline-clean --deskripsi "Kutu Buku Debian 12 Baru"
-   selesai
+   ```bash
+   for id in 100 101 102 103 104 105; do
+     qm snapshot "$id" baseline-clean --description "Fresh Debian 12 Bookworm"
+   done
    ```
 
 ---

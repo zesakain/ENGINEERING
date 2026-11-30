@@ -117,12 +117,12 @@ flowchart LR
 ### 5.2 Penandaan Paket (`fwmark`) & Perutean Kebijakan
 1. Tandai paket di `prerouting` (`priority mangle` = `-150`) atau `output` (`type route hook output priority mangle`):
    ```nft
-   ip saddr 10.10.20.0/24 tcp dport 443 set tanda meta 0x10
+   ip saddr 10.10.20.0/24 tcp dport 443 meta mark set 0x10
    ```
 2. Rutekan paket yang ditandai melalui tabel FIB alternatif (`ip rule`):
-   ``` pesta
-   aturan ip tambahkan fwmark 0x10 tabel 100
-   ip rute tambahkan default melalui 198.51.100.1 dev eth0_isp2 tabel 100
+   ```bash
+   ip rule add fwmark 0x10 table 100
+   ip route add default via 198.51.100.1 dev eth0_isp2 table 100
    ```
 3. Untuk paket **yang dibuat secara lokal** (`output`), rantai **harus** memiliki `type route` agar kernel menjalankan kembali `ip_route_output` setelah `meta mark set`.
 4. Tanda tetap di seluruh aliran dua arah melalui `ct mark`: `ct mark set meta mark` saat keluar, `meta mark set ct mark` saat membalas.
@@ -131,7 +131,7 @@ flowchart LR
 - **Batas jumlah token-bucket**: `limit rate 10/minute burst 20 packets log prefix "NFT-DROP-FWD: " level warn` mencegah penyerang mengisi `/var/log/kern.log` melalui log-flood DoS.
 - **Pengukuran Dinamis Per-IP**:
   ```nft
-  tcp dport 22 ct status meteran baru ssh_limit { ip saddr limit rate 4/menit burst 6 paket } terima
+  tcp dport 22 ct state new meter ssh_limit { ip saddr limit rate 4/minute burst 6 packets } accept
   ```
 - **Logging volume tinggi**: Gunakan `log group 0` (`nfnetlink_log`) yang digunakan oleh `ulogd2` di ruang pengguna, bukan penulisan ring-buffer `kmsg` yang sinkron.
 
@@ -435,7 +435,7 @@ Selalu pertahankan akses konsol out-of-band (IPMI/iLO/serial/`virsh console`) un
 2. **Pengetahuan yang dibutuhkan**: E1, E2, `ip netns`, `nft`.
 3. **Lingkungan yang diperlukan**: Host Linux dengan `iproute2`, `nftables`, `conntrack-tools`, `curl`, `python3`.
 4. **Topologi**:
-   ```teks
+   ```text
    [ns_wan: 203.0.113.2/24] <--- veth_w --- [ns_fw: WAN .10, DMZ 10.10.10.1, LAN 10.10.20.1] ---> [ns_dmz: 10.10.10.10]
                                                               |
                                                               +---> [ns_lan: 10.10.20.50]

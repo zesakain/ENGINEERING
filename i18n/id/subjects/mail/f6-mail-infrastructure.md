@@ -530,8 +530,8 @@ swaks --to bob@example.org --from alice@example.org --server mail.example.org:58
   - **Kelanjutan Spasi Putih**: Setiap baris yang diawali dengan **spasi atau tab** ditambahkan ke nilai parameter sebelumnya:
     ``` ini
     smtpd_recipient_restrictions =
-        izin_jaringan saya,
-        izin_sasl_authenticated,
+        permit_mynetworks,
+        permit_sasl_authenticated,
         reject_unauth_destination
     ```
   - **Ekspansi `$variable`**: `$myhostname`, `$mydomain`, `$smtpd_milters` diperluas **dengan malas** saat runtime (bukan waktu penguraian), jadi urutan definisi di `main.cf` tidak menjadi masalah untuk referensi variabel.
@@ -601,26 +601,26 @@ submission   inet  n        -       y       -       -        smtpd
 
 ### 9.2 Langkah Implementasi Inti
 1. **Buat pengguna sistem `vmail`** (UID/GID `5000`) untuk memiliki semua pohon `Maildir` virtual:
-   ``` pesta
-   sudo groupadd -g 5000vmail
+   ```bash
+   sudo groupadd -g 5000 vmail
    sudo useradd -g vmail -u 5000 -d /var/mail/vhosts -s /usr/sbin/nologin -m vmail
    ```
 2. **Konfigurasi Postfix `main.cf`**:
    ``` ini
-   namahostsaya = mail.example.org
-   domainku = contoh.org
-   asal saya = $domain saya
-   tujuanku = localhost
-   virtual_mailbox_domains = contoh.org
+   myhostname = mail.example.org
+   mydomain = example.org
+   myorigin = $mydomain
+   mydestination = localhost
+   virtual_mailbox_domains = example.org
    virtual_mailbox_maps = ldap:/etc/postfix/ldap-users.cf
    virtual_transport = lmtp:unix:private/dovecot-lmtp
-   smtpd_sasl_type = tempat perlindungan merpati
-   smtpd_sasl_path = pribadi/auth
-   smtpd_tls_security_level = mungkin
-   smtp_tls_security_level = mungkin
+   smtpd_sasl_type = dovecot
+   smtpd_sasl_path = private/auth
+   smtpd_tls_security_level = may
+   smtp_tls_security_level = may
    ```
 3. **Konfigurasi Postfix `master.cf` (`submission` 587)**:
-   ```teks
+   ```text
    penyerahan inet n - y - - smtpd
      -o syslog_name=postfix/pengiriman
      -o smtpd_tls_security_level=enkripsi
@@ -629,18 +629,18 @@ submission   inet  n        -       y       -       -        smtpd
    ```
 4. **Konfigurasi soket Dovecot `10-master.conf`** di dalam `/var/spool/postfix/private/`:
    ```hcl
-   layanan lmtp {
+   service lmtp {
      unix_listener /var/spool/postfix/private/dovecot-lmtp {
-       modus = 0600
-       pengguna = postfix
-       grup = postfix
+       mode = 0600
+       user = postfix
+       group = postfix
      }
    }
-   autentikasi layanan {
+   service auth {
      unix_listener /var/spool/postfix/private/auth {
-       modus = 0660
-       pengguna = postfix
-       grup = postfix
+       mode = 0660
+       user = postfix
+       group = postfix
      }
    }
    ```
@@ -648,7 +648,7 @@ submission   inet  n        -       y       -       -        smtpd
    ``` ini
    smtpd_milters = inet:127.0.0.1:11332
    non_smtpd_milters = $smtpd_milters
-   milter_default_action = kegagalan sementara
+   milter_default_action = tempfail
    ```
 
 ---
@@ -656,32 +656,32 @@ submission   inet  n        -       y       -       -        smtpd
 ## 10. Verifikasi dan Validasi
 
 1. **Pemeriksaan Sintaks & Konfigurasi**:
-   ``` pesta
-   pemeriksaan sudo postfix
+   ```bash
+   sudo postfix check
    sudo doveconf -n >/dev/null
    ```
 2. **Otentikasi Dovecot & UserDB**:
-   ``` pesta
-   sudo doveadm pengguna alice@example.org
+   ```bash
+   sudo doveadm user alice@example.org
    sudo doveadm auth test alice@example.org 'Password123'
    ```
 3. **Pengiriman SMTP + TLS + Pemeriksaan Otentikasi (`swaks`)**:
-   ``` pesta
-   swaks --ke bob@example.org --dari alice@example.org \
-     --server mail.example.org:587 --tls --auth POLOS \
+   ```bash
+   swaks --to bob@example.org --from alice@example.org \
+     --server mail.example.org:587 --tls --auth PLAIN \
      --auth-user alice@example.org --auth-password 'Password123'
    ```
 4. **Pemeriksaan TLS IMAPS**:
-   ``` pesta
-   openssl s_client -hubungkan mail.example.org:993 -tenang
+   ```bash
+   openssl s_client -connect mail.example.org:993 -quiet
    # Kirim: a1 LOGIN alice@example.org Kata sandi123
    # Kirim : a2 PILIH INBOX
    ```
 5. **DNS & Catatan Otentikasi**:
-   ``` pesta
-   gali +contoh MX pendek.org
-   gali +contoh TXT pendek.org
-   gali +TXT pendek _dmarc.example.org
+   ```bash
+   dig +short MX example.org
+   dig +short TXT example.org
+   dig +short TXT _dmarc.example.org
    ```
 
 ---
@@ -736,7 +736,7 @@ submission   inet  n        -       y       -       -        smtpd
 2. **Pengetahuan yang Diperlukan**: F5 (LDAP), F6 Bagian 1–13.
 3. **Lingkungan yang Diperlukan**: 2 VM Linux (`mail1.lab.local`, `ldap1.lab.local` dari F5) + DNS lokal (`dnsmasq`/`bind9`) dengan data MX/PTR/SPF.
 4. **Topologi**:
-   ```teks
+   ```text
    [MUA (swaks/openssl)] --(:587/:993)--> [mail1 (Postfix + Dovecot + Rspamd)] --(ldaps:636)--> [ldap1]
    ```
 5. **Pengalamatan & Penamaan**: `10.10.20.15` (`mail1.lab.local`), domain `lab.local`, `MX 10 mail1.lab.local`.

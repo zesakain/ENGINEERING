@@ -302,6 +302,9 @@ table inet filter {                 # '{' opens table block
         ct state invalid drop
         ct state established,related accept
 
+        # TCP MSS clamping for VPN / MTU mismatch (prevents PMTUD black hole drops)
+        tcp flags syn tcp option maxseg size set rt mtu
+
         # Preserve MGMT TCP 9000 across all servers
         iifname $IF_MGMT tcp dport 9000 accept
         oifname $IF_MGMT tcp dport 9000 accept

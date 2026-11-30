@@ -43,7 +43,7 @@ sudo dnf install -y strace python3 libcap iproute
 ## 4. Lingkungan
 
 - **Platform**: VM KVM/libvirt tunggal (`lab-01-linux`, 2 vCPU, RAM 2 GB)
-- **OS**: Debian 12 (Kutu Buku) atau Rocky Linux 9
+- **OS**: Debian 12 (Bookworm) atau Rocky Linux 9
 - **Sistem Init**: `systemd` (PID 1)
 
 ---
@@ -81,7 +81,7 @@ flowchart LR
 2. Tidak ada unit `sea-*` khusus di `/etc/systemd/system/`.
 3. Port `127.0.0.1:8091` tidak terikat (`ss -tlnp | grep 8091` kembali kosong).
 4. Ambil cuplikan pra-lab:
-   ``` pesta
+   ```bash
    virsh -c qemu:///system snapshot-create-as lab-01-linux clean-baseline
    ```
 
@@ -92,18 +92,18 @@ flowchart LR
 ### Tugas 1: Periksa Proses Internal melalui `/proc` dan `strace`
 
 1. Lacak panggilan sistem dari perintah sederhana (`ls /etc/systemd/system`) dan rangkum jumlah panggilan sistem:
-   ``` pesta
+   ```bash
    strace -c ls /etc/systemd/system
    ```
 2. Melacak pembukaan file dan syscall jaringan `ip addr`:
-   ``` pesta
-   strace -e trace=openat,socket,sendto,recvmsg ip addr tampilkan lo
+   ```bash
+   strace -e trace=openat,socket,sendto,recvmsg ip addr show lo
    ```
 3. Periksa kemampuan PID 1 (`systemd`) dan penempatan cgroup melalui `/proc/1/status`:
-   ``` pesta
-   grep -E '^(Nama|Pid|PPid|Uid|Gid|CapInh|CapPrm|CapEff|CapBnd):' /proc/1/status
-   capsh --decode="$(awk '/^CapEff:/ {cetak $2}' /proc/1/status)"
-   kucing /proc/1/cgroup
+   ```bash
+   grep -E '^(Name|Pid|PPid|Uid|Gid|CapInh|CapPrm|CapEff|CapBnd):' /proc/1/status
+   capsh --decode="$(awk '/^CapEff:/ {print $2}' /proc/1/status)"
+   cat /proc/1/cgroup
    ```
 
 ### Tugas 2: Membuat Akun Layanan dan Skrip Aplikasi dengan Hak Istimewa Terkecil
@@ -297,10 +297,10 @@ Suntikkan kesalahan saat `sea-echo.service` mencoba mengikat port istimewa atau 
 
 1. Edit `/etc/systemd/system/sea-echo.service` dan ubah sementara `ExecStart` menjadi:
    ``` ini
-   ExecStart=/bin/sh -c 'sentuh /etc/sea-forbidden-test && /usr/local/bin/sea-echo.py'
+   ExecStart=/bin/sh -c 'touch /etc/sea-forbidden-test && /usr/local/bin/sea-echo.py'
    ```
 2. Muat ulang dan mulai ulang:
-   ``` pesta
+   ```bash
    sudo systemctl daemon-reload
    sudo systemctl restart sea-echo.service
    ```

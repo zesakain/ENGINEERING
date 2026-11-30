@@ -1,6 +1,6 @@
 # Progressive Labs: Levels 1 to 10
 
-**Prerequisites**: [Stage 0: Digital Literacy](stage-00-digital-computer-literacy.md) through [Stage 4: Networking Foundations](stage-04-networking-foundations.md)  
+**Prerequisites**: [Stage 0: Digital Literacy](stage-00-digital-computer-literacy.md) (for Level 1); progressive stages apply per tier (Level 2 requires Stage 2, Levels 5–10 require Stages 4–7)  
 **Goal**: Build practical hands-on confidence progressively from inspecting your existing workstation (Level 1) to deploying a complete multi-VM enterprise architecture (Level 10).  
 **Capstone**: [LKS 2026 Linear Engineering Pathway](../lks-2026/index.md) · **Reference**: [Progressive Technical Glossary](progressive-glossary.md)
 

@@ -38,7 +38,7 @@ i18n:
 
 ## 2. Kendala
 
-- **Platform**: Harus dapat direproduksi di Debian 12 (Kutu Buku) / Ubuntu 24.04 LTS dan RHEL 9 / Rocky Linux 9.
+- **Platform**: Harus dapat direproduksi di Debian 12 (Bookworm) / Ubuntu 24.04 LTS dan RHEL 9 / Rocky Linux 9.
 - **Anggaran Sumber Daya**: Setiap VM dibatasi hingga 2 vCPU, 2 GiB RAM, 20 disk OS GiB (`/dev/vda`), dan dua disk data 10 GiB (`/dev/vdb`, `/dev/vdc`).
 - **Tanpa Peretasan Rapuh**:
   - `chmod 777`, menonaktifkan `SELinux`/`AppArmor`, atau `PasswordAuthentication yes` otomatis gagal.
@@ -101,27 +101,27 @@ flowchart TB
 
 ### 5.1 Tumpukan Penyimpanan (`mdadm` + LVM2)
 1. **Buat array RAID-1** di `/dev/vdb` dan `/dev/vdc`:
-   ``` pesta
-   mdadm --buat --verbose /dev/md0 --level=1 --raid-devices=2 /dev/vdb /dev/vdc
+   ```bash
+   mdadm --create --verbose /dev/md0 --level=1 --raid-devices=2 /dev/vdb /dev/vdc
    ```
 2. **Pertahankan metadata array** (perbedaan distro):
    - **Debian/Ubuntu**: `mdadm --detail --scan >> /etc/mdadm/mdadm.conf && update-initramfs -u`
    - **RHEL/Rocky**: `mdadm --detail --scan >> /etc/mdadm.conf && dracut --force`
 3. **Buat LVM PV, VG, dan LV**:
-   ``` pesta
-   pvcbuat /dev/md0
+   ```bash
+   pvcreate /dev/md0
    vgcreate vg_data /dev/md0
-   lvcreate -l 80%GRATIS -n lv_data vg_data
+   lvcreate -l 80%FREE -n lv_data vg_data
    mkfs.xfs -L srv_data /dev/vg_data/lv_data
    ```
    *(Sisakan 20% yang tidak terisi di `vg_data` untuk snapshot LVM di masa mendatang atau perluasan online.)*
 4. **Pasang melalui UUID di `/etc/fstab`**:
-   ``` pesta
+   ```bash
    blkid /dev/vg_data/lv_data
    mkdir -p /srv/data
    # Tambahkan ke /etc/fstab:
    # UUID=<UUID> /srv/data xfs default,nodev,nosuid,noexec 0 2
-   gunung -a
+   mount -a
    ```
 
 ### 5.2 Pengguna, Grup, dan Sudoer

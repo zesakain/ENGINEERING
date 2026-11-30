@@ -128,9 +128,10 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
    scope = subtree
    user_attrs = =home=/var/vmail/%d/%n,=mail=maildir:/var/vmail/%d/%n/Maildir
    user_filter = (&(objectClass=inetOrgPerson)(mail=%u))
-   pass_attrs = mail=user,userPassword=password
+   pass_attrs = mail=user
    pass_filter = (&(objectClass=inetOrgPerson)(mail=%u))
    ```
+   *(Note on `auth_bind = yes`: When `auth_bind` is enabled, Dovecot authenticates users by attempting a direct LDAP bind using the user's distinguished name (DN) and supplied password. Therefore, `userPassword=password` must not be included in `pass_attrs`; password hashes are never retrieved over LDAP, adhering to strict OpenLDAP ACLs that forbid reading `userPassword`.)*
 2. Update `/etc/dovecot/conf.d/10-mail.conf`:
    ```ini
    mail_location = maildir:/var/vmail/%d/%n/Maildir
@@ -143,8 +144,10 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
    ```ini
    disable_plaintext_auth = yes
    auth_mechanisms = plain login
+   #!include auth-system.conf.ext
    !include auth-ldap.conf.ext
    ```
+   *(Crucial: Comment out `auth-system.conf.ext` so that unprivileged local UNIX accounts in `/etc/passwd` or PAM cannot authenticate to the mail stack. Authentication must fail-closed to LDAP only.)*
 4. Update `/etc/dovecot/conf.d/10-master.conf` so Postfix can reach Dovecot's LMTP and SASL sockets inside Postfix's chroot (`/var/spool/postfix`):
    ```ini
    service lmtp {
@@ -290,14 +293,30 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
    sudo ls -la /var/vmail/sea.lab/bob/Maildir/new/
    sudo grep -E "^(DKIM-Signature|Subject):" /var/vmail/sea.lab/bob/Maildir/new/*
    ```
-4. **Verify IMAPS (`993/tcp`) login**:
+4. **Verify IMAPS (`993/tcp`) login and authentication boundaries**:
+   Test the four critical authentication outcomes:
    ```bash
+   # Test 4a: Valid credentials (Direct LDAP bind succeeds)
    openssl s_client -connect mail.sea.lab:993 -quiet <<EOF
    a1 LOGIN bob@sea.lab BOB_PASS
    a2 SELECT INBOX
    a3 LOGOUT
    EOF
    # Expected: a1 OK [CAPABILITY ...] Logged in
+
+   # Test 4b: Invalid password (LDAP auth_bind fails with invalid credentials)
+   openssl s_client -connect mail.sea.lab:993 -quiet <<EOF
+   b1 LOGIN bob@sea.lab WRONG_PASS
+   b2 LOGOUT
+   EOF
+   # Expected: b1 NO [AUTHENTICATIONFAILED] Authentication failed.
+
+   # Test 4c: Local system user bypass attempt (Verifies auth-system.conf.ext is disabled)
+   openssl s_client -connect mail.sea.lab:993 -quiet <<EOF
+   c1 LOGIN root ANY_LOCAL_PASS
+   c2 LOGOUT
+   EOF
+   # Expected: c1 NO [AUTHENTICATIONFAILED] (Never falls back to /etc/shadow PAM)
    ```
 5. **Verify DNS SPF/DKIM/DMARC/MX**:
    ```bash

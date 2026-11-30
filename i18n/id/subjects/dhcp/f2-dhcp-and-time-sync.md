@@ -420,8 +420,8 @@ local stratum 10
 2. **Konfigurasi Chrony:** Edit `chrony.conf`, tambahkan `pool` / `server` + `allow <LAN-CIDR>` jika melayani LAN, lalu `systemctl enable --now chronyd` (atau `chrony`).
 3. **Konfigurasi Kea:** Penulis `/etc/kea/kea-dhcp4.conf`, atur kepemilikan (`chown root:_kea /etc/kea/kea-dhcp4.conf && chmod 640 /etc/kea/kea-dhcp4.conf` di Debian), dan validasi dengan `kea-dhcp4 -t /etc/kea/kea-dhcp4.conf`.
 4. **Firewall:** Izinkan UDP/67 (DHCP) dan UDP/123 (NTP jika bertindak sebagai server):
-   ``` pesta
-   nft tambahkan aturan filter inet masukan udp dport { 67, 123 } terima
+   ```bash
+   nft add rule inet filter input udp dport { 67, 123 } accept
    ```
 5. **Aktifkan & Mulai:** `systemctl enable --now kea-dhcp4-server` (Debian) atau `kea-dhcp4` (RHEL).
 

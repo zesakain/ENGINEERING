@@ -1,6 +1,6 @@
 ---
 i18n:
-  source_hash: f6c658b6b01c
+  source_hash: d93da83f98f9
 ---
 
 # Tahap 1: Fondasi Komputasi
@@ -155,18 +155,22 @@ Hitung usia Anda atau angka favorit Anda dalam biner:
 - **Mengasumsikan biner hanya untuk angka**: Teks (ASCII/UTF-8), warna piksel (nilai RGB), bentuk gelombang audio, dan instruksi kode mesin yang terkompilasi semuanya adalah urutan bita yang diberi makna berbeda oleh perangkat lunak.
 
 ### 12. Verifikasi & Bukti
-Mari kita periksa bagaimana komputer menyimpan teks di dalam memori:
+Mari kita periksa bagaimana komputer menyimpan teks di dalam memori menggunakan Python 3 standar (tersedia secara bawaan pada instalasi Linux modern, tanpa memerlukan alat eksternal atau pipa shell prematur):
 
 ```bash
-# Inspect the raw hexadecimal and ASCII representation of a string
-echo -n "HELLO" | xxd
+# Inspect the raw hexadecimal bytes representing each character of a string
+python3 -c "print('HELLO'.encode('utf-8').hex(' '))"
 ```
 Keluaran:
 ```text
-00000000: 4845 4c4c 4f                             HELLO
+48 45 4c 4c 4f
 ```
 - `48` heksadesimal = `01001000` biner = \(64 + 8 = 72\) desimal = huruf ASCII `H`.
 - `45` heksadesimal = `01000101` biner = \(64 + 4 + 1 = 69\) desimal = huruf ASCII `E`.
+- `4c` heksadesimal = `01001100` biner = \(64 + 8 + 4 = 76\) desimal = huruf ASCII `L`.
+- `4f` heksadesimal = `01001111` biner = \(64 + 8 + 4 + 2 + 1 = 79\) desimal = huruf ASCII `O`.
+
+*(Catatan: Jika utilitas heksa opsional `xxd` terpasang di sistem Anda via `sudo apt install xxd`, menjalankan `echo -n "HELLO" | xxd` menampilkan tampilan kolom heksadesimal dan ASCII gabungan. Menggunakan Python memungkinkan inspeksi bita tanpa dependensi tambahan di mana pun.)*
 
 ### 13. Penerapan Rekayasa Praktis
 Dalam rekayasa sistem, aritmatika biner adalah dasar dari subnetting IP (`/24`, `/28`), izin berkas Linux (`chmod 755`), flag paket TCP (`SYN`, `ACK`, `FIN`), dan konfigurasi register perangkat keras.

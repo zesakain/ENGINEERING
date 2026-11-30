@@ -8,7 +8,7 @@ i18n:
 # Milestone 05: Direktori Pusat & Identitas dengan OpenLDAP (`slapd`)
 
 **Host Sasaran**: `int-mail.nusantara.id` (`10.0.1.10/24`, INT VLAN; alias `ldap.nusantara.id`)  
-**OS Utama**: Debian 12 (Kutu Buku) — dengan catatan RHEL 9 / Rocky 9  
+**OS Utama**: Debian 12 (Bookworm) — dengan catatan RHEL 9 / Rocky 9  
 **Layanan**: `slapd` (`TCP 389` LDAP + StartTLS, `TCP 636` LDAPS, soket UNIX lokal `ldapi://`)
 
 ---
@@ -587,28 +587,28 @@ ldapadd -x -D "cn=admin,dc=nusantara,dc=id" -w 'Skill39!' -H ldap://127.0.0.1 -f
 ## J. Verifikasi & Validasi
 
 1. **Pemeriksaan Daemon & Port**:
-   ``` pesta
-   status sistemctl slapd --no-pager
-   ss -tulnp | ambil 389
+   ```bash
+   systemctl status slapd --no-pager
+   ss -tulnp | grep 389
    ```
 2. **Pengikatan Layanan Uji (`svc-mail`)**:
-   ``` pesta
+   ```bash
    ldapwhoami -x -H ldap://10.0.1.10 -D "uid=svc-mail,ou=services,dc=nusantara,dc=id" -w 'Skill39!'
    # Diharapkan: dn:uid=svc-mail,ou=services,dc=nusantara,dc=id
    ```
 3. **Uji Ikatan Pengguna (`boaz` dan `budi`)**:
-   ``` pesta
-   ldapwhoami -x -H ldap://10.0.1.10 -D "uid=boaz,ou=pengguna,dc=nusantara,dc=id" -w 'Skill39!'
-   ldapwhoami -x -H ldap://10.0.1.10 -D "uid=budi,ou=pengguna,dc=nusantara,dc=id" -w 'Skill39!'
+   ```bash
+   ldapwhoami -x -H ldap://10.0.1.10 -D "uid=boaz,ou=users,dc=nusantara,dc=id" -w 'Skill39!'
+   ldapwhoami -x -H ldap://10.0.1.10 -D "uid=budi,ou=users,dc=nusantara,dc=id" -w 'Skill39!'
    ```
 4. **Cari Pengguna & Keanggotaan Grup**:
-   ``` pesta
+   ```bash
    ldapsearch -x -H ldap://10.0.1.10 -D "uid=svc-mail,ou=services,dc=nusantara,dc=id" -w 'Skill39!' \
-     -b "dc=nusantara,dc=id" "(mail=*@nusantara.id)" dn email cn
-   ldapsearch -x -H ldap://10.0.1.10 -b "cn=mail,ou=groups,dc=nusantara,dc=id" -s anggota dasar
+     -b "dc=nusantara,dc=id" "(mail=*@nusantara.id)" dn mail cn
+   ldapsearch -x -H ldap://10.0.1.10 -b "cn=mail,ou=groups,dc=nusantara,dc=id" -s base member
    ```
 5. **Audit Offline/Disk Penuh**:
-   ``` pesta
+   ```bash
    sudo slapcat -b "dc=nusantara,dc=id" | grep "^dn:"
    ```
 

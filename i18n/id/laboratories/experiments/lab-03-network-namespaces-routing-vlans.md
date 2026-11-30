@@ -193,8 +193,8 @@ sudo bridge fdb show br br-sea | grep -E 'br-a|br-b|br-rtr'
 ### Skenario Kegagalan A: Subnet Mask Salah di `host-a`
 
 1. Ganti `10.10.10.10/24` pada `host-a` dengan `10.10.10.10/16`:
-   ``` pesta
-   sudo ip -n host-a addr ganti 10.10.10.10/16 dev eth0
+   ```bash
+   sudo ip -n host-a addr replace 10.10.10.10/16 dev eth0
    ```
 2. Coba `sudo ip netns exec host-a ping -c 2 10.10.20.10`.
 3. **Gejala**: `Destination Host Unreachable` (batas waktu ARP). Mengapa? Karena `/16` membuat `host-a` percaya bahwa `10.10.20.10` adalah **on-link** di `10.10.0.0/16`, sehingga mengirimkan permintaan ARP untuk `10.10.20.10` langsung di VLAN 10 alih-alih mengirim paket ke gateway `10.10.10.1`.
@@ -202,10 +202,10 @@ sudo bridge fdb show br br-sea | grep -E 'br-a|br-b|br-rtr'
 ### Skenario Kegagalan B: Gerbang Default Hilang di `host-b`
 
 1. Pulihkan `host-a` ke `/24`, lalu hapus rute default `host-b`:
-   ``` pesta
-   sudo ip -n host-a addr ganti 10.10.10.10/24 dev eth0
-   sudo ip -n host-rute tambahkan default melalui 10.10.10.1
-   sudo ip -n host-b rute del default
+   ```bash
+   sudo ip -n host-a addr replace 10.10.10.10/24 dev eth0
+   sudo ip -n host-a route add default via 10.10.10.1
+   sudo ip -n host-b route del default
    ```
 2. Ping `10.10.20.10` dari `host-a` sambil menjalankan `tcpdump -i eth0 -n icmp` di `host-b`.
 3. **Gejala**: `host-b` menerima Permintaan Gema ICMP dari `10.10.10.10`, tetapi mengirimkan **tidak ada Balasan Gema** karena `ip route get 10.10.10.10` di dalam `host-b` gagal dengan `RTNETLINK answers: Network is unreachable`.

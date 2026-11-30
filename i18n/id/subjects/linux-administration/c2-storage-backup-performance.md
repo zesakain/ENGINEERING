@@ -255,13 +255,13 @@ flowchart LR
   - `/usr/sbin/parted` (paket `parted`; mendukung MBR dan GPT).
   - `/usr/sbin/sgdisk` (paket `gdisk`; khusus GPT, mitra non-interaktif untuk `gdisk`).
 - **C. Tata Bahasa Sintaks:**
-  ```teks
+  ```text
   parted [-s] [-a optimal|minimal|none] PERANGKAT [SUBCOMMAND [ARGS...]]
   sgdisk [-Z] [-n partnum:mulai:akhir] [-t partnum:kode ketik] [-c partnum:nama] PERANGKAT
   ```
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
-  parted -s -a optimal /dev/sdb mklabel gpt mkpart primer 1MiB 100% setel 1 lvm aktif
+  ```bash
+  parted -s -a optimal /dev/sdb mklabel gpt mkpart primary 1MiB 100% set 1 lvm on
   ```
   - `parted`: Memanggil GNU Parted.
   - `-s`: mode skrip; menyembunyikan semua permintaan konfirmasi interaktif (gagal daripada bertanya).
@@ -276,7 +276,7 @@ flowchart LR
   - `parted -m /dev/sdb print` memancarkan keluaran yang dapat diurai mesin yang dibatasi titik koma.
   - Kedua alat mengeluarkan ioctls `BLKPG` / `BLKRRPART` untuk memberi tahu kernel; jika partisi pada disk sedang dipasang, kernel menolak untuk membaca ulang tabel (`partprobe /dev/sdb` atau reboot diperlukan).
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi:**
-  ```teks
+  ```text
   # sgdisk -Z /dev/sdb && sgdisk -n 1:0:0 -t 1:fd00 -c 1:raid_member /dev/sdb
   Membuat entri GPT baru di memori.
   Struktur data GPT hancur! Anda sekarang dapat mempartisi disk menggunakan fdisk atau
@@ -297,12 +297,12 @@ flowchart LR
 - **SEBUAH. Masalah & Motivasi:** Memperbaiki partisi disk memaksa administrator untuk menebak ukuran direktori yang tepat (`/` vs `/var` vs `/srv`) pada Hari 0; memperluas partisi penuh nantinya memerlukan waktu henti dan sektor bebas yang berdekatan. LVM2 memvirtualisasikan disk fisik ke dalam kumpulan (Grup Volume) tempat Volume Logis dapat diukir, diberi garis, diambil gambarnya, dan dikembangkan secara online.
 - **B. Identitas Perintah:** `/usr/sbin/lvcreate` (symlink ke `/usr/sbin/lvm`, paket `lvm2`).
 - **C. Tata Bahasa Sintaks:**
-  ```teks
+  ```text
   lvcreate {-Ukuran L | -l Luas[%VG|%FREE]} -n LV_Name VG_Name [PV...]
   ```
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
-  lvbuat -L 20G -n lv_pgdata vg_data
+  ```bash
+  lvcreate -L 20G -n lv_pgdata vg_data
   ```
   - `lvcreate`: Memanggil perintah pembuatan Volume Logis LVM2.
   - `-L 20G`: Mengalokasikan ukuran persis 20 GiB (dibulatkan ke kelipatan Luas Fisik terdekat, defaultnya adalah 4 MiB). Huruf kecil `-l` menentukan jumlah atau persentase cakupan (misalnya, `-l 50%FREE`).
@@ -315,7 +315,7 @@ flowchart LR
   - Mengakuisisi kunci metadata LVM, memperbarui metadata VG pada PV, membuat tabel pemetaan perangkat melalui `libdevmapper`, mengarsipkan cadangan ke `/etc/lvm/backup/vg_data`.
   - Kode keluar: `0` berhasil, kesalahan perintah/penguncian `5` atau luasan bebas yang tidak mencukupi.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi:**
-  ```teks
+  ```text
   # lvcreate -L 20G -n lv_pgdata vg_data
     Volume logis "lv_pgdata" dibuat.
   # lvs -o lv_name,vg_name,lv_size,lv_attr,perangkat vg_data
@@ -332,12 +332,12 @@ flowchart LR
 - **SEBUAH. Masalah & Motivasi:** Drive fisik tunggal gagal tanpa peringatan. Kartu RAID perangkat keras memperkenalkan format metadata khusus vendor (membuat pemulihan tidak mungkin dilakukan jika pengontrol mati tanpa cadangan yang sama) dan mengaburkan telemetri SMART. Linux `mdadm` mengelola RAID perangkat lunak asli kernel yang susunannya dapat dipasang di host Linux *apa pun* dengan port SATA/NVMe/HBA standar.
 - **B. Identitas Perintah:** `/sbin/mdadm` (paket `mdadm`), mengendalikan driver kernel `md_mod`.
 - **C. Tata Bahasa Sintaks:**
-  ```teks
+  ```text
   mdadm {--buat | --merakit | --kelola | --detail | --memeriksa} RAID_DEV [OPSI] [COMPONENT_DEVS...]
   ```
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
-  mdadm --buat /dev/md0 --level=1 --raid-devices=2 --metadata=1.2 --bitmap=internal /dev/sdb1 /dev/sdc1
+  ```bash
+  mdadm --create /dev/md0 --level=1 --raid-devices=2 --metadata=1.2 --bitmap=internal /dev/sdb1 /dev/sdc1
   ```
   - `mdadm`: Memanggil utilitas array MD.
   - `--create`: Mode membuat array baru dan menulis superblock MD ke partisi anggota.
@@ -353,7 +353,7 @@ flowchart LR
   - `--detail` mengeluarkan status array (`clean`, `active`, `degraded`, `recovering`) dan peran anggota.
   - Kode keluar: `0` sukses, `1` terdegradasi/peringatan (di bawah `--detail --test`), kesalahan fatal `2`.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi:**
-  ```teks
+  ```text
   # kucing /proc/mdstat
   Kepribadian: [serangan1]
   md0 : serangan aktif1 sdc1[1] sdb1[0]
@@ -363,10 +363,10 @@ flowchart LR
   `[2/2] [UU]` mengonfirmasi kedua anggota Naik (`_` menunjukkan slot gagal/hilang).
 - **H. Variasi & Contoh Kontra:**
   - *Mengganti disk yang gagal:*
-    ``` pesta
-    mdadm --kelola /dev/md0 --gagal /dev/sdc1 --hapus /dev/sdc1
+    ```bash
+    mdadm --manage /dev/md0 --fail /dev/sdc1 --remove /dev/sdc1
     # Tukar disk secara fisik, salin tata letak GPT: sgdisk -R /dev/sdc /dev/sdb && sgdisk -G /dev/sdc
-    mdadm --kelola /dev/md0 --tambahkan /dev/sdc1
+    mdadm --manage /dev/md0 --add /dev/sdc1
     ```
   - *Contoh balasan:* Menambahkan kembali disk yang masih memiliki superblock MD lama tanpa `mdadm --zero-superblock` dapat menyebabkan konflik perakitan atau UUID susunan yang basi.
 - **SAYA. Verifikasi & Pemecahan Masalah:** `cat /proc/mdstat`, `mdadm --detail /dev/md0`, `mdadm --examine /dev/sdb1` (membaca superblock mentah pada suatu komponen).
@@ -376,11 +376,11 @@ flowchart LR
 - **SEBUAH. Masalah & Motivasi:** Menyalin pohon direktori besar dengan `cp -a` atau `scp -r` akan mentransfer ulang file yang tidak berubah, tidak dapat melanjutkan transfer yang terputus secara efisien, dan tidak dapat menghapus file di tujuan yang telah dihapus dari sumbernya. `rsync` menggunakan algoritma transfer delta rolling-checksum melalui SSH atau `rsyncd` untuk menyinkronkan hanya blok yang diubah.
 - **B. Identitas Perintah:** `/usr/bin/rsync` (paket `rsync` di Debian/Ubuntu dan RHEL).
 - **C. Tata Bahasa Sintaks:**
-  ```teks
+  ```text
   rsync [OPSI] SRC... [USER@]HOST:DEST
   ```
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
+  ```bash
   rsync -aHAX --numeric-ids --delete --info=progress2 /srv/app/ backup@10.20.0.50:/backups/app-01/
   ```
   - `rsync`: Memanggil mesin sinkronisasi jarak jauh/lokal.
@@ -399,7 +399,7 @@ flowchart LR
   - Keluar dari `23`: transfer sebagian karena kesalahan (misalnya, izin ditolak pada satu file).
   - Keluar dari `24`: transfer sebagian karena file sumber hilang (umum pada `/var/log` langsung atau gulungan surat).
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi:**
-  ```teks
+  ```text
   $ rsync -aHAX --dry-run --itemize-changes /srv/app/ /mnt/backup/
   >f++++++++++ config.yaml
   .d..t...... ./
@@ -422,7 +422,7 @@ flowchart LR
   2. **Escape Karakter Khusus:** Spasi literal di dalam jalur pemasangan (`fs_file`) tidak dapat dikutip dengan `"..."`; tab tersebut **harus** lolos oktal sebagai `\040` (mis., `/mnt/my\040disk`), tab sebagai `\011`.
   3. **Daftar Opsi:** Bidang 4 (`fs_mntops`) adalah daftar yang dipisahkan koma dengan **tanpa spasi** di sekitar koma (`defaults,noatime,nofail`).
 - **Evaluasi Tingkat Semantik (6 Bidang):**
-  ```teks
+  ```text
   <fs_spec> <fs_file> <fs_vfstype> <fs_mntops> <fs_freq> <fs_passno>
   UUID=9f8a1b2c-3d4e-5f6a-7b8c-9d0e1f2a3b4c /srv/aplikasi xfs default,noatime,nodev,nofail 0 0
   UUID=a1b2c3d4-0000-1111-2222-333344445555 / ext4 error=remount-ro 0 1
@@ -452,7 +452,7 @@ flowchart LR
   1. **Petunjuk Berorientasi Garis:** Kata kunci (`ARRAY`, `DEVICE`, `MAILADDR`, `HOMEHOST`) diikuti dengan token atau jalur `key=value` yang dipisahkan spasi.
   2. **Komentar & Lanjutan:** `#` memulai komentar; baris yang dimulai dengan spasi melanjutkan arahan sebelumnya.
   3. **Garis `ARRAY` Kanonis:**
-     ```teks
+     ```text
      MAILADDR ops-alerts@example.internal
      ARRAY /dev/md/0 metadata=1.2 UUID=4c8b2a10:9f3e1d2c:7b6a5c4d:1e2f3a4b nama=aplikasi-01:0
      ```
@@ -533,14 +533,14 @@ mount /srv/app
 Ketika sebuah host gagal melakukan booting karena `/etc/fstab` rusak, initramf hilang, atau GRUB2 rusak:
 1. Boot dari Live ISO, buka shell root, dan rakit LVM/RAID (`vgchange -ay`, `mdadm --assemble --scan`).
 2. Pasang sistem file root dan virtual:
-   ``` pesta
-   pasang /dev/vg_root/lv_root /mnt
-   mount /dev/sda2 /mnt/boot # jika terpisah /boot
-   pasang /dev/sda1 /mnt/boot/efi # jika UEFI
-   untuk d di dev proc sys dijalankan; lakukan mount --rbind /$d /mnt/$d && mount --make-rslave /mnt/$d; selesai
+   ```bash
+   mount /dev/vg_root/lv_root /mnt
+   mount /dev/sda2 /mnt/boot            # jika terpisah /boot
+   mount /dev/sda1 /mnt/boot/efi        # jika UEFI
+   for d in dev proc sys run; do mount --rbind /$d /mnt/$d && mount --make-rslave /mnt/$d; done
    ```
 3. Masukkan chroot dan perbaiki:
-   ``` pesta
+   ```bash
    chroot /mnt /bin/bash
    # Perbaiki /etc/fstab, bangun kembali initramfs, dan instal ulang GRUB2:
    # Debian/Ubuntu: perbarui-initramfs -u -k semua && grub-install /dev/sda && perbarui-grub

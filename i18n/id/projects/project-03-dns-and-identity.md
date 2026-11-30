@@ -138,8 +138,8 @@ Verifikasi: `named-checkconf` dan `named-checkzone corp.example.internal /etc/bi
 3. Hasilkan CSR Menengah, tanda tangani dengan Root CA (`v3_intermediate_ca`: `CA:true,pathlen:0`).
 4. Tanda tangani sertifikat daun `ldap.corp.example.internal` menggunakan CA Menengah dengan `-extfile` yang berisi:
    ``` ini
-   batasan dasar = CA:FALSE
-   keyUsage = kritis, tanda tangan digital, keyEncipherment
+   basicConstraints = CA:FALSE
+   keyUsage = critical, digitalSignature, keyEncipherment
    extendedKeyUsage = serverAuth
    subjectAltName = DNS:ldap.corp.example.internal,IP:10.20.1.11
    ```

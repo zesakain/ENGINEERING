@@ -304,11 +304,11 @@ Git menggunakan negosiasi paket dua fase:
 - **SEBUAH. Masalah & Motivasi:** Salinan file ad-hoc (`file.conf.bak`) tidak dapat menjawab siapa yang mengubah sebuah baris, mengapa baris tersebut berubah, atau cara mengembalikan perubahan multi-file secara atomik di seluruh basis kode. `git` menyelesaikan masalah ini dengan DAG yang dapat dialamatkan konten kriptografis, percabangan `O(1)` lokal, dan penggabungan/rebasing 3 arah deterministik.
 - **B. Identitas Perintah:** `/usr/bin/git` (`git` / `git-core`). Dikirim ke subperintah bawaan atau `git-*` di bawah `/usr/lib/git-core/` (atau `/usr/libexec/git-core/` di RHEL).
 - **C. Tata Bahasa Sintaks:**
-  ```teks
+  ```text
   git [-C <jalur>] [-c <kunci>=<nilai>] <subperintah> [<opsi-subperintah>] [--] [<spesifikasi jalur>...]
   ```
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
+  ```bash
   git -C /srv/infra -c merge.conflictStyle=zdiff3 rebase --onto origin/main feat/base feat/ipam
   ```
   - `git`: Memanggil operator Git.
@@ -324,7 +324,7 @@ Git menggunakan negosiasi paket dua fase:
   - Bendera skrip yang dapat diurai mesin: `git status --porcelain=v2 -z` (jalur yang diakhiri NUL aman untuk nama file dengan spasi/baris baru), `git for-each-ref --format='%(refname:short) %(objectname:short)'`.
   - Kode keluar: `0` sukses; `1` diperkirakan kondisi tidak fatal (`git diff --exit-code` atau konflik penggabungan); Kesalahan fatal `128` (`safe.directory`, repo hilang, `index.lock`).
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi:**
-  ```teks
+  ```text
   $ git -c merge.conflictStyle=zdiff3 log --oneline --graph --decorate -n 4
   * 9f3a1c2 (HEAD -> feat/ipam) ipam: alokasikan 10.10.3.0/24 untuk pemantauan
   * Dokumen 4b7d8e1 (asal/utama, utama): tambahkan wireguard mesh ADR-0002
@@ -344,13 +344,13 @@ Git menggunakan negosiasi paket dua fase:
   - `/usr/bin/gh` (GitHub CLI, Go biner).
   - `/usr/local/bin/actionlint` (linter statis Tindakan GitHub, biner Go).
 - **C. Tata Bahasa Sintaks:**
-  ```teks
+  ```text
   gh <area> <aksi> [--repo PEMILIK/REPO] [--json FIELDS --jq EXPR] [BENDERA]
   actionlint [-warna] [-shellcheck PATH] [FILES...]
   ```
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
-  gh jalankan tampilan 12345678 --log-gagal
+  ```bash
+  gh run view 12345678 --log-failed
   ```
   - `gh`: Memanggil GitHub CLI.
   - `run`: Menargetkan sumber daya yang menjalankan alur kerja Tindakan GitHub.
@@ -364,7 +364,7 @@ Git menggunakan negosiasi paket dua fase:
   - Output `gh run list --json databaseId,conclusion,headBranch --jq '.[] | select(.conclusion=="failure")'` memfilter JSON untuk otomatisasi insiden.
   - `actionlint` keluar dari `0` pada alur kerja yang bersih, `1` pada kesalahan lint/type/shellcheck.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi:**
-  ```teks
+  ```text
   $ actionlint.github/workflows/ci.yml
   .github/workflows/ci.yml:24:13: properti "evnet" tidak didefinisikan dalam tipe objek {action: string; ...} [ekspresi]
      24 |         jika: ${{ github.evnet.pull_request }}
@@ -400,8 +400,8 @@ Git menggunakan negosiasi paket dua fase:
   - **Kemenangan Nilai Terakhir vs. Akumulasi Multinilai**: Kunci bernilai tunggal (`user.email`, `pull.rebase`) menggunakan **nilai kemenangan terakhir**. Kunci multi-nilai (`remote.origin.fetch`, `safe.directory`) **terakumulasi** di seluruh cakupan; tugas kosong (`safe.directory =`) mengatur ulang daftar akumulasi!
   - **Bersyarat Termasuk**:
     ``` ini
-    [termasukJika "gitdir:~/work/"]
-        jalur = ~/.gitconfig-work
+    [includeIf "gitdir:~/work/"]
+        path = ~/.gitconfig-work
     ```
     Mengevaluasi `includeIf` secara dinamis ketika `git` berjalan di dalam jalur repositori yang cocok (di akhir `/` menyiratkan `**`).
 - **Validasi & Perilaku Kesalahan**: `git config --list --show-origin --show-scope` memeriksa nilai efektif dan file sumber yang tepat. Kesalahan sintaksis pada file konfigurasi apa pun menyebabkan **fail-closed** dibatalkan dengan kode keluar `128` (`fatal: bad config line N in file ...`).
@@ -468,19 +468,19 @@ sudo dnf install -y git-core gnupg2 openssh-clients yamllint
 ### 9.2 Pengaturan Server Bare Git secara manual melalui SSH (Tidak Perlu Forge)
 Memahami cara kerja server Git menghilangkan "kotak hitam" GitHub/GitLab:
 1. Buat pengguna sistem khusus dengan `git-shell` sehingga pengguna SSH tidak dapat membuka shell interaktif:
-   ``` pesta
-   sudo useradd -r -m -d /srv/git -s "$(perintah -v git-shell)" git
+   ```bash
+   sudo useradd -r -m -d /srv/git -s "$(command -v git-shell)" git
    sudo install -d -m 0700 -o git -g git /srv/git/.ssh
-   sudo sentuh /srv/git/.ssh/authorized_keys
+   sudo touch /srv/git/.ssh/authorized_keys
    sudo chmod 0600 /srv/git/.ssh/authorized_keys
    sudo chown git:git /srv/git/.ssh/authorized_keys
    ```
 2. Batasi kunci SSH di `/srv/git/.ssh/authorized_keys` untuk menonaktifkan penerusan port/PTY:
-   ```teks
+   ```text
    tanpa penerusan port, tanpa penerusan X11, tanpa penerusan agen, tanpa pty ssh-ed25519 AAAA... alice@workstation
    ```
 3. Inisialisasi repositori kosong (tidak ada pohon yang berfungsi, izin grup bersama jika diperlukan):
-   ``` pesta
+   ```bash
    sudo -u git git init --bare --initial-branch=main /srv/git/infra-ops.git
    ```
 4. Terapkan kebijakan sisi server melalui `.git/hooks/pre-receive` (`0755` yang dapat dieksekusi, dimiliki oleh `git:git`) untuk menolak dorongan paksa ke `main` atau komitmen yang tidak ditandatangani.
@@ -540,10 +540,10 @@ infra-ops/
 - **Gejala**: `HEAD detached at a1b2c3d`; setelah `git checkout main`, komitmen terbaru sepertinya hilang.
 - **Akar Penyebab**: Komit dibuat saat `HEAD` menunjuk ke OID mentah, bukan referensi cabang.
 - **Resolusi**:
-  ``` pesta
-  git reflog -n 10 # Temukan OID dari komit terakhir yang dibuat dalam keadaan terpisah
-  git Branch Recover-Work <oid> # Jangkar ke referensi cabang
-  git checkout pemulihan-kerja
+  ```bash
+  git reflog -n 10                 # Temukan OID dari komit terakhir yang dibuat dalam keadaan terpisah
+  git branch recover-work <oid>    # Jangkar ke referensi cabang
+  git checkout recover-work
   ```
 
 #### Mode Kegagalan 2: Rebase / Gabungkan Konflik
@@ -615,13 +615,13 @@ Untuk repositori multi-gigabyte:
 4. **Topologi**: Direktori sandbox lokal `/tmp/sea-git-lab` (repo `upstream.git` kosong + klon `work/`).
 5. **Rencana Pengalamatan & Penamaan**: Cabang `main`, `feat/ipam-update`; tandai `v1.0.0`.
 6. **Kondisi Awal**:
-   ``` pesta
+   ```bash
    rm -rf /tmp/sea-git-lab && mkdir -p /tmp/sea-git-lab
    git init --bare --initial-branch=main /tmp/sea-git-lab/upstream.git
    git clone /tmp/sea-git-lab/upstream.git /tmp/sea-git-lab/work
    cd /tmp/sea-git-lab/work
-   git config nama pengguna "Insinyur LAUT"
-   git config pengguna.email "eng@sea.local"
+   git config user.name "SEA Engineer"
+   git config user.email "eng@sea.local"
    git config merge.conflictStyle zdiff3
    ```
 7. **Tugas**:

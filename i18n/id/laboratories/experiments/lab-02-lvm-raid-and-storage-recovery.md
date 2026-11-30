@@ -81,7 +81,7 @@ flowchart TB
 
 1. Bersihkan VM yang di-boot secara normal (`systemctl is-system-running` melaporkan `running`).
 2. Ambil snapshot `libvirt` sebelum memodifikasi `/etc/fstab` atau membuat perangkat blok:
-   ``` pesta
+   ```bash
    virsh -c qemu:///system snapshot-create-as lab-02-storage clean-baseline
    ```
 3. Verifikasi `/var/tmp/disk*.img` tidak ada dan `/proc/mdstat` tidak menunjukkan array aktif.
@@ -195,30 +195,30 @@ sha256sum -c /mnt/sea-data/app.sha256
 ### Skenario Kegagalan A: Simulasi Kegagalan & Pembuatan Ulang Disk Fisik
 
 1. Tandai `/dev/loop11` sebagai salah dan hapus dari `/dev/md0`:
-   ``` pesta
-   sudo mdadm --kelola /dev/md0 --gagal /dev/loop11
-   sudo mdadm --kelola /dev/md0 --hapus /dev/loop11
+   ```bash
+   sudo mdadm --manage /dev/md0 --fail /dev/loop11
+   sudo mdadm --manage /dev/md0 --remove /dev/loop11
    ```
 2. Amati status terdegradasi `[U_]` di `cat /proc/mdstat` dan verifikasi `/mnt/sea-data/app.dat` tetap dapat dibaca dan ditulis tanpa downtime.
 3. Tambahkan disk pengganti (`/dev/loop12`) dan lihat thread sinkronisasi ulang kernel membangun kembali mirror:
-   ``` pesta
-   sudo mdadm --kelola /dev/md0 --tambahkan /dev/loop12
-   tonton -n 1 kucing /proc/mdstat
+   ```bash
+   sudo mdadm --manage /dev/md0 --add /dev/loop12
+   watch -n 1 cat /proc/mdstat
    ```
 
 ### Skenario Kegagalan B: `/etc/fstab` Rusak Menyebabkan `systemd` `emergency.target`
 
 1. Cadangkan `/etc/fstab` terlebih dahulu:
-   ``` pesta
+   ```bash
    sudo cp /etc/fstab /etc/fstab.bak
    ```
 2. Tambahkan UUID yang tidak ada dengan mount pemblokiran (tidak ada `nofail`):
-   ``` pesta
-   echo "UUID=00000000-mati-daging sapi-0000-000000000000 /mnt/ext4 rusak default 0 2" | sudo tee -a /etc/fstab
+   ```bash
+   echo "UUID=00000000-dead-beef-0000-000000000000 /mnt/broken ext4 defaults 0 2" | sudo tee -a /etc/fstab
    ```
 3. Nyalakan ulang VM (`sudo reboot`) dan lampirkan ke konsol serial dari hypervisor:
-   ``` pesta
-   virsh -c qemu:///sistem konsol lab-02-storage
+   ```bash
+   virsh -c qemu:///system console lab-02-storage
    ```
 4. Amati waktu keluar `systemd` menunggu `/dev/disk/by-uuid/00000000-...` (default 90 detik) dan masuk ke `emergency.target` (prompt shell root setelah memasukkan kata sandi root, atau `sulogin`).
 
@@ -229,21 +229,21 @@ sha256sum -c /mnt/sea-data/app.sha256
 ### Memulihkan dari `emergency.target` (Kegagalan `/etc/fstab`)
 
 1. Pada prompt shell darurat, periksa mengapa boot berhenti:
-   ``` pesta
-   systemctl --gagal
-   jurnalctl -xb -p err --tidak ada pager
+   ```bash
+   systemctl --failed
+   journalctl -xb -p err --no-pager
    ```
 2. Periksa apakah root (`/`) dipasang hanya-baca; jika demikian, pasang kembali baca-tulis:
-   ``` pesta
-   gunung | ambil 'pada /'
-   mount -o pasang kembali,rw /
+   ```bash
+   mount | grep ' on / '
+   mount -o remount,rw /
    ```
 3. Periksa `/etc/fstab` dan bandingkan dengan UUID perangkat blok sebenarnya (`blkid`).
 4. Hapus atau beri komentar pada baris yang tidak valid (atau tambahkan `nofail,x-systemd.device-timeout=5s` untuk pemasangan yang tidak kritis).
 5. Validasi sintaks `/etc/fstab` dan pembuatan unit systemd **sebelum** melakukan boot ulang:
-   ``` pesta
+   ```bash
    sudo systemctl daemon-reload
-   sudo temukan --verifikasi --verbose
+   sudo findmnt --verify --verbose
    ```
 6. Keluar dari shell darurat atau jalankan `systemctl default` untuk melanjutkan boot normal.
 

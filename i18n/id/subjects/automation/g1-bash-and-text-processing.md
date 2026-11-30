@@ -87,12 +87,12 @@ Memahami otomasi shell menuntut penguasaan bagaimana bash memanipulasi proses, m
   12. **Redirection & Execution**: Menyiapkan FD (`>`, `<`, `2>&1`, `<<EOF`), lalu menyelesaikan jenis perintah: Fungsi → Bawaan → biner `$PATH` (`execve`).
 
 - **Contoh & Dekonstruksi Minimal**:
-  ``` pesta
+  ```bash
   n=3
-  echo {1..$n} # Keluaran: {1..3} (BUKAN 1 2 3!)
-  file="laporan saya.txt"
-  ls $file # Gagal: ls mencoba membuka 'saya' dan 'report.txt'
-  ls "$file" # Berhasil: 1 argumen "laporan saya.txt"
+  echo {1..$n}          # Keluaran: {1..3} (BUKAN 1 2 3!)
+  file="my report.txt"
+  ls $file              # Gagal: ls mencoba membuka 'saya' dan 'report.txt'
+  ls "$file"            # Berhasil: 1 argumen "laporan saya.txt"
   ```
   - Mengapa `{1..$n}` gagal: Tahap 3 (Ekspansi Brace) berjalan *sebelum* Tahap 5 (Ekspansi Variabel). Pada Tahap 3, `$n` masih berupa `$n` literal, bukan bilangan bulat, jadi ekspansi brace tidak menghasilkan apa pun.
   - Mengapa `ls $file` gagal: Tahap 5 menggantikan `my report.txt`; karena `$file` tidak diberi tanda kutip, Tahap 9 (Pemisahan Kata) terbagi menjadi spasi (`$IFS`), mengubah satu variabel menjadi dua elemen `argv` (`argv[1]="my"`, `argv[2]="report.txt"`).
@@ -242,7 +242,7 @@ flowchart LR
 - **B. Identitas Perintah**: `/usr/bin/bash` (GNU Bourne-Again SHell, paket `bash`), penerjemah perintah superset POSIX.
 - **C. Tata Bahasa Sintaks**: `bash [options] [-c command_string | script_file [arg1 ...]]`
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
+  ```bash
   PS4='+ [${LINENO}] ' bash -Eeuo pipefail -x ./deploy.sh prod
   ```
   - `PS4='+ [${LINENO}] '` — Menyetel variabel lingkungan awalan prompt `xtrace` untuk pemanggilan tunggal ini (menampilkan nomor baris sebelum setiap perintah yang dilacak).
@@ -257,8 +257,8 @@ flowchart LR
 - **E. Analisis Keputusan Rekayasa**: Memanggil `bash -x` dari CLI menghindari pengeditan sementara skrip (dan secara tidak sengaja memasukkan `set -x` ke Git, yang dapat membocorkan rahasia di log CI). Menggunakan `bash -n` alih-alih `-x` akan mem-parsing AST tanpa menjalankan efek samping.
 - **F. Semantik Input/Output**: Membaca byte skrip dari `./deploy.sh`; menulis perintah yang dilacak yang diawali dengan `$PS4` ke `stderr` (FD 2) sehingga saluran data `stdout` (FD 1) tetap tidak rusak.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
-  printf '#!/usr/bin/env bash\nname="world"\necho "halo $nama"\n' > /tmp/hi.sh
+  ```bash
+  printf '#!/usr/bin/env bash\nname="world"\necho "hello $name"\n' > /tmp/hi.sh
   PS4='+ [${LINENO}] ' bash -euo pipefail -x /tmp/hi.sh
   # stderr: + [2] nama=dunia
   # stderr: + [3] gema 'halo dunia'
@@ -294,8 +294,8 @@ flowchart LR
 - **B. Identitas Perintah**: `/usr/bin/sed` (GNU Stream Editor, paket `sed`).
 - **C. Tata Bahasa Sintaks**: `sed [-n] [-E] [-i[SUFFIX]] 'editing_script' [file...]`
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
-  sed -nE 's|^([0-9]{4}-[0-9]{2}-[0-9]{2}) KESALAHAN (.*)$|\1: \2|p' /var/log/app.log
+  ```bash
+  sed -nE 's|^([0-9]{4}-[0-9]{2}-[0-9]{2}) ERROR (.*)$|\1: \2|p' /var/log/app.log
   ```
   - `sed` — Memanggil GNU `sed`.
   - `-n` — Menekan perilaku default `sed` dalam mencetak setiap baris di akhir siklus.
@@ -309,9 +309,9 @@ flowchart LR
 - **E. Analisis Keputusan Rekayasa**: Menggabungkan `-n` dengan `s/.../.../p` menggantikan pipeline dua proses `grep ... | sed ...` dengan satu proses. Menggunakan `|` dan bukan `/` menghindari "sindrom tusuk gigi miring" (`\/`).
 - **F. Semantik Input/Output**: Membaca `/var/log/app.log` secara berurutan; keluaran hanya cocok & mengubah garis menjadi `stdout`; file asli tidak tersentuh.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
-  printf '29-11-2026 INFO oke\n29-11-2026 ERROR disk penuh\n' | \
-    sed -nE 's|^([0-9]{4}-[0-9]{2}-[0-9]{2}) KESALAHAN (.*)$|\1: \2|p'
+  ```bash
+  printf '2026-11-29 INFO ok\n2026-11-29 ERROR disk full\n' | \
+    sed -nE 's|^([0-9]{4}-[0-9]{2}-[0-9]{2}) ERROR (.*)$|\1: \2|p'
   # Keluaran: 29-11-2026: disk penuh
   ```
 - **H. Variasi & Contoh Kontra**:
@@ -344,8 +344,8 @@ flowchart LR
 - **B. Identitas Perintah**: `/usr/bin/awk` (dihubungkan dengan `mawk` atau `gawk`).
 - **C. Tata Bahasa Sintaks**: `awk [-F fs] [-v var=val] 'BEGIN{...} pattern{action} END{...}' [file...]`
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
-  awk -F',' -v min=500 'NR>1 && $3+0 >= min { jumlah[$2]+=$3; cnt[$2]++ } END { untuk (jumlah s) printf "%s %.1f\n", s, jumlah[s]/cnt[s] }' metrics.csv
+  ```bash
+  awk -F',' -v min=500 'NR>1 && $3+0 >= min { sum[$2]+=$3; cnt[$2]++ } END { for (s in sum) printf "%s %.1f\n", s, sum[s]/cnt[s] }' metrics.csv
   ```
   - `-F','` — Menyetel Pemisah Bidang `FS` ke `,` sehingga `$1`, `$2`, `$3` dipetakan ke kolom CSV.
   - `-v min=500` — Dengan aman menyuntikkan parameter shell/CLI `min` ke AWK sebelum eksekusi (menghindari interpolasi kutipan yang rapuh).
@@ -356,9 +356,9 @@ flowchart LR
 - **E. Analisis Keputusan Rekayasa**: Menggunakan `-v min=500` lebih bersih dan aman dibandingkan menyambungkan `"$min"` ke dalam string AWK. Perhatikan bahwa `awk -F','` mengasumsikan CSV sederhana tanpa tanda kutip koma; untuk RFC 4180 CSV dengan koma tersemat, gunakan Python `csv` atau `gawk --csv` (5.3+).
 - **F. Semantik Input/Output**: Membaca rekaman demi rekaman `metrics.csv` dalam memori O(layanan unik); mengeluarkan jalur `service avg` ke `stdout`.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
+  ```bash
   printf 'ts,svc,ms\n1,auth,600\n2,auth,800\n3,db,120\n' | \
-    awk -F',' -v min=500 'NR>1 && $3+0 >= min { jumlah[$2]+=$3; cnt[$2]++ } END { untuk (jumlah s) printf "%s %.1f\n", s, jumlah[s]/cnt[s] }'
+    awk -F',' -v min=500 'NR>1 && $3+0 >= min { sum[$2]+=$3; cnt[$2]++ } END { for (s in sum) printf "%s %.1f\n", s, sum[s]/cnt[s] }'
   # Keluaran: autentikasi 700.0
   ```
 - **H. Variasi & Contoh Kontra**:
@@ -391,8 +391,8 @@ flowchart LR
 - **B. Identitas Perintah**: `/usr/bin/jq` (biner C, paket `jq`).
 - **C. Tata Bahasa Sintaks**: `jq [options] 'filter_pipeline' [file...]`
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
-  jq -r --arg env "prod" '.layanan[] | pilih(.env == $env dan .healthy == false) | "\(.nama)\t\(.port)"' state.json
+  ```bash
+  jq -r --arg env "prod" '.services[] | select(.env == $env and .healthy == false) | "\(.name)\t\(.port)"' state.json
   ```
   - `-r` (`--raw-output`) — Mencetak nilai string akhir tanpa mengapit tanda kutip ganda JSON (`auth\t8080` bukan `"auth\t8080"`).
   - `--arg env "prod"` — Mengikat string shell `"prod"` ke variabel `jq` `$env` dengan aman (tidak ada injeksi interpolasi string).
@@ -403,9 +403,9 @@ flowchart LR
 - **E. Analisis Keputusan Rekayasa**: Selalu meneruskan variabel shell melalui `--arg` / `--argjson` daripada `"... $SHELL_VAR ..."`; jika tidak, variabel shell yang berisi `"` merusak sintaksis `jq` atau memasukkan filter arbitrer.
 - **F. Semantik Input/Output**: Membaca JSON UTF-8 yang valid dari `state.json`; memancarkan garis mentah yang dipisahkan tab ke `stdout`, siap untuk `while IFS=$'\t' read -r name port`.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
+  ```bash
   printf '{"services":[{"name":"api","env":"prod","port":8080,"healthy":false},{"name":"db","env":"dev","port":5432,"healthy":false}]}\n' | \
-    jq -r --arg env "prod" '.layanan[] | pilih(.env == $env dan .healthy == false) | "\(.nama)\t\(.port)"'
+    jq -r --arg env "prod" '.services[] | select(.env == $env and .healthy == false) | "\(.name)\t\(.port)"'
   # Keluaran: api 8080
   ```
 - **H. Variasi & Contoh Kontra**:
@@ -585,12 +585,12 @@ main "$@"
 4. **Topologi Sistem**: Pipeline node tunggal yang membaca baris JSON sintetis (`/tmp/g1-lab/events.jsonl`) dan nama file dengan spasi.
 5. **Rencana Penamaan**: Ruang Kerja `/tmp/g1-lab/`, skrip `/tmp/g1-lab/analyze.sh`.
 6. **Kondisi Awal**:
-   ``` pesta
+   ```bash
    mkdir -p /tmp/g1-lab/logs
-   kucing <<'EOF' > /tmp/g1-lab/logs/"app 01.jsonl"
-   {"ts":"29-11-2026T10:00:01Z","level":"INFO","svc":"auth","latency_ms":12}
-   {"ts":"29-11-2026T10:00:02Z","level":"ERROR","svc":"auth","latency_ms":450}
-   {"ts":"29-11-2026T10:00:03Z","level":"ERROR","svc":"db","latency_ms":1200}
+   cat <<'EOF' > /tmp/g1-lab/logs/"app 01.jsonl"
+   {"ts":"2026-11-29T10:00:01Z","level":"INFO","svc":"auth","latency_ms":12}
+   {"ts":"2026-11-29T10:00:02Z","level":"ERROR","svc":"auth","latency_ms":450}
+   {"ts":"2026-11-29T10:00:03Z","level":"ERROR","svc":"db","latency_ms":1200}
    EOF
    ```
 7. **Tugas**:
@@ -598,7 +598,7 @@ main "$@"
    - Validasi dengan `bash -n` dan `shellcheck`.
 8. **Perilaku yang Diharapkan**: Menghasilkan `auth: count=1 avg_ms=450.0` dan `db: count=1 avg_ms=1200.0` tanpa gagal pada spasi di `"app 01.jsonl"`.
 9. **Perintah Verifikasi**:
-   ``` pesta
+   ```bash
    bash -n /tmp/g1-lab/analyze.sh && shellcheck /tmp/g1-lab/analyze.sh
    bash /tmp/g1-lab/analyze.sh /tmp/g1-lab/logs
    ```

@@ -161,8 +161,8 @@ Untuk `advert_int = 1s` dan `priority = 100`: $\text{Master\_Down\_Interval} = 3
 - **B. Identitas Perintah:** `/usr/bin/perf` (`linux-perf` / `linux-tools-common` di Debian/Ubuntu; `perf` di RHEL).
 - **C. Tata Bahasa Sintaks:** `perf <subcommand> [options] [-- <command>]` (`stat`, `record`, `report`, `top`, `script`).
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
-  sudo perf record -F 99 -a -g -- tidur 15
+  ```bash
+  sudo perf record -F 99 -a -g -- sleep 15
   ```
   - `perf`: Memanggil CLI penghitung kinerja Linux.
   - `record`: Mengambil sampel ke `perf.data` untuk analisis offline.
@@ -176,8 +176,8 @@ Untuk `advert_int = 1s` dan `priority = 100`: $\text{Master\_Down\_Interval} = 3
   - Gunakan **`bpftrace`** untuk **distribusi di luar CPU/latensi** (latensi blok I/O, latensi run-queue penjadwal, histogram durasi panggilan sistem) dan pemfilteran kejadian kernel/pengguna ad-hoc tanpa menulis file `perf.data` berukuran besar.
 - **F. Semantik Input/Output:** Membaca buffer ring kernel `perf_event_open(2)`; `perf record` menulis `./perf.data`; `perf report --stdio` mencetak pohon panggilan yang diurutkan berdasarkan persentase ke `stdout`.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi:**
-  ``` pesta
-  sudo perf stat -e siklus, instruksi, kesalahan cache - ls /usr/bin > /dev/null
+  ```bash
+  sudo perf stat -e cycles,instructions,cache-misses -- ls /usr/bin > /dev/null
   # Amati IPC (instruksi per siklus) dan % cache-miss di stderr
   ```
 - **H. Variasi & Contoh Kontra:**
@@ -192,8 +192,8 @@ Untuk `advert_int = 1s` dan `priority = 100`: $\text{Master\_Down\_Interval} = 3
 - **B. Identitas Perintah:** `/usr/bin/bpftrace` (paket `bpftrace`, dibangun di atas LLVM/Clang + `libbpf`).
 - **C. Tata Bahasa Sintaks:** `bpftrace -e '<probe> /<filter>/ { <actions> }'` atau `bpftrace <script.bt>`.
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
-  sudo bpftrace -e 'tracepoint:syscalls:sys_enter_openat { @[comm] = count(); } interval:s:5 { keluar(); }'
+  ```bash
+  sudo bpftrace -e 'tracepoint:syscalls:sys_enter_openat { @[comm] = count(); } interval:s:5 { exit(); }'
   ```
   - `-e '...'`: Menjalankan program `bpftrace` sebaris.
   - `tracepoint:syscalls:sys_enter_openat`: Melekat pada tracepoint entri syscall kernel stabil untuk `openat(2)`.
@@ -203,7 +203,7 @@ Untuk `advert_int = 1s` dan `priority = 100`: $\text{Master\_Down\_Interval} = 3
   - Lebih memilih probe **`tracepoint:`** statis kapan pun tersedia—ABI-nya stabil di seluruh versi kernel. Gunakan **`kprobe:`** hanya jika tidak ada titik jejak (nama/argumen fungsi kernel internal dapat berubah di seluruh rilis kernel). Gunakan **`uprobe:`** untuk fungsi ruang pengguna (misalnya `ssl_write`), dengan memperhatikan overhead yang lebih tinggi pada fungsi ultra-panas.
 - **F. Semantik Input/Output:** Mengompilasi skrip ke bytecode eBPF; mencetak histogram ASCII (`hist()`) dan peta asosiatif ke `stdout` saat keluar (atau `Ctrl+C`); kesalahan kompiler/verifikasi masuk ke `stderr`.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi:**
-  ``` pesta
+  ```bash
   sudo bpftrace -l 'tracepoint:block:block_rq_*'
   ```
 - **H. Variasi & Contoh Kontra:**
@@ -218,7 +218,7 @@ Untuk `advert_int = 1s` dan `priority = 100`: $\text{Master\_Down\_Interval} = 3
 - **B. Identitas Perintah:** `/usr/bin/iostat` (dari paket `sysstat`).
 - **C. Tata Bahasa Sintaks:** `iostat [options] [interval [count]]`
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
+  ```bash
   iostat -xz 1 5
   ```
   - `-x`: Statistik yang diperluas (`r_await`, `w_await`, `aqu-sz`, `%util`).
@@ -239,7 +239,7 @@ Untuk `advert_int = 1s` dan `priority = 100`: $\text{Master\_Down\_Interval} = 3
 - **B. Identitas Perintah:** `/usr/bin/vmstat` (`procps` / `procps-ng`).
 - **C. Tata Bahasa Sintaks:** `vmstat [options] [delay [count]]`
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
+  ```bash
   vmstat -SM -t 1 5
   ```
   - `-SM`: Menampilkan kolom memori (`swpd`, `free`, `buff`, `cache`) dalam MiB (`1048576` bytes).
@@ -360,17 +360,17 @@ sudo sysctl --system
 ## 10. Verifikasi
 
 1. **Alat Pembuatan Profil:**
-   ``` pesta
+   ```bash
    vmstat -t 1 3
    iostat -xz 1 2
-   sudo perf stat -a -- tidur 1
-   sudo bpftrace -e 'tracepoint:syscalls:sys_enter_openat { @[comm] = count(); } interval:s:2 { keluar(); }'
+   sudo perf stat -a -- sleep 1
+   sudo bpftrace -e 'tracepoint:syscalls:sys_enter_openat { @[comm] = count(); } interval:s:2 { exit(); }'
    ```
 2. **Status VRRP yang Tetap:**
-   ``` pesta
+   ```bash
    sudo keepalived -t -f /etc/keepalived/keepalived.conf
-   ip addr show dev eth0 # Konfirmasi 10.0.1.100/24 HANYA ada di MASTER
-   sudo tcpdump -i eth0 -n proto 112 -c 3 # Amati iklan VRRP
+   ip addr show dev eth0   # Konfirmasi 10.0.1.100/24 HANYA ada di MASTER
+   sudo tcpdump -i eth0 -n proto 112 -c 3   # Amati iklan VRRP
    ```
 3. **Verifikasi Cadangan & DR:** Verifikasi checksum pemulihan otomatis dan ukur durasi pemulihan aktual terhadap RTO.
 
@@ -434,7 +434,7 @@ Kesalahan manusia ("insinyur menjalankan `rm -rf`") tidak pernah menjadi penyeba
 2. **Pengetahuan yang Diperlukan:** Proses Linux, `iproute2`, `systemd`, jaringan dasar.
 3. **Lingkungan yang Diperlukan:** 2 VM Linux pada jembatan L2 bersama (`10.0.1.11` dan `10.0.1.12`) dengan `sysstat`, `perf`, `bpftrace`, `keepalived`, dan `stress-ng` terinstal.
 4. **Topologi:**
-   ```teks
+   ```text
    [Node 1: 10.0.1.11 (MASTER)] <---VRRP (proto 112)---> [Node 2: 10.0.1.12 (BACKUP)]
                  |
            VIP: 10.0.1.100/24
@@ -447,9 +447,9 @@ Kesalahan manusia ("insinyur menjalankan `rm -rf`") tidak pernah menjadi penyeba
    - **Bagian C (HA):** Konfigurasikan `keepalived.conf` pada `node1` (prioritas 110) dan `node2` (prioritas 100) untuk VIP `10.0.1.100/24`.
 8. **Perilaku yang Diharapkan:** `node1` memegang `10.0.1.100/24`; menghentikan `keepalived` di `node1` memindahkan VIP ke `node2` dalam waktu ~3,6 detik.
 9. **Perintah Verifikasi:**
-   ``` pesta
-   ip -br addr show dev eth0 # Konfirmasi VIP di MASTER saja
-   laporan kinerja --stdio | kepala -n 30
+   ```bash
+   ip -br addr show dev eth0   # Konfirmasi VIP di MASTER saja
+   perf report --stdio | head -n 30
    ```
 10. **Skenario Kegagalan (Injeksi Kesalahan yang Disengaja):**
     - **Kesalahan A (Otak Terpisah):** Pada `node2`, blokir protokol VRRP `112` (`sudo nft add rule inet filter input ip protocol 112 drop`). Amati *keduanya* `node1` dan `node2` mengklaim `10.0.1.100/24`.

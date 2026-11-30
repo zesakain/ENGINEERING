@@ -128,11 +128,11 @@ Validasi: `postfix check`.
 - `auth-ldap.conf.ext` & `/etc/dovecot/dovecot-ldap.conf.ext`:
   ``` ini
   uris = ldaps://ldap.corp.example.internal:636
-  tl = ya
+  tls = yes
   tls_ca_cert_file = /etc/ssl/certs/ca-certificates.crt
-  tls_require_cert = sulit
-  auth_bind = ya
-  base = ou=Orang,dc=corp,dc=contoh,dc=internal
+  tls_require_cert = hard
+  auth_bind = yes
+  base = ou=People,dc=corp,dc=example,dc=internal
   user_filter = (&(objectClass=inetOrgPerson)(mail=%u))
   pass_filter = (&(objectClass=inetOrgPerson)(mail=%u))
   ```

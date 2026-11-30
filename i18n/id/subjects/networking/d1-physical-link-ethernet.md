@@ -538,55 +538,55 @@ network:
    -`ns-host2`: `10.0.2.20/24`, GW `10.0.2.1` (MTU 1300)
 6. **Kondisi Awal:** Bersihkan host tanpa namespace yang bertentangan (`ns-host1`, `ns-rtr`, `ns-host2`).
 7. **Tugas:**
-   ``` pesta
-   sudo ip netns tambahkan ns-host1
-   sudo ip netns tambahkan ns-rtr
-   sudo ip netns tambahkan ns-host2
+   ```bash
+   sudo ip netns add ns-host1
+   sudo ip netns add ns-rtr
+   sudo ip netns add ns-host2
 
-   sudo ip link tambahkan veth1 ketik nama rekan veth r-eth1
-   sudo ip link tambahkan veth2 ketik nama rekan veth r-eth2
+   sudo ip link add veth1 type veth peer name r-eth1
+   sudo ip link add veth2 type veth peer name r-eth2
 
    sudo ip link set veth1 netns ns-host1
    sudo ip link set r-eth1 netns ns-rtr
    sudo ip link set r-eth2 netns ns-rtr
    sudo ip link set veth2 netns ns-host2
 
-   sudo ip netns exec ns-host1 ip addr tambahkan 10.0.1.10/24 dev veth1
-   sudo ip netns exec ns-host1 tautan ip atur veth1 ke atas
-   sudo ip netns exec ns-host1 rute ip tambahkan default melalui 10.0.1.1
+   sudo ip netns exec ns-host1 ip addr add 10.0.1.10/24 dev veth1
+   sudo ip netns exec ns-host1 ip link set veth1 up
+   sudo ip netns exec ns-host1 ip route add default via 10.0.1.1
 
-   sudo ip netns exec ns-rtr ip addr tambahkan 10.0.1.1/24 dev r-eth1
-   sudo ip netns exec ns-rtr ip addr tambahkan 10.0.2.1/24 dev r-eth2
-   sudo ip netns exec ns-rtr ip link atur r-eth1 up
-   sudo ip netns exec ns-rtr ip link set r-eth2 mtu 1300 ke atas
+   sudo ip netns exec ns-rtr ip addr add 10.0.1.1/24 dev r-eth1
+   sudo ip netns exec ns-rtr ip addr add 10.0.2.1/24 dev r-eth2
+   sudo ip netns exec ns-rtr ip link set r-eth1 up
+   sudo ip netns exec ns-rtr ip link set r-eth2 mtu 1300 up
    sudo ip netns exec ns-rtr sysctl -w net.ipv4.ip_forward=1
 
-sudo ip netns exec ns-host2 ip addr tambahkan 10.0.2.20/24 dev veth2
-   sudo ip netns exec ns-host2 ip link set veth2 mtu 1300 ke atas
-   sudo ip netns exec ns-host2 rute ip tambahkan default melalui 10.0.2.1
+   sudo ip netns exec ns-host2 ip addr add 10.0.2.20/24 dev veth2
+   sudo ip netns exec ns-host2 ip link set veth2 mtu 1300 up
+   sudo ip netns exec ns-host2 ip route add default via 10.0.2.1
    ```
 8. **Perilaku yang Diharapkan:**
    - Ping normal (`ping -c 2 10.0.2.20`) berhasil.
    - `ip netns exec ns-host1 ip neigh` menunjukkan `10.0.1.1` `REACHABLE`.
    - `ping -M do -s 1400 10.0.2.20` memicu `Frag needed and DF set (mtu = 1300)` dari `10.0.1.1`.
 9. **Perintah Verifikasi:**
-   ``` pesta
-   sudo ip netns exec ns-host1 ping -c 2 -M lakukan -s 1400 10.0.2.20
+   ```bash
+   sudo ip netns exec ns-host1 ping -c 2 -M do -s 1400 10.0.2.20
    sudo ip netns exec ns-host1 ip neigh show
    ```
 10. **Skenario Kegagalan (Injeksi Kesalahan — Lubang Hitam PMTUD):**
     Blokir ICMP di `ns-rtr` sehingga `Frag needed` tidak pernah mencapai `ns-host1`:
-    ``` pesta
-    sudo ip netns exec ns-rtr nft tambahkan tabel filter inet
-    sudo ip netns exec ns-rtr nft tambahkan rantai inet filter output '{ ketik prioritas output kait filter 0; }'
-    sudo ip netns exec ns-rtr nft tambahkan aturan inet filter output tipe icmp tujuan-tidak dapat dijangkau drop
+    ```bash
+    sudo ip netns exec ns-rtr nft add table inet filter
+    sudo ip netns exec ns-rtr nft add chain inet filter output '{ type filter hook output priority 0; }'
+    sudo ip netns exec ns-rtr nft add rule inet filter output icmp type destination-unreachable drop
     ```
     Sekarang jalankan `sudo ip netns exec ns-host1 ping -c 3 -M do -s 1400 10.0.2.20`. Perhatikan 100% paket hilang dengan **tidak ada pesan kesalahan** (silent blackhole), sedangkan `-s 1000` masih berhasil!
 11. **Panduan Mengatasi Masalah Sistematis:**
     - Tangkap pada `ns-rtr` (`r-eth1`) dengan `tcpdump -ni r-eth1`: amati paket 1428 byte yang tiba dengan set `DF`, dan tidak ada balasan yang keluar dari `r-eth2`.
     - Periksa `nft list ruleset` di dalam `ns-rtr` untuk mengidentifikasi paket ICMP `destination-unreachable` yang dijatuhkan.
 12. **Pembersihan dan Pemulihan:**
-    ``` pesta
+    ```bash
     sudo ip netns del ns-host1
     sudo ip netns del ns-rtr
     sudo ip netns del ns-host2

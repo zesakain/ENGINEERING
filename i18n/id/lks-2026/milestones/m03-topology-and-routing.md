@@ -335,21 +335,21 @@ iface ens19 inet static
 
 1. **Memahami**: `fw` harus duduk di `vmbr1` (`INT-MGMT`), `vmbr3` (`NET-INT`), `vmbr4` (`NET-DMZ`), dan `vmbr2` (`NET-WAN`) dengan `ip_forward=1`.
 2. **Implementasikan**: Edit `/etc/network/interfaces` di `fw` (Bagian H.1), buat `/etc/sysctl.d/99-lks-router.conf` (Bagian H.2), dan terapkan:
-   ``` pesta
+   ```bash
    sudo ifup ens19 ens20 ens21
    sudo sysctl --system
    ```
 3. **Verifikasi**:
-   ``` pesta
-   ip -br -4 tampilkan alamat
+   ```bash
+   ip -br -4 addr show
    sysctl -n net.ipv4.ip_forward
    ```
 
 ### Pelajaran 2: Menguji Perutean End-to-End di `NET-INT`, `NET-DMZ`, dan `NET-WAN`
 
 1. **Amati & Verifikasi** dari `int-mail` (`10.0.1.10`):
-   ``` pesta
-   traceroute -n -I 10.0.2.10 # NET-INT -> fw -> NET-DMZ (web-lb, 2 hop)
+   ```bash
+   traceroute -n -I 10.0.2.10       # NET-INT -> fw -> NET-DMZ (web-lb, 2 hop)
    traceroute -n -I 200.200.200.100 # NET-INT -> fw -> NET-WAN (klien, 2 hop)
    ```
 2. **Periksa Penulisan Ulang Paket**: Menangkap secara bersamaan di `fw` `ens19` dan `ens20` (`sudo tcpdump -i any -nn -e icmp`) sambil melakukan ping ke `10.0.2.10` dari `10.0.1.10`. Amati penurunan `TTL` dari `64` ke `63`, alamat MAC berubah di `fw`, dan `SrcIP=10.0.1.10` / `DstIP=10.0.2.10` tetap tidak berubah.

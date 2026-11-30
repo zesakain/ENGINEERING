@@ -36,8 +36,8 @@ Katalog ini mendokumentasikan 14 sistem Linux dunia nyata dan skenario kegagalan
 
 - **Metode Injeksi**:
   Pada host di `10.20.10.0/24` (misalnya, `10.20.10.20`), konfigurasikan ulang antarmuka dengan awalan yang terlalu sempit atau terlalu luas:
-  ``` pesta
-  sudo ip addr ganti 10.20.10.20/28 dev eth0
+  ```bash
+  sudo ip addr replace 10.20.10.20/28 dev eth0
   ```
   *(Dengan `/28`, tuan rumah meyakini `10.20.10.16–31` bersifat lokal, sedangkan gateway `10.20.10.1` atau `10.20.10.40` bersifat "jarak jauh".)*
 - **Gejala yang Diamati**:
@@ -55,8 +55,8 @@ Katalog ini mendokumentasikan 14 sistem Linux dunia nyata dan skenario kegagalan
 
 - **Metode Injeksi**:
   Hapus rute default pada host klien (`app01.sea.lab`):
-  ``` pesta
-  sudo ip rute del default
+  ```bash
+  sudo ip route del default
   ```
 - **Gejala yang Diamati**:
   Ping subnet yang sama (`ping 10.20.20.1`) berhasil, tetapi semua koneksi lintas subnet (`10.20.10.20`) langsung gagal dengan `connect: Network is unreachable`.
@@ -88,8 +88,8 @@ Katalog ini mendokumentasikan 14 sistem Linux dunia nyata dan skenario kegagalan
 
 - **Metode Injeksi**:
   Sisipkan aturan `drop` atau `reject` di atas aturan `accept` di `nftables`:
-  ``` pesta
-  sudo nft masukkan aturan inet filter masukan ip saddr 10.20.20.0/24 drop
+  ```bash
+  sudo nft insert rule inet filter input ip saddr 10.20.20.0/24 drop
   # Ditempatkan sebelum: tcp dport 443 terima
   ```
 - **Gejala yang Diamati**:

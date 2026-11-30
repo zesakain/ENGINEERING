@@ -8,7 +8,7 @@ i18n:
 # Milestone 06: Infrastruktur Kunci Publik Internal (PKI) dengan OpenSSL
 
 **Host Target**: `int-mail.nusantara.id` (`10.0.1.10/24`, Root CA) + OS Trust Store di semua 6 host LKS  
-**OS Utama**: Debian 12 (Kutu Buku) — setara dengan RHEL 9 / Rocky 9 di toko terpercaya  
+**OS Utama**: Debian 12 (Bookworm) — setara dengan RHEL 9 / Rocky 9 di toko terpercaya  
 **Artefak**: `/opt/grading/ca/ca.pem`, `/opt/grading/ca/web.pem`, `/opt/grading/ca/mail.pem`
 
 ---
@@ -99,7 +99,7 @@ flowchart TD
 
 
 ### Debian 12 vs. RHEL-Family Trust Store
-| Aspek | Debian 12 (Kutu Buku) | RHEL 9 / Rocky 9 |
+| Aspek | Debian 12 (Bookworm) | RHEL 9 / Rocky 9 |
 | :--- | :--- | :--- |
 | **Masuk ke direktori CA** | `/usr/local/share/ca-certificates/` | `/etc/pki/ca-trust/source/anchors/` |
 | **Ekstensi file yang diperlukan** | **`.crt`** (wajib! `.pem` diabaikan oleh `update-ca-certificates`) | `.crt` atau `.pem` |
@@ -572,24 +572,24 @@ Output yang diharapkan meliputi: `1 added, 0 removed; done.`
 ## J. Verifikasi & Validasi
 
 1. **Periksa Kendala Root CA**:
-   ``` pesta
-   openssl x509 -in /opt/grading/ca/ca.pem -noout -subjek -penerbit -teks | grep -A3 -E "Kendala Dasar|Penggunaan Kunci"
+   ```bash
+   openssl x509 -in /opt/grading/ca/ca.pem -noout -subject -issuer -text | grep -A3 -E "Basic Constraints|Key Usage"
    ```
    Konfirmasikan `CA:TRUE` (kritis) dan `Certificate Sign, CRL Sign` (kritis), `CN = Nusantara Root CA`.
 
 2. **Memeriksa SAN Daun**:
-   ``` pesta
-   openssl x509 -in /opt/grading/ca/web.pem -noout -teks | grep -A1 "Nama Alternatif Subjek"
+   ```bash
+   openssl x509 -in /opt/grading/ca/web.pem -noout -text | grep -A1 "Subject Alternative Name"
    # Diharapkan: DNS:www.nusantara.id, DNS:www.int.nusantara.id
-   openssl x509 -in /opt/grading/ca/mail.pem -noout -teks | grep -A1 "Nama Alternatif Subjek"
+   openssl x509 -in /opt/grading/ca/mail.pem -noout -text | grep -A1 "Subject Alternative Name"
    # Yang diharapkan: DNS:int-mail.nusantara.id
    ```
 
 3. **Verifikasi Terhadap System Trust Store (Semua 6 Host)**:
    Salin `web.pem` dan `mail.pem` (atau uji dari `int-mail`) **tanpa** `-CAfile` untuk membuktikan bahwa penyimpanan kepercayaan OS itu sendiri memercayainya:
-   ``` pesta
-   openssl verifikasi /opt/grading/ca/web.pem
-   openssl verifikasi /opt/grading/ca/mail.pem
+   ```bash
+   openssl verify /opt/grading/ca/web.pem
+   openssl verify /opt/grading/ca/mail.pem
    # Keduanya harus menampilkan: OK
    ```
 

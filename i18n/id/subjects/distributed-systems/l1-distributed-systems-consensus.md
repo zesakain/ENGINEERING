@@ -212,11 +212,11 @@ Menguraikan monolit menjadi layanan mikro menggantikan panggilan fungsi dalam pr
 - **B. Identitas Perintah:** `/usr/bin/etcdctl` atau `/usr/local/bin/etcdctl` (`etcd-client` di Debian/Ubuntu, `etcd` di RHEL/EPEL).
 - **C. Tata Bahasa Sintaks:** `etcdctl [global-flags] <subcommand> [subcommand-flags] [args...]`
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
-  ETCDCTL_API=3 dlldctl \
-    --titik akhir=https://10.0.1.11:2379,https://10.0.1.12:2379,https://10.0.1.13:2379 \
+  ```bash
+  ETCDCTL_API=3 etcdctl \
+    --endpoints=https://10.0.1.11:2379,https://10.0.1.12:2379,https://10.0.1.13:2379 \
     --cacert=/etc/etcd/pki/ca.crt --cert=/etc/etcd/pki/client.crt --key=/etc/etcd/pki/client.key \
-    status titik akhir -w tabel
+    endpoint status -w table
   ```
   - `ETCDCTL_API=3`: Memaksa API gRPC v3 (penting pada distro lama yang menggunakan v2 sebagai default).
   - `--endpoints=...`: Daftar URL `etcd` yang menghadap klien yang dipisahkan koma (semua 3 node jadi `endpoint status` menanyakan masing-masing).
@@ -233,8 +233,8 @@ Menguraikan monolit menjadi layanan mikro menggantikan panggilan fungsi dalam pr
     Gunakan `l` untuk pembacaan yang kritis terhadap kebenaran (pemimpin mengonfirmasi kuorum melalui `ReadIndex`). Gunakan `s` saat membaca status node lokal selama pemadaman kuorum untuk forensik, karena mengetahui bahwa data mungkin sudah basi.
 - **F. Semantik Input/Output:** Menerima argumen CLI, `stdin`, dan `ETCDCTL_*` env vars; mengeluarkan `simple`, `table`, atau `json` (kunci/nilai yang dikodekan base64 dalam JSON) ke `stdout`; kesalahan ke `stderr`. Kode keluar: `0` ok, kesalahan API `1`, kesalahan tanda `2`, batas waktu `124`.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi:**
-  ``` pesta
-  dlldctl masukkan /laut/kesehatan "ok" && dlldctl dapatkan /laut/kesehatan --konsistensi=l
+  ```bash
+  etcdctl put /sea/health "ok" && etcdctl get /sea/health --consistency=l
   ```
 - **H. Variasi & Contoh Kontra:**
   - *Variasi:* `etcdctl snapshot save /backup/etcd-$(date +%F).db` (snapshot BoltDB point-in-time yang konsisten).
@@ -250,7 +250,7 @@ Menguraikan monolit menjadi layanan mikro menggantikan panggilan fungsi dalam pr
 - **B. Identitas Perintah:** `/usr/bin/redis-cli` (`redis-tools` di Debian/Ubuntu; `redis` atau `valkey` di RHEL).
 - **C. Tata Bahasa Sintaks:** `redis-cli [options] [cmd [arg [arg ...]]]`
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
+  ```bash
   REDISCLI_AUTH="S3cr3t!" redis-cli -h 10.0.1.20 -p 6379 --tls --cacert /etc/redis/ca.crt --latency -i 1
   ```
   - `REDISCLI_AUTH=...`: Melewati kata sandi melalui variabel lingkungan alih-alih tanda `-a` (hindari kebocoran kredensial di `ps aux`!).
@@ -262,9 +262,9 @@ Menguraikan monolit menjadi layanan mikro menggantikan panggilan fungsi dalam pr
   - **Penyimpanan Tahan Lama (`appendonly yes`, `appendfsync everysec`, `maxmemory-policy noeviction`):** Kehilangan data paling lama 1 detik saat terjadi kerusakan; `noeviction` mengembalikan kesalahan `OOM` alih-alih menjatuhkan kunci secara diam-diam.
 - **F. Semantik Input/Output:** TTY Interaktif, argumen CLI, atau `stdin` (`-x` membaca argumen terakhir dari `stdin`; `--pipe` memuat RESP secara massal). Menghasilkan teks yang didekodekan RESP (`--raw` untuk tanpa tanda kutip, `--csv` untuk CSV).
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi:**
-  ``` pesta
-  replikasi INFO redis-cli
-  redis-cli --bigkeys # SCAN non-pemblokiran untuk menemukan memori yang boros
+  ```bash
+  redis-cli INFO replication
+  redis-cli --bigkeys   # SCAN non-pemblokiran untuk menemukan memori yang boros
   ```
 - **H. Variasi & Contoh Kontra:**
   - *Variasi:* `redis-cli -c -h 10.0.1.20` (`-c` secara otomatis mengikuti pengalihan Cluster `MOVED <slot>`).
@@ -367,9 +367,9 @@ Selalu terapkan secara manual terlebih dahulu untuk memahami jalur, kepemilikan,
 1. **Persiapan Sistem (Ketiga Node: `10.0.1.11`, `10.0.1.12`, `10.0.1.13`):**
    - Pastikan sinkronisasi waktu (`chronyd` aktif) dan buka TCP `2379` (klien) dan `2380` (rekan).
    - Buat pengguna dan direktori sistem khusus yang tidak memiliki hak istimewa:
-     ``` pesta
-     sudo groupadd --sistem dll
-     sudo useradd --system --gid dll --home-dir /var/lib/etcd --shell /usr/sbin/nologin dll
+     ```bash
+     sudo groupadd --system etcd
+     sudo useradd --system --gid etcd --home-dir /var/lib/etcd --shell /usr/sbin/nologin etcd
      sudo mkdir -p /etc/etcd/pki /var/lib/etcd
      sudo chown -R etcd:etcd /var/lib/etcd
      sudo chmod 700 /var/lib/etcd
@@ -384,22 +384,22 @@ Selalu terapkan secara manual terlebih dahulu untuk memahami jalur, kepemilikan,
 
 4. **Unit Sistem (`/etc/systemd/system/etcd.service`):**
    ``` ini
-   [Satuan]
-   Deskripsi=penyimpanan nilai kunci dll
-   Setelah=jaringan-online.target
-   Ingin=jaringan-online.target
+   [Unit]
+   Description=etcd key-value store
+   After=network-online.target
+   Wants=network-online.target
 
-   [Layanan]
-   Pengguna=dll
-   Grup=dll
-   Ketik=beritahu
+   [Service]
+   User=etcd
+   Group=etcd
+   Type=notify
    ExecStart=/usr/local/bin/etcd --config-file=/etc/etcd/etcd.conf.yml
-   Mulai ulang=selalu
-   Mulai ulangSec=5 detik
-   BatasNOFILE=65536
+   Restart=always
+   RestartSec=5s
+   LimitNOFILE=65536
 
-   [Instal]
-   WantedBy=multi-pengguna.target
+   [Install]
+   WantedBy=multi-user.target
    ```
    Mulai secara bersamaan di seluruh node: `sudo systemctl daemon-reload && sudo systemctl enable --now etcd`.
 
@@ -417,25 +417,25 @@ Selalu terapkan secara manual terlebih dahulu untuk memahami jalur, kepemilikan,
 ## 10. Verifikasi
 
 1. **Status Layanan & Soket:**
-   ``` pesta
-   status sistemctl dlld --tidak ada pager
+   ```bash
+   systemctl status etcd --no-pager
    ss -tulpn | grep -E '2379|2380'
    ```
    *Diharapkan:* Soket `active (running)` dan `LISTEN` pada `2379` dan `2380`.
 
 2. **Kuorum Klaster & Kesehatan Rakit:**
-   ``` pesta
-   ETCDCTL_API=3 dlldctl \
-     --titik akhir=https://10.0.1.11:2379,https://10.0.1.12:2379,https://10.0.1.13:2379 \
+   ```bash
+   ETCDCTL_API=3 etcdctl \
+     --endpoints=https://10.0.1.11:2379,https://10.0.1.12:2379,https://10.0.1.13:2379 \
      --cacert=/etc/etcd/pki/ca.crt --cert=/etc/etcd/pki/client.crt --key=/etc/etcd/pki/client.key \
-     status titik akhir -w tabel
+     endpoint status -w table
    ```
    *Diharapkan:* Ketiga titik akhir dapat dijangkau, **tepat satu** `IS LEADER = true`, `RAFT TERM` identik, dan `RAFT INDEX` dalam jarak 0–1 satu sama lain.
 
 3. **Probe Tulis/Baca & Tonton yang Dapat Dilinearisasikan:**
-   ``` pesta
-   dlldctl masukkan /laut/pemeriksaan kesehatan "ok"
-   dlldctl dapatkan /sea/healthcheck --consistency=l
+   ```bash
+   etcdctl put /sea/healthcheck "ok"
+   etcdctl get /sea/healthcheck --consistency=l
    ```
    *Diharapkan:* `OK` di `put`, `/sea/healthcheck\nok` di `get`.
 
@@ -507,7 +507,7 @@ Selalu terapkan secara manual terlebih dahulu untuk memahami jalur, kepemilikan,
 2. **Pengetahuan yang Diperlukan:** Jaringan Linux (`ss`, `ip`, `nft`), `systemd`, dasar-dasar TLS, dasar-dasar Raft.
 3. **Lingkungan yang Diperlukan:** 3 VM atau container Linux (`node1`, `node2`, `node3`) pada subnet pribadi bersama (`10.0.1.0/24`).
 4. **Topologi:**
-   ```teks
+   ```text
    [Klien] ---> (10.0.1.11:2379) node1 [Rakit] <---> node2 (10.0.1.12:2380)
                                     ^ ^
                                     +---> simpul3 <------+
@@ -526,8 +526,8 @@ Selalu terapkan secara manual terlebih dahulu untuk memahami jalur, kepemilikan,
    - Kehilangan 1 pengikut atau pemimpin (dengan 2 node tersisa) memicu pemilihan ulang dalam `election-timeout` (~1 detik); menulis/membaca terus berhasil.
    - Kehilangan 2 node (meninggalkan 1 dari 3) melanggar kuorum mayoritas ($1 < 2$); penulisan dan pembacaan yang dapat dilinearisasikan gagal/waktu habis, sedangkan pembacaan yang dapat diserialkan (`--consistency=s`) masih mengembalikan keadaan lokal.
 9. **Perintah Verifikasi & Hasil yang Diharapkan:**
-   ``` pesta
-   etcdctl --endpoints=10.0.1.11:2379,10.0.1.12:2379,10.0.1.13:2379 status titik akhir -w tabel
+   ```bash
+   etcdctl --endpoints=10.0.1.11:2379,10.0.1.12:2379,10.0.1.13:2379 endpoint status -w table
    # Diharapkan: 3 baris, 1 dengan IS LEADER=true
    ```
 10. **Skenario Kegagalan (Injeksi Kesalahan):**

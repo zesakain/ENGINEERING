@@ -414,28 +414,28 @@ IP.1  = 10.10.1.20
 
 ### Alur Kerja Penerbitan CA & Leaf Dua Tingkat Manual
 1. **Buat CA Root Offline (ECDSA P-384):**
-   ``` pesta
-   (umask 077 && openssl genpkey -algoritma EC -pkeyopt ec_paramgen_curve:P-384 -out rootCA.key)
-   openssl req -x509 -baru -kunci rootCA.key -sha384 -hari 3650 -keluar rootCA.crt \
-     -subj "/O=Akar Lab CA/CN=Akar Lab CA" \
-     -tambahkan "basicConstraints=kritis,CA:TRUE" \
-     -tambahkan "keyUsage=kritis,keyCertSign,cRLSign"
+   ```bash
+   (umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-384 -out rootCA.key)
+   openssl req -x509 -new -key rootCA.key -sha384 -days 3650 -out rootCA.crt \
+     -subj "/O=Lab Root CA/CN=Lab Root CA" \
+     -addext "basicConstraints=critical,CA:TRUE" \
+     -addext "keyUsage=critical,keyCertSign,cRLSign"
    ```
 2. **Buat & Tandatangani CA Menengah (`pathlen:0`):**
-   ``` pesta
-   (umask 077 && openssl genpkey -algoritma EC -pkeyopt ec_paramgen_curve:P-256 -out intCA.key)
+   ```bash
+   (umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out intCA.key)
    openssl req -new -key intCA.key -out intCA.csr -subj "/O=Lab Intermediate CA/CN=Lab Int CA"
    openssl x509 -req -in intCA.csr -CA rootCA.crt -CAkey rootCA.key -CAcreateserial \
-     -keluar intCA.crt -hari 1825 -sha384 \
-     -extfile <(printf "basicConstraints=kritis,CA:TRUE,pathlen:0\nkeyUsage=kritis,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:selalu, penerbit")
+     -out intCA.crt -days 1825 -sha384 \
+     -extfile <(printf "basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always,issuer")
    ```
 3. **Buat Kunci Daun, CSR, dan Tanda Tangan dengan SAN:**
-   ``` pesta
-   (umask 077 && openssl genpkey -algoritma EC -pkeyopt ec_paramgen_curve:P-256 -out app01.key)
-   openssl req -baru -kunci app01.key -out app01.csr -config app01-csr.cnf
-   openssl x509 -req -di app01.csr -CA intCA.crt -CAkey intCA.key -CAcreateserial \
-     -out app01.crt -hari 90 -sha256 -copy_extensions salin semua
-   kucing app01.crt intCA.crt > app01-fullchain.pem
+   ```bash
+   (umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out app01.key)
+   openssl req -new -key app01.key -out app01.csr -config app01-csr.cnf
+   openssl x509 -req -in app01.csr -CA intCA.crt -CAkey intCA.key -CAcreateserial \
+     -out app01.crt -days 90 -sha256 -copy_extensions copyall
+   cat app01.crt intCA.crt > app01-fullchain.pem
    ```
 4. **Instal Root CA ke OS Trust Store:** Salin `rootCA.crt` ke `/usr/local/share/ca-certificates/lab-root.crt` dan jalankan `update-ca-certificates` (Debian), atau `/etc/pki/ca-trust/source/anchors/lab-root.crt` dan `update-ca-trust extract` (RHEL).
 

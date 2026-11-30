@@ -545,14 +545,14 @@ app01   IN A    10.10.2.10
    - RHEL: Tempatkan zona di `/var/named/` dengan `chown root:named` dan `chmod 640`, memastikan konteks SELinux `named_zone_t` (`restorecon -Rv /var/named`). Jika `named` bertindak sebagai file zona penulisan sekunder, verifikasi `setsebool -P named_write_master_zones 1` jika diperlukan atau tempatkan zona sekunder di `/var/named/slaves/` (`named_cache_t`).
 3. **Penulis `named.conf` dan file zona**, memastikan `dnssec-validation auto;` dan ACL `allow-recursion` eksplisit.
 4. **Validasi sebelum memulai:**
-   ``` pesta
-   bernama-checkconf -z
-   bernama-checkzone example.internal /etc/bind/zones/db.example.internal
+   ```bash
+   named-checkconf -z
+   named-checkzone example.internal /etc/bind/zones/db.example.internal
    ```
 5. **Buka firewall:**
-   ``` pesta
-   nft tambahkan aturan filter inet masukan udp dport 53 terima
-   nft tambahkan aturan filter inet masukan tcp dport 53 terima
+   ```bash
+   nft add rule inet filter input udp dport 53 accept
+   nft add rule inet filter input tcp dport 53 accept
    ```
 6. **Aktifkan dan mulai:** `systemctl enable --now named`.
 

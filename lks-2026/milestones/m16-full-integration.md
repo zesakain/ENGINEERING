@@ -1,6 +1,6 @@
 # Milestone 16 — Full End-to-End Integration
 
-> **Scope:** All Nusantara Nodes (`gw`, `ns1`, `proxy`, `web-dmz`, `ldap`, `web-int`, `mail`, `ca/mgmt`, `client`)  
+> **Scope:** All Nusantara Nodes (`fw`, `int-mail`, `web-lb`, `web-01`, `web-02`, `client`)  
 > **Primary OS:** Debian 12 (Bookworm)  
 > **Bridge Mapping:** `vmbr1=MGMT`, `vmbr2=WAN`, `vmbr3=INT`, `vmbr4=DMZ`  
 > **Verification Coverage:** All 25 End-to-End Integration Points  
@@ -20,14 +20,14 @@ By completing this milestone, you will validate the entire LKS 2026 Nusantara en
 ## B. Prerequisites
 
 All component milestones **M00 through M15** must be completed:
-- **M00–M02:** Base Debian 12 nodes, static addressing across `vmbr1=MGMT`, `vmbr2=WAN`, `vmbr3=INT`, `vmbr4=DMZ`, `gw.nusantara.id` `nftables` & IPv4 forwarding.
-- **M03:** `ns1.nusantara.id` BIND9 authoritative forward & reverse zones.
-- **M04:** `ca.int.nusantara.id` Internal PKI & signed certificates.
-- **M05–M06:** `ldap.int.nusantara.id` OpenLDAP directory, `boaz` user, and POSIX/group entries.
-- **M07–M08:** `proxy.nusantara.id` HAProxy TLS termination & `web-dmz` / `web-int` Nginx backends.
-- **M09–M10:** `gw.nusantara.id` OpenVPN server with LDAP auth & pushed routes/DNS.
-- **M11–M12:** `mail.int.nusantara.id` Postfix (`587`), Dovecot (`993`), Roundcube webmail.
-- **M13–M14:** Ansible control plane on `172.20.0.14` (`vmbr1=MGMT`) managing users & Nginx idempotently + MGMT TCP `9000`.
+- **M00–M02:** Base Debian 12 nodes, static addressing across `vmbr1=MGMT`, `vmbr2=WAN`, `vmbr3=INT`, `vmbr4=DMZ`, `fw.nusantara.id` `nftables` & IPv4 forwarding.
+- **M03:** `int-mail.nusantara.id` BIND9 authoritative forward & reverse zones.
+- **M04:** `int-mail.nusantara.id` Internal PKI (`/opt/grading/ca/ca.pem`) & signed certificates.
+- **M05–M06:** `int-mail.nusantara.id` OpenLDAP directory, `boaz` user, and POSIX/group entries.
+- **M07–M08:** `web-lb.nusantara.id` HAProxy TLS termination & `web-01` / `web-02` Nginx backends.
+- **M09–M10:** `fw.nusantara.id` OpenVPN server with LDAP auth & pushed routes/DNS.
+- **M11–M12:** `int-mail.nusantara.id` Postfix (`587`), Dovecot (`993`), Roundcube webmail.
+- **M13–M14:** Ansible control plane on `web-02.nusantara.id` (`172.20.0.15`, `vmbr1=MGMT`) managing users & Nginx idempotently + MGMT TCP `9000`.
 - **M15:** `client.nusantara.id` (`boaz`, `ca.pem` trusted, OpenVPN connected).
 
 ---
@@ -44,15 +44,15 @@ Full end-to-end integration testing replaces assumptions ("the service is runnin
 
 ### 1. Defense-in-Depth Plane Separation
 The Nusantara architecture enforces strict separation across five network planes mapped to Proxmox bridges:
-- **WAN (`vmbr2=WAN`, `200.200.200.0/24`):** Untrusted external network; only `gw.nusantara.id` (`200.200.200.1`) is exposed, permitting DNAT to DMZ HTTP/HTTPS (`80`/`443`) and OpenVPN (`1194/udp`).
-- **DMZ (`vmbr4=DMZ`, `10.10.10.0/24`):** Semi-trusted perimeter hosting `ns1` (`10.10.10.10`), `proxy` (`10.10.10.20`), and `web-dmz` (`10.10.10.30`–`31`).
-- **INT (`vmbr3=INT`, `10.20.20.0/24`):** Trusted core hosting `ldap` (`10.20.20.10`), `web-int` (`10.20.20.20`), and `mail` (`10.20.20.30`). Unreachable directly from `vmbr2=WAN`.
-- **VPN (`tun0`, `10.8.0.0/24`):** Authenticated road-warrior tunnel on `gw.nusantara.id` granting controlled access to DMZ and INT.
+- **WAN (`vmbr2=WAN`, `200.200.200.0/24`):** Untrusted external network; only `fw.nusantara.id` (`200.200.200.254`) is exposed, permitting DNAT to DMZ HTTP/HTTPS (`80`/`443`) and OpenVPN (`1194/udp`).
+- **DMZ (`vmbr4=DMZ`, `10.0.2.0/24`):** Semi-trusted perimeter hosting `web-lb` (`10.0.2.10`), `web-01` (`10.0.2.11`), and `web-02` (`10.0.2.12`).
+- **INT (`vmbr3=INT`, `10.0.1.0/24`):** Trusted core hosting `int-mail` (`10.0.1.10`, BIND9, OpenLDAP, CA, Postfix/Dovecot/Roundcube). Unreachable directly from `vmbr2=WAN`.
+- **VPN (`tun0`, `10.0.10.0/24`):** Authenticated road-warrior tunnel on `fw.nusantara.id` granting controlled access to DMZ and INT.
 - **MGMT (`vmbr1=MGMT`, `172.20.0.0/24`):** Out-of-band administration plane for SSH, Ansible, CA distribution, and monitoring/TCP `9000`.
 
 ### 2. Dependency Chains & Blast Radius
 Every user-facing workflow is a Directed Acyclic Graph (DAG) of dependencies:
-- **Webmail (`int-mail.nusantara.id`):** `OpenVPN (UDP 1194 + LDAP)` -> `BIND9 (10.10.10.10)` -> `CA Trust (ca.pem)` -> `HAProxy (443)` -> `Roundcube (Nginx/PHP)` -> `Dovecot (IMAPS 993)` + `Postfix (587)` -> `OpenLDAP (389/636)`.
+- **Webmail (`int-mail.nusantara.id`):** `OpenVPN (UDP 1194 + LDAP)` -> `BIND9 (10.0.1.10)` -> `CA Trust (ca.pem)` -> `HAProxy (443)` -> `Roundcube (Nginx/PHP)` -> `Dovecot (IMAPS 993)` + `Postfix (587)` -> `OpenLDAP (389/636)`.
 
 ---
 
@@ -63,37 +63,37 @@ Every user-facing workflow is a Directed Acyclic Graph (DAG) of dependencies:
 ```mermaid
 flowchart TB
     subgraph ClientPlane["vmbr2=WAN / Client Plane (200.200.200.0/24)"]
-        CLIENT["client.nusantara.id<br/>200.200.200.100<br/>ca.pem trusted | tun0: 10.8.0.x"]
+        CLIENT["client.nusantara.id<br/>200.200.200.25400<br/>ca.pem trusted | tun0: 10.0.10.x"]
     end
 
-    subgraph Perimeter["Gateway & Firewall (gw.nusantara.id)"]
+    subgraph Perimeter["Gateway & Firewall (fw.nusantara.id)"]
         NFT["nftables<br/>prerouting DNAT | forward | postrouting MASQ"]
-        OVPN["OpenVPN Server<br/>UDP 1194 | tun0: 10.8.0.1"]
+        OVPN["OpenVPN Server<br/>UDP 1194 | tun0: 10.0.10.1"]
     end
 
-    subgraph DMZ["vmbr4=DMZ (10.10.10.0/24)"]
-        DNS["ns1.nusantara.id (BIND9)<br/>10.10.10.10:53<br/>Forward & Reverse Zones"]
-        HAPROXY["proxy.nusantara.id (HAProxy)<br/>10.10.10.20:80/443<br/>TLS Termination & LB"]
-        WEBDMZ1["web-dmz-1 (Nginx)<br/>10.10.10.30:80"]
-        WEBDMZ2["web-dmz-2 (Nginx)<br/>10.10.10.31:80"]
+    subgraph DMZ["vmbr4=DMZ (10.0.2.0/24)"]
+        DNS["int-mail.nusantara.id (BIND9)<br/>10.0.1.10:53<br/>Forward & Reverse Zones"]
+        HAPROXY["web-lb.nusantara.id (HAProxy)<br/>10.0.2.10:80/443<br/>TLS Termination & LB"]
+        WEBDMZ1["web-01 (Nginx)<br/>10.0.2.11:80"]
+        WEBDMZ2["web-02 (Nginx)<br/>10.0.2.12:80"]
     end
 
-    subgraph INT["vmbr3=INT (10.20.20.0/24)"]
-        LDAP["ldap.int.nusantara.id (OpenLDAP)<br/>10.20.20.10:389/636<br/>dc=nusantara,dc=id"]
-        WEBINT["web-int.int.nusantara.id (Nginx)<br/>10.20.20.20:80"]
-        MAIL["mail.int.nusantara.id<br/>10.20.20.30<br/>Postfix 587 | Dovecot 993 | Roundcube"]
+    subgraph INT["vmbr3=INT (10.0.1.0/24)"]
+        LDAP["int-mail.nusantara.id (OpenLDAP)<br/>10.0.1.10:389/636<br/>dc=nusantara,dc=id"]
+        WEBINT["web-lb.nusantara.id (Nginx)<br/>10.0.2.10:80"]
+        MAIL["int-mail.nusantara.id<br/>10.0.1.10<br/>Postfix 587 | Dovecot 993 | Roundcube"]
     end
 
     subgraph MGMT["vmbr1=MGMT (172.20.0.0/24)"]
-        CA["ca.int.nusantara.id<br/>Internal Root CA"]
-        ANSIBLE["mgmt.nusantara.id<br/>Ansible Control + TCP 9000"]
+        CA["int-mail.nusantara.id<br/>Internal Root CA"]
+        ANSIBLE["web-02.nusantara.id<br/>Ansible Control + TCP 9000"]
     end
 
     CLIENT -- "WAN HTTPS 80/443" --> NFT
     CLIENT -- "VPN UDP 1194" --> OVPN
     NFT -- "DNAT 80/443" --> HAPROXY
     OVPN -- "Auth User" --> LDAP
-    OVPN -- "Push DNS 10.10.10.10 + Routes" --> CLIENT
+    OVPN -- "Push DNS 10.0.1.10 + Routes" --> CLIENT
     CLIENT -- "DNS Queries (tun0)" --> DNS
 
     HAPROXY -- "HTTP 80 LB + Health Check" --> WEBDMZ1
@@ -125,49 +125,49 @@ Execute these 25 checks sequentially from `client.nusantara.id` (with OpenVPN ac
 
 1. **Check 1 — DNS Authoritative Response:**
    ```bash
-   dig @10.10.10.10 nusantara.id SOA +norecurse +noall +answer +authority
-   dig @10.10.10.10 int.nusantara.id NS +norecurse
+   dig @10.0.1.10 nusantara.id SOA +norecurse +noall +answer +authority
+   dig @10.0.1.10 int.nusantara.id NS +norecurse
    ```
-   - *Pass:* `aa` (Authoritative Answer) flag set, `NOERROR`, SOA MNAME `ns1.nusantara.id.`.
+   - *Pass:* `aa` (Authoritative Answer) flag set, `NOERROR`, SOA MNAME `int-mail.nusantara.id.`.
    - *Diagnostic Reasoning & Trade-offs:* `+norecurse` forces BIND9 to answer strictly from local authoritative zone memory rather than forwarding/recursing. If `aa` is missing, `ns1` is acting as a caching forwarder or failed to load the zone. Using `+norecurse` avoids false positives from stale cache entries.
 
 2. **Check 2 — DNS Forward Resolution:**
    ```bash
-   for h in www.nusantara.id www.int.nusantara.id int-mail.nusantara.id ldap.int.nusantara.id; do
-     echo -n "$h -> "; dig @10.10.10.10 +short "$h"
+   for h in www.nusantara.id www.int.nusantara.id int-mail.nusantara.id int-mail.nusantara.id; do
+     echo -n "$h -> "; dig @10.0.1.10 +short "$h"
    done
    ```
    - *Pass:* Each FQDN resolves to its expected `vmbr4=DMZ` / `vmbr3=INT` IP without `NXDOMAIN` or `SERVFAIL`.
-   - *Diagnostic Reasoning & Trade-offs:* Querying `@10.10.10.10` explicitly isolates BIND9 correctness from `/etc/resolv.conf` hook behavior (tested separately in Check 18). If `@10.10.10.10` succeeds while bare `dig` fails, the fault is in OpenVPN's `update-resolv-conf` hook, not BIND9.
+   - *Diagnostic Reasoning & Trade-offs:* Querying `@10.0.1.10` explicitly isolates BIND9 correctness from `/etc/resolv.conf` hook behavior (tested separately in Check 18). If `@10.0.1.10` succeeds while bare `dig` fails, the fault is in OpenVPN's `update-resolv-conf` hook, not BIND9.
 
 3. **Check 3 — DNS Reverse PTR Resolution:**
    ```bash
-   dig @10.10.10.10 -x 10.10.10.10 +short
-   dig @10.10.10.10 -x 10.20.20.10 +short
-   dig @10.10.10.10 -x 10.20.20.30 +short
+   dig @10.0.1.10 -x 10.0.1.10 +short
+   dig @10.0.1.10 -x 10.0.1.10 +short
+   dig @10.0.1.10 -x 10.0.1.10 +short
    ```
-   - *Pass:* Returns canonical FQDNs (`ns1.nusantara.id.`, `ldap.int.nusantara.id.`, `mail.int.nusantara.id.`).
-   - *Diagnostic Reasoning & Trade-offs:* Postfix, OpenSSH, and SASL/Kerberos rely on PTR records for peer identity validation and anti-spam checks. A common failure is omitting the trailing dot `.` in `db.10.20.20`, causing BIND9 to append `.20.20.10.in-addr.arpa`.
+   - *Pass:* Returns canonical FQDNs (`int-mail.nusantara.id.`, `int-mail.nusantara.id.`, `int-mail.nusantara.id.`).
+   - *Diagnostic Reasoning & Trade-offs:* Postfix, OpenSSH, and SASL/Kerberos rely on PTR records for peer identity validation and anti-spam checks. A common failure is omitting the trailing dot `.` in `db.10.0.1`, causing BIND9 to append `.1.0.10.in-addr.arpa`.
 
 ### Group 2: OpenLDAP Directory (Checks 4–6)
 
 4. **Check 4 — LDAP Bind (TLS/StartTLS):**
    ```bash
-   ldapwhoami -H ldaps://ldap.int.nusantara.id -D "uid=boaz,ou=People,dc=nusantara,dc=id" -w 'Skill39!'
+   ldapwhoami -H ldaps://int-mail.nusantara.id -D "uid=boaz,ou=People,dc=nusantara,dc=id" -w 'Skill39!'
    ```
    - *Pass:* `dn:uid=boaz,ou=People,dc=nusantara,dc=id`.
-   - *Diagnostic Reasoning & Trade-offs:* Using `ldaps://` (port `636`) proves simultaneously that DNS resolves `ldap.int.nusantara.id`, `gw` forwards `tun0 -> vmbr3=INT`, `slapd` has `ldaps:///` enabled, `slapd` can read its TLS key, and `boaz`'s `userPassword` hash matches `Skill39!`. Testing with `-x` anonymous search alone would miss broken password hashes and ACLs.
+   - *Diagnostic Reasoning & Trade-offs:* Using `ldaps://` (port `636`) proves simultaneously that DNS resolves `int-mail.nusantara.id`, `gw` forwards `tun0 -> vmbr3=INT`, `slapd` has `ldaps:///` enabled, `slapd` can read its TLS key, and `boaz`'s `userPassword` hash matches `Skill39!`. Testing with `-x` anonymous search alone would miss broken password hashes and ACLs.
 
 5. **Check 5 — LDAP Search:**
    ```bash
-   ldapsearch -x -H ldaps://ldap.int.nusantara.id -b "dc=nusantara,dc=id" "(uid=boaz)" cn mail uidNumber
+   ldapsearch -x -H ldaps://int-mail.nusantara.id -b "dc=nusantara,dc=id" "(uid=boaz)" cn mail uidNumber
    ```
    - *Pass:* Returns `boaz` entry with `mail: boaz@nusantara.id` and `result: 0 Success`.
    - *Diagnostic Reasoning & Trade-offs:* Verifies the directory schema attributes (`mail`, `uidNumber`) consumed by Dovecot (`user_attrs`), Postfix (`virtual_mailbox_maps`), and NSS/PAM.
 
 6. **Check 6 — LDAP Group Membership:**
    ```bash
-   ldapsearch -x -H ldaps://ldap.int.nusantara.id -b "ou=Groups,dc=nusantara,dc=id" "(memberUid=boaz)" cn
+   ldapsearch -x -H ldaps://int-mail.nusantara.id -b "ou=Groups,dc=nusantara,dc=id" "(memberUid=boaz)" cn
    ```
    - *Pass:* Returns expected group(s) (e.g., `cn: sysadmin` or `cn: vpnusers`).
    - *Diagnostic Reasoning & Trade-offs:* Confirms `posixGroup` (`memberUid`) vs. `groupOfNames` (`member`) schema alignment. A mismatch here silently breaks group-gated VPN/SSH access even when Check 4 succeeds.
@@ -183,8 +183,8 @@ Execute these 25 checks sequentially from `client.nusantara.id` (with OpenVPN ac
 
 8. **Check 8 — TLS Certificate SAN & Validity:**
    ```bash
-   echo | openssl s_client -connect www.int.nusantara.id:443 -servername www.int.nusantara.id 2>/dev/null \
-     | openssl x509 -noout -subject -dates -ext subjectAltName
+   echo | openssl s_client -connect www.int.nusantara.id:443 -servername www.int.nusantara.id 2>/dev/null | \
+     openssl x509 -noout -subject -dates -ext subjectAltName
    ```
    - *Pass:* `Verify return code: 0 (ok)`, valid `notBefore`/`notAfter`, SAN includes `DNS:www.int.nusantara.id`.
    - *Diagnostic Reasoning & Trade-offs:* `-servername` sends TLS SNI so HAProxy selects the matching certificate. Modern clients (RFC 6125) ignore `CN` and validate `subjectAltName`; inspecting SAN directly catches wildcard/missing-SAN errors before browsers reject them.
@@ -209,19 +209,19 @@ Execute these 25 checks sequentially from `client.nusantara.id` (with OpenVPN ac
     ```bash
     for i in 1 2 3 4; do curl -fsS https://www.nusantara.id | grep -i "server"; done
     ```
-    - *Pass:* Responses alternate between `web-dmz-1` and `web-dmz-2` (or HAProxy stats/headers confirm active backends).
-    - *Diagnostic Reasoning & Trade-offs:* A single `curl` cannot detect a dead or drained secondary backend (`web-dmz-2`). Four sequential requests exercise round-robin distribution across `10.10.10.30` and `10.10.10.31`.
+    - *Pass:* Responses alternate between `web-01` and `web-02` (or HAProxy stats/headers confirm active backends).
+    - *Diagnostic Reasoning & Trade-offs:* A single `curl` cannot detect a dead or drained secondary backend (`web-02`). Four sequential requests exercise round-robin distribution across `10.0.2.11` and `10.0.2.12`.
 
 12. **Check 12 — HAProxy Backend Failover:**
     ```bash
-    # On web-dmz-1:
+    # On web-01:
     sudo systemctl stop nginx
     # On client:
     for i in 1 2 3 4; do curl -fsS -o /dev/null -w "%{http_code}\n" https://www.nusantara.id; done
-    # Restore web-dmz-1:
+    # Restore web-01:
     sudo systemctl start nginx
     ```
-    - *Pass:* All 4 requests return `200` (zero `502`/`503` after health check marks `web-dmz-1` `DOWN`).
+    - *Pass:* All 4 requests return `200` (zero `502`/`503` after health check marks `web-01` `DOWN`).
     - *Diagnostic Reasoning & Trade-offs:* Proves `option httpchk` + `inter`/`fall` timers actively remove failed backends. Trade-off: stopping `nginx` briefly tests real L7 health checking, whereas `systemctl status haproxy` only proves HAProxy's master process is alive.
 
 ### Group 5: `nftables` Firewall & NAT (Checks 13–15)
@@ -229,28 +229,28 @@ Execute these 25 checks sequentially from `client.nusantara.id` (with OpenVPN ac
 13. **Check 13 — `nftables` Forward Chain & Zone Isolation:**
     ```bash
     # From WAN (with VPN disconnected on client):
-    nc -zv -w 2 10.20.20.10 389   # Must time out / be dropped
-    # On gw.nusantara.id:
+    nc -zv -w 2 10.0.1.10 389   # Must time out / be dropped
+    # On fw.nusantara.id:
     sudo nft list chain inet filter forward
     ```
     - *Pass:* `vmbr2=WAN` -> `vmbr3=INT` direct traffic is dropped; `tun0` -> `vmbr3=INT` and `vmbr2=WAN` -> `vmbr4=DMZ` (`80`/`443`) are accepted.
-    - *Diagnostic Reasoning & Trade-offs:* Positive tests alone cannot prove security; negative testing from `vmbr2=WAN` with VPN disconnected proves `policy drop` is enforced and `10.20.20.0/24` is not leaked. `-w 2` bounds the timeout so scripts don't hang on silent `drop`.
+    - *Diagnostic Reasoning & Trade-offs:* Positive tests alone cannot prove security; negative testing from `vmbr2=WAN` with VPN disconnected proves `policy drop` is enforced and `10.0.1.0/24` is not leaked. `-w 2` bounds the timeout so scripts don't hang on silent `drop`.
 
 14. **Check 14 — `nftables` Masquerade (SNAT):**
     ```bash
     sudo nft list chain ip nat postrouting
     ```
     - *Pass:* `masquerade` rule present on WAN `oifname`, allowing outbound replies/NAT.
-    - *Diagnostic Reasoning & Trade-offs:* Without `masquerade` on `vmbr2=WAN`, RFC 1918 source IPs (`10.10.10.x`, `10.20.20.x`) leak onto `200.200.200.0/24` and return packets are unroutable.
+    - *Diagnostic Reasoning & Trade-offs:* Without `masquerade` on `vmbr2=WAN`, RFC 1918 source IPs (`10.0.1.x`, `10.0.2.x`) leak onto `200.200.200.0/24` and return packets are unroutable.
 
 15. **Check 15 — `nftables` DNAT (Port Forwarding):**
     ```bash
     sudo nft list chain ip nat prerouting
     # From client with VPN disconnected:
-    curl -fsS -I --resolve www.nusantara.id:443:200.200.200.1 https://www.nusantara.id
+    curl -fsS -I --resolve www.nusantara.id:443:200.200.200.254 https://www.nusantara.id
     ```
-    - *Pass:* `prerouting` DNATs `200.200.200.1:80/443` to `10.10.10.20:80/443`.
-    - *Diagnostic Reasoning & Trade-offs:* Testing with VPN disconnected and `--resolve ...:200.200.200.1` proves external WAN users reach `proxy.nusantara.id` (`vmbr4=DMZ`) via DNAT without needing OpenVPN.
+    - *Pass:* `prerouting` DNATs `200.200.200.254:80/443` to `10.0.2.10:80/443`.
+    - *Diagnostic Reasoning & Trade-offs:* Testing with VPN disconnected and `--resolve ...:200.200.200.254` proves external WAN users reach `web-lb.nusantara.id` (`vmbr4=DMZ`) via DNAT without needing OpenVPN.
 
 ### Group 6: OpenVPN Tunnel & Routing (Checks 16–18)
 
@@ -258,30 +258,30 @@ Execute these 25 checks sequentially from `client.nusantara.id` (with OpenVPN ac
     ```bash
     ip -4 addr show tun0
     ```
-    - *Pass:* `tun0` UP with `10.8.0.x` address.
-    - *Diagnostic Reasoning & Trade-offs:* Confirms kernel `/dev/net/tun` allocation and `ifconfig` push from `gw.nusantara.id`.
+    - *Pass:* `tun0` UP with `10.0.10.x` address.
+    - *Diagnostic Reasoning & Trade-offs:* Confirms kernel `/dev/net/tun` allocation and `ifconfig` push from `fw.nusantara.id`.
 
 17. **Check 17 — OpenVPN LDAP Authentication:**
     ```bash
     sudo journalctl -u openvpn-server@server -n 30 --no-pager | grep -i boaz
     ```
     - *Pass:* Logs show `boaz` authenticated successfully via LDAP/PAM plugin.
-    - *Diagnostic Reasoning & Trade-offs:* Proves the tunnel authenticated against OpenLDAP (`10.20.20.10`) rather than falling back to a static local `/etc/passwd` user.
+    - *Diagnostic Reasoning & Trade-offs:* Proves the tunnel authenticated against OpenLDAP (`10.0.1.10`) rather than falling back to a static local `/etc/passwd` user.
 
 18. **Check 18 — OpenVPN Routing & Post-VPN DNS:**
     ```bash
     ip route | grep tun0
     dig +short www.int.nusantara.id
     ```
-    - *Pass:* `10.10.10.0/24` and `10.20.20.0/24` via `tun0`; bare `dig` uses `10.10.10.10` and resolves internal names.
-    - *Diagnostic Reasoning & Trade-offs:* Unlike Check 2 (`@10.10.10.10`), bare `dig` tests the OS resolver (`/etc/resolv.conf` or `systemd-resolved`), proving OpenVPN's `up` hook succeeded.
+    - *Pass:* `10.0.2.0/24` and `10.0.1.0/24` via `tun0`; bare `dig` uses `10.0.1.10` and resolves internal names.
+    - *Diagnostic Reasoning & Trade-offs:* Unlike Check 2 (`@10.0.1.10`), bare `dig` tests the OS resolver (`/etc/resolv.conf` or `systemd-resolved`), proving OpenVPN's `up` hook succeeded.
 
 ### Group 7: Mail Stack — Postfix, Dovecot, Roundcube (Checks 19–22)
 
 19. **Check 19 — SMTP Submission (Port 587 + STARTTLS + Auth):**
     ```bash
     swaks --to boaz@nusantara.id --from boaz@nusantara.id \
-      --server mail.int.nusantara.id:587 -tls \
+      --server int-mail.nusantara.id:587 -tls \
       --auth PLAIN --auth-user boaz --auth-password 'Skill39!' \
       --body "LKS2026 Integration Test"
     ```
@@ -290,7 +290,7 @@ Execute these 25 checks sequentially from `client.nusantara.id` (with OpenVPN ac
 
 20. **Check 20 — Postfix Queue & Mailbox Delivery:**
     ```bash
-    # On mail.int.nusantara.id:
+    # On int-mail.nusantara.id:
     mailq
     ls -la /var/mail/vhosts/nusantara.id/boaz/Maildir/new/
     ```
@@ -299,7 +299,7 @@ Execute these 25 checks sequentially from `client.nusantara.id` (with OpenVPN ac
 
 21. **Check 21 — IMAPS (Port 993) via Dovecot:**
     ```bash
-    openssl s_client -connect mail.int.nusantara.id:993 -quiet <<'EOF'
+    openssl s_client -connect int-mail.nusantara.id:993 -quiet <<'EOF'
     a1 LOGIN boaz Skill39!
     a2 LIST "" "*"
     a3 LOGOUT
@@ -319,7 +319,7 @@ Execute these 25 checks sequentially from `client.nusantara.id` (with OpenVPN ac
 
 23. **Check 23 — Ansible Idempotency & User Provisioning:**
     ```bash
-    # On mgmt.nusantara.id (vmbr1=MGMT):
+    # On web-02.nusantara.id (vmbr1=MGMT):
     ansible-playbook -i inventory/hosts.ini site.yml --tags users
     ```
     - *Pass:* Second run reports `changed=0`, `failed=0`.
@@ -336,9 +336,9 @@ Execute these 25 checks sequentially from `client.nusantara.id` (with OpenVPN ac
 25. **Check 25 — Management Plane TCP 9000 Reachability:**
     ```bash
     # From MGMT network (vmbr1=MGMT, 172.20.0.16):
-    nc -zv -w 2 172.20.0.14 9000
+    nc -zv -w 2 172.20.0.15 9000
     # From WAN (vmbr2=WAN, must be blocked):
-    nc -zv -w 2 200.200.200.1 9000
+    nc -zv -w 2 200.200.200.254 9000
     ```
     - *Pass:* Succeeds on `172.20.0.0/24` (`vmbr1=MGMT`); blocked/refused from `vmbr2=WAN` / `vmbr4=DMZ`.
     - *Diagnostic Reasoning & Trade-offs:* Proves out-of-band management services remain reachable on `vmbr1=MGMT` while remaining invisible to untrusted `vmbr2=WAN`.
@@ -364,13 +364,13 @@ dig [@server] [name] [type] [+queryopt...]
 
 #### D. Token-by-Token Explanation
 ```bash
-dig @10.10.10.10 nusantara.id SOA +norecurse +noall +answer +authority
+dig @10.0.1.10 nusantara.id SOA +norecurse +noall +answer +authority
 ```
 
 | Token | Role | Explanation |
 | :--- | :--- | :--- |
 | `dig` | DNS client | Sends raw UDP/TCP port `53` DNS queries and prints decoded resource records |
-| `@10.10.10.10` | Target server | Bypasses `/etc/resolv.conf` and queries `ns1.nusantara.id` directly |
+| `@10.0.1.10` | Target server | Bypasses `/etc/resolv.conf` and queries `int-mail.nusantara.id` directly |
 | `nusantara.id` | QNAME | Domain name to query |
 | `SOA` | QTYPE | Requests Start of Authority record (MNAME, RNAME, Serial, Timers) |
 | `+norecurse` | Header flag | Clears `RD` (Recursion Desired) bit; tests authoritative local zone data only |
@@ -379,7 +379,7 @@ dig @10.10.10.10 nusantara.id SOA +norecurse +noall +answer +authority
 | `+authority` | Output filter | Re-enables the `AUTHORITY` section (useful for `NXDOMAIN` SOA inspection) |
 
 #### E. Engineering Decision Analysis
-- **`dig @10.10.10.10` vs. `nslookup` / `getent hosts`:** `getent hosts` reads `/etc/hosts` first and masks broken DNS; `nslookup` lacks granular `+norecurse` and section-filtering flags. `dig` is the industry standard for DNS protocol proof.
+- **`dig @10.0.1.10` vs. `nslookup` / `getent hosts`:** `getent hosts` reads `/etc/hosts` first and masks broken DNS; `nslookup` lacks granular `+norecurse` and section-filtering flags. `dig` is the industry standard for DNS protocol proof.
 - **`+short` vs. full output:** `+short` is ideal for `for`-loop scripts, but hides the `status: NXDOMAIN` vs. `SERVFAIL` header and `aa` flag. Use full output (or `+comments`) when diagnosing failures.
 
 #### F. I/O Semantics
@@ -390,13 +390,13 @@ dig @10.10.10.10 nusantara.id SOA +norecurse +noall +answer +authority
 
 #### G. Reproducible Execution & Observation
 ```bash
-$ dig @10.10.10.10 nusantara.id SOA +norecurse +noall +answer
-nusantara.id.           86400   IN      SOA     ns1.nusantara.id. admin.nusantara.id. 2026112901 3600 600 604800 300
+$ dig @10.0.1.10 nusantara.id SOA +norecurse +noall +answer
+nusantara.id.           86400   IN      SOA     int-mail.nusantara.id. admin.nusantara.id. 2026112901 3600 600 604800 300
 ```
 
 #### H. Variations & Counterexamples
-- **Valid (Reverse PTR):** `dig @10.10.10.10 -x 10.20.20.30 +short` (automatically converts IP to `30.20.20.10.in-addr.arpa`).
-- **Counterexample (Assuming `exit 0` means record exists):** `dig @10.10.10.10 nonexistent.nusantara.id` exits `0` even on `NXDOMAIN`! Integration scripts must check `[ -n "$(dig +short ...)" ]` or `grep -q "status: NOERROR"`.
+- **Valid (Reverse PTR):** `dig @10.0.1.10 -x 10.0.1.10 +short` (automatically converts IP to `30.1.0.10.in-addr.arpa`).
+- **Counterexample (Assuming `exit 0` means record exists):** `dig @10.0.1.10 nonexistent.nusantara.id` exits `0` even on `NXDOMAIN`! Integration scripts must check `[ -n "$(dig +short ...)" ]` or `grep -q "status: NOERROR"`.
 
 #### I. Verification & Troubleshooting
 - `connection timed out; no servers could be reached` -> `tun0` down, `nftables` blocking UDP/TCP `53`, or `named` stopped.
@@ -426,7 +426,7 @@ swaks --to <addr> --from <addr> --server <host[:port]> [-tls|-tlsc] [--auth <mec
 #### D. Token-by-Token Explanation
 ```bash
 swaks --to boaz@nusantara.id --from boaz@nusantara.id \
-  --server mail.int.nusantara.id:587 -tls \
+  --server int-mail.nusantara.id:587 -tls \
   --auth PLAIN --auth-user boaz --auth-password 'Skill39!' \
   --body "LKS2026 Integration Test"
 ```
@@ -453,11 +453,11 @@ swaks --to boaz@nusantara.id --from boaz@nusantara.id \
 
 #### G. Reproducible Execution & Observation
 ```text
-=== Trying mail.int.nusantara.id:587...
-=== Connected to mail.int.nusantara.id.
-<-  220 mail.int.nusantara.id ESMTP Postfix (Debian/GNU)
+=== Trying int-mail.nusantara.id:587...
+=== Connected to int-mail.nusantara.id.
+<-  220 int-mail.nusantara.id ESMTP Postfix (Debian/GNU)
  -> EHLO client.nusantara.id
-<-  250-mail.int.nusantara.id
+<-  250-int-mail.nusantara.id
 <-  250-STARTTLS
  -> STARTTLS
 <-  220 2.0.0 Ready to start TLS
@@ -469,7 +469,7 @@ swaks --to boaz@nusantara.id --from boaz@nusantara.id \
 ```
 
 #### H. Variations & Counterexamples
-- **Valid (Skip Data/Quit after Auth):** `swaks --server mail.int.nusantara.id:587 -tls --auth PLAIN --auth-user boaz --auth-password 'Skill39!' --quit-after AUTH` (tests auth without sending mail).
+- **Valid (Skip Data/Quit after Auth):** `swaks --server int-mail.nusantara.id:587 -tls --auth PLAIN --auth-user boaz --auth-password 'Skill39!' --quit-after AUTH` (tests auth without sending mail).
 - **Counterexample (Unquoted `!` in Bash):** `--auth-password Skill39!` triggers bash event-not-found or substitutes the previous command.
 
 #### I. Verification & Troubleshooting
@@ -505,7 +505,7 @@ check() {
   fi
 }
 
-check "DNS SOA"   bash -c 'dig @10.10.10.10 nusantara.id SOA +norecurse +comments | grep -q "flags:.*aa"'
+check "DNS SOA"   bash -c 'dig @10.0.1.10 nusantara.id SOA +norecurse +comments | grep -q "flags:.*aa"'
 check "HTTPS DMZ" curl -fsS -I https://www.nusantara.id
 check "HTTPS INT" curl -fsS -I https://www.int.nusantara.id
 check "Mail Web"  curl -fsS -I https://int-mail.nusantara.id/
@@ -527,10 +527,10 @@ printf '\nSummary: %d passed, %d failed\n' "$PASS" "$FAIL"
 
 ### 2. Stack-Wide Configuration Validation Contracts
 Before reloading any service during integration:
-- **`/etc/nftables.conf` (`gw.nusantara.id`):** `sudo nft -c -f /etc/nftables.conf` (validates `inet filter` and `ip nat` syntax without mutating kernel tables).
-- **`/etc/haproxy/haproxy.cfg` (`proxy.nusantara.id`):** `sudo haproxy -c -f /etc/haproxy/haproxy.cfg` (validates `frontend`/`backend` ACLs and TLS PEM paths).
-- **`/etc/bind/named.conf.local` (`ns1.nusantara.id`):** `sudo named-checkconf -z` (parses `named.conf` *and* loads every declared zone file).
-- **`/etc/postfix/main.cf` & `/etc/dovecot/conf.d/` (`mail.int.nusantara.id`):** `sudo postconf -n` and `sudo doveconf -n` (prints active non-default parameters and flags syntax errors).
+- **`/etc/nftables.conf` (`fw.nusantara.id`):** `sudo nft -c -f /etc/nftables.conf` (validates `inet filter` and `ip nat` syntax without mutating kernel tables).
+- **`/etc/haproxy/haproxy.cfg` (`web-lb.nusantara.id`):** `sudo haproxy -c -f /etc/haproxy/haproxy.cfg` (validates `frontend`/`backend` ACLs and TLS PEM paths).
+- **`/etc/bind/named.conf.local` (`int-mail.nusantara.id`):** `sudo named-checkconf -z` (parses `named.conf` *and* loads every declared zone file).
+- **`/etc/postfix/main.cf` & `/etc/dovecot/conf.d/` (`int-mail.nusantara.id`):** `sudo postconf -n` and `sudo doveconf -n` (prints active non-default parameters and flags syntax errors).
 
 ---
 
@@ -542,15 +542,15 @@ All 25 checks from Section F form the master Integration Verification Matrix. Ev
 
 ## J. Common Failure Modes
 
-1. **Hairpin NAT / Split-DNS Mismatch:** `client.nusantara.id` resolves `www.nusantara.id` to `200.200.200.1` while connected to VPN, causing asymmetric routing if `tun0` and `eth0` paths conflict.
+1. **Hairpin NAT / Split-DNS Mismatch:** `client.nusantara.id` resolves `www.nusantara.id` to `200.200.200.254` while connected to VPN, causing asymmetric routing if `tun0` and `eth0` paths conflict.
 2. **HAProxy Health Check False Negative:** Nginx returns `301` or `404` on `/`, while HAProxy `option httpchk` expects `200 OK` -> backend marked `DOWN`.
-3. **MGMT Port `9000` Leaked to WAN:** Missing `iifname` restriction in `nftables` exposes management service on `200.200.200.1:9000` (`vmbr2=WAN`).
+3. **MGMT Port `9000` Leaked to WAN:** Missing `iifname` restriction in `nftables` exposes management service on `200.200.200.254:9000` (`vmbr2=WAN`).
 
 ---
 
 ## K. Fault-Injection & Troubleshooting Lab
 
-Run the automated 25-point verification loop from `client.nusantara.id` and `mgmt.nusantara.id`, then deliberately stop `web-dmz-1` (`nginx`) and verify Check 12 (HAProxy failover) returns zero HTTP errors. Restore `web-dmz-1` and confirm HAProxy marks it `UP` within 2 check intervals.
+Run the automated 25-point verification loop from `client.nusantara.id` and `web-02.nusantara.id`, then deliberately stop `web-01` (`nginx`) and verify Check 12 (HAProxy failover) returns zero HTTP errors. Restore `web-01` and confirm HAProxy marks it `UP` within 2 check intervals.
 
 ---
 

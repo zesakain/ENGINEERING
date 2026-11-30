@@ -352,8 +352,8 @@ Introspeksi perangkat keras dan manajemen firmware di Linux bergantung pada:
 - **B. Identitas Perintah**: `/usr/bin/lscpu` dari `util-linux`.
 - **C. Tata Bahasa Sintaks**: `lscpu [options]` (semua tanda bersifat opsional; tidak ada argumen file posisi kecuali `--sysroot` digunakan untuk pemeriksaan sysfs offline). Kutipan/perpipaan shell standar berlaku (`lscpu -J | jq .`).
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
-  lscpu -e=CPU,NODE,SOKET,INTI,L1d:L1i:L2:L3,MAXMHZ
+  ```bash
+  lscpu -e=CPU,NODE,SOCKET,CORE,L1d:L1i:L2:L3,MAXMHZ
   ```
   - `lscpu`: Memanggil biner.
   - `-e=...` (`--extended=...`): Meminta keluaran tabular per-logis-CPU alih-alih ringkasan default. Menghilangkan `=...` akan mencetak semua kolom tambahan default; menghilangkan `-e` seluruhnya akan mencetak ringkasan nilai kunci agregat.
@@ -366,7 +366,7 @@ Introspeksi perangkat keras dan manajemen firmware di Linux bergantung pada:
   - Lingkungan: Semua host atau VM Linux, pengguna yang tidak memiliki hak istimewa.
   - Perintah: `lscpu -C` (atau `lscpu -e=CPU,NODE,CORE,L1d:L2:L3 | head -n 6`)
   - Contoh Keluaran:
-    ```teks
+    ```text
     NAMA SATU UKURAN SEMUA UKURAN TINGKAT JENIS CARA MENGATUR UKURAN KOHERENSI PHY-LINE
     L1d 32K 256K 8 Data 1 64 1 64
     L1i 32K 256K 8 Instruksi 1 64 1 64
@@ -388,7 +388,7 @@ Introspeksi perangkat keras dan manajemen firmware di Linux bergantung pada:
 - **B. Identitas Perintah**: `/usr/bin/lspci` dari `pciutils`.
 - **C. Tata Bahasa Sintaks**: `lspci [options]` — opsi dapat digabungkan (`-nnk`), dan `-s` menggunakan filter BDF opsional (`[[domain:]bus]:slot.func`).
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
+  ```bash
   sudo lspci -nnkvv -s 0000:03:00.0
   ```
   - `sudo`: Naik ke `root` (`CAP_SYS_ADMIN`) sehingga `lspci` dapat membaca ruang konfigurasi PCIe yang diperluas (`LnkCap`, `LnkSta`, `MSI-X`, `AER`). Tanpa `sudo`, blok kemampuan tersebut dihilangkan secara diam-diam!
@@ -401,7 +401,7 @@ Introspeksi perangkat keras dan manajemen firmware di Linux bergantung pada:
 - **G. Eksekusi & Pengamatan**:
   - Perintah: `sudo lspci -vv -s 0000:03:00.0 | grep -E "Non-Volatile|LnkCap:|LnkSta:|Kernel driver"`
   - Contoh Keluaran:
-    ```teks
+    ```text
     03:00.0 Pengontrol memori non-Volatil: Pengontrol SSD NVMe Samsung Electronics Co Ltd
             LnkCap: Port #0, Kecepatan 16GT/s, Lebar x4, ASPM tidak didukung
             LnkSta: Kecepatan 16GT/s (ok), Lebar x4 (ok)
@@ -421,8 +421,8 @@ Introspeksi perangkat keras dan manajemen firmware di Linux bergantung pada:
 - **B. Identitas Perintah**: `/usr/sbin/dmidecode` dari `dmidecode`.
 - **C. Tata Bahasa Sintaks**: `dmidecode [options]` — memfilter menurut `-t <type>` (blok terstruktur) atau `-s <keyword>` (string tunggal; saling eksklusif dengan `-t`).
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
-  sudo dmidecode -t memori -q
+  ```bash
+  sudo dmidecode -t memory -q
   ```
   - `sudo`: Diperlukan karena `/sys/firmware/dmi/tables/DMI` hanya untuk root `0400`.
   - `-t memory`: Memfilter ke SMBIOS Tipe 16 (Array Memori Fisik) dan Tipe 17 (Perangkat Memori). Numerik `-t 17` membatasi secara ketat pada slot DIMM individual.
@@ -432,7 +432,7 @@ Introspeksi perangkat keras dan manajemen firmware di Linux bergantung pada:
 - **G. Eksekusi & Pengamatan**:
   - Perintah: `sudo dmidecode -s bios-version && sudo dmidecode -t 17 | grep -E "Locator:|Size:|Speed:" | head -n 6`
   - Contoh Keluaran:
-    ```teks
+    ```text
     2.14.1
             Ukuran: 32 GB
             Pencari lokasi: DIMM_A1
@@ -452,8 +452,8 @@ Introspeksi perangkat keras dan manajemen firmware di Linux bergantung pada:
 - **B. Identitas Perintah**: `/usr/bin/ipmitool` dari `ipmitool`.
 - **C. Tata Bahasa Sintaks**: `ipmitool [-I interface] [-H host -U user -E|-f passfile] <command> [subcommand]`. Jangan pernah meneruskan `-P <password>` pada CLI di lingkungan multi-pengguna (terlihat di `ps aux`!).
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
-  IPMI_PASSWORD='rahasia' ipmitool -I lanplus -H 10.0.100.5 -U admin -E sel elist
+  ```bash
+  IPMI_PASSWORD='secret' ipmitool -I lanplus -H 10.0.100.5 -U admin -E sel elist
   ```
   - `IPMI_PASSWORD='secret'`: Menyetel variabel lingkungan yang hanya dicakup untuk pemanggilan perintah ini.
   - `-I lanplus`: Memilih RMCP+ terenkripsi IPMI v2.0 melalui port UDP 623. (Menghilangkan default `-I` ke `open` lokal `/dev/ipmi0` jika tidak ada `-H` yang diberikan).
@@ -466,7 +466,7 @@ Introspeksi perangkat keras dan manajemen firmware di Linux bergantung pada:
 - **G. Eksekusi & Pengamatan**:
   - Perintah (bare-metal lokal sebagai root): `sudo ipmitool -I open mc info`
   - Contoh Keluaran:
-    ```teks
+    ```text
     ID Perangkat: 32
     Revisi Firmware : 4.40
     Versi IPMI : 2.0
@@ -553,23 +553,23 @@ Agar tetap bertahan saat reboot, tambahkan nama modul ke `/etc/modules-load.d/ip
 
 Buktikan kesehatan perangkat keras dan konfigurasi arsitektur menggunakan pemeriksaan silang independen:
 1. **Topologi CPU & NUMA**:
-   ``` pesta
-   lscpu | grep -E "Nama model|Soket|Benang|NUMA|Bendera"
-   nomor --perangkat keras
+   ```bash
+   lscpu | grep -E "Model name|Socket|Thread|NUMA|Flags"
+   numactl --hardware
    ```
    Diharapkan: Jumlah soket cocok dengan CPU fisik; Jarak node NUMA menunjukkan `10` di diagonal dan `20–21` di luar diagonal.
 2. **Negosiasi Tautan PCIe**:
-   ``` pesta
+   ```bash
    sudo lspci -vv -s 0000:03:00.0 | grep -E "LnkCap:|LnkSta:"
    ```
    Diharapkan: Kecepatan `LnkSta` (misalnya `16GT/s` untuk PCIe Gen4) dan lebar (`Width x4` atau `x16`) cocok dengan `LnkCap`. `LnkSta` yang lebih rendah menunjukkan status slot, riser, atau hemat daya yang terdegradasi.
 3. **Boot UEFI & Integritas ESP**:
-   ``` pesta
+   ```bash
    ls -d /sys/firmware/efi && efibootmgr -v
    ```
    Diharapkan: `/sys/firmware/efi` ada (mengonfirmasi mode UEFI, bukan BIOS Lama) dan `BootCurrent` cocok dengan entri OS yang aktif.
 4. **Kesehatan NVMe**:
-   ``` pesta
+   ```bash
    sudo nvme smart-log /dev/nvme0
    ```
    Diharapkan: `critical_warning : 0`, `media_errors : 0`, `num_err_log_entries : 0`.
@@ -622,7 +622,7 @@ Buktikan kesehatan perangkat keras dan konfigurasi arsitektur menggunakan pemeri
 2. **Pengetahuan yang Diperlukan**: Bagian 3–8 modul ini.
 3. **Lingkungan yang Diperlukan**: Host Linux (bare-metal atau KVM/QEMU VM dengan 2+ vCPU dan virtio-blk/NVMe; akses root/sudo).
 4. **Topologi Sistem**:
-   ```teks
+   ```text
    [CPU Host/VM] -- [Kompleks Root PCIe Virtual/Fisik] -- [Perangkat Penyimpanan/NIC]
           |
    [procfs / sysfs] (/proc/cpuinfo, /proc/meminfo, /sys/bus/pci, /sys/devices/system/node)

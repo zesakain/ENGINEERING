@@ -431,13 +431,13 @@ net.ipv4.tcp_tw_reuse = 1
 5. **Rencana Pengalamatan:** `ns-cli`: `10.3.0.10/24`; `ns-srv`: `10.3.0.20/24`.
 6. **Kondisi Awal:** Bersihkan namespace.
 7. **Tugas:**
-   ``` pesta
-   sudo ip netns tambahkan ns-cli && sudo ip netns tambahkan ns-srv
-   sudo ip link tambahkan v-cli ketik dan nama rekan v-srv
+   ```bash
+   sudo ip netns add ns-cli && sudo ip netns add ns-srv
+   sudo ip link add v-cli type veth peer name v-srv
    sudo ip link set v-cli netns ns-cli && sudo ip link set v-srv netns ns-srv
-   sudo ip netns exec ns-cli ip addr tambahkan 10.3.0.10/24 dev v-cli
-   sudo ip netns exec ns-cli ip link atur v-cli up
-   sudo ip netns exec ns-srv ip addr tambahkan 10.3.0.20/24 dev v-srv
+   sudo ip netns exec ns-cli ip addr add 10.3.0.10/24 dev v-cli
+   sudo ip netns exec ns-cli ip link set v-cli up
+   sudo ip netns exec ns-srv ip addr add 10.3.0.20/24 dev v-srv
    sudo ip netns exec ns-srv ip link set v-srv up
 
 # Mulai pendengar TCP pada port 8080 di ns-srv
@@ -445,13 +445,13 @@ net.ipv4.tcp_tw_reuse = 1
    # Mulai tcpdump di latar belakang
    sudo ip netns exec ns-srv tcpdump -nn -i v-srv -w /tmp/d3_lab.pcap &
    TCPDUMP_PID=$!
-   tidur 1
+   sleep 1
    sudo ip netns exec ns-cli curl -s http://10.3.0.20:8080 >/dev/null
-   sudo bunuh $TCPDUMP_PID
+   sudo kill $TCPDUMP_PID
    ```
 8. **Perilaku yang Diharapkan:** `tcpdump -nn -r /tmp/d3_lab.pcap` menampilkan `[S]`, `[S.]`, `[.]`, `HTTP GET`, `[F.]`, `[F.]`, `[.]`.
 9. **Perintah Verifikasi:**
-   ``` pesta
+   ```bash
    sudo ip netns exec ns-srv ss -tulnp
    tcpdump -nn -r /tmp/d3_lab.pcap
    ```
@@ -462,8 +462,8 @@ net.ipv4.tcp_tw_reuse = 1
       Jalankan `curl --connect-timeout 5 http://10.3.0.20:8080` $\to$ hang dengan transmisi ulang `SYN` (`[S]` pada 0s, 1s, 3s) hingga batas waktu habis!
 11. **Panduan Mengatasi Masalah Sistematis:** Bandingkan output `tcpdump` dari Tes 1 (`RST, ACK` instan) vs Tes 2 (`SYN` berulang dengan backoff eksponensial dan balasan nol).
 12. **Pembersihan dan Pemulihan:**
-    ``` pesta
-    sudo pkill -f "http.server 8080" || benar
+    ```bash
+    sudo pkill -f "http.server 8080" || true
     sudo ip netns del ns-cli && sudo ip netns del ns-srv
     rm -f /tmp/d3_lab.pcap
     ```

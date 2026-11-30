@@ -333,9 +333,9 @@ $ echo $?
 #### H. Variasi & Contoh Kontra
 - **Jejak debug:** `PS4='+${LINENO}: ' bash -x ./deploy.sh` mencetak setiap perintah setelah perluasan dengan nomor barisnya.
 - **Contoh balasan (melupakan placeholder `$0` dengan `-c`):**
-  ``` pesta
-  $ bash -eu -c 'echo "$1"' "halo"
-  bash: baris 1: $1: variabel tidak terikat # "halo" ditugaskan ke $0, membiarkan $1 tidak disetel!
+  ```bash
+  $ bash -eu -c 'echo "$1"' "hello"
+  bash: line 1: $1: unbound variable   # "halo" ditugaskan ke $0, membiarkan $1 tidak disetel!
   ```
 
 #### I. Verifikasi & Pemecahan Masalah

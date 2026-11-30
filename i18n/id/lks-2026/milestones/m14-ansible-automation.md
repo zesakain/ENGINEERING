@@ -9,7 +9,7 @@ i18n:
 
 - **Node Kontrol:** `int-mail.nusantara.id` (`vmbr3=INT`)
 - **Node Terkelola:** `web-02.nusantara.id` (`vmbr4=DMZ`)
-- **OS Lab Utama:** Debian 12 (Kutu Buku)
+- **OS Lab Utama:** Debian 12 (Bookworm)
 - **Ruang Kerja:** `/opt/ansible/`
 - **Pencapaian Prasyarat:** M01–M13 (resolusi DNS untuk `web-02.nusantara.id` dan `ansible.nusantara.id`, firewall mengizinkan SSH `vmbr3=INT` $\rightarrow$ `vmbr4=DMZ`, daemon SSH berjalan di `web-02`)
 
@@ -66,7 +66,7 @@ YAML (*YAML Bukan Bahasa Markup*) peka terhadap spasi dan dapat menyimpulkan tip
 3. **Urutan (Daftar):**
    - Gaya blok menggunakan `- ` (tanda hubung + spasi):
      ``` yaml
-     paket:
+     packages:
        - nginx
        - python3
      ```
@@ -458,13 +458,13 @@ ansible-playbook -i /opt/ansible/inventory.ini /opt/ansible/02-web.yaml
 
 1. **Bukti Idempotensi:** Kedua pedoman melaporkan `changed=0 failed=0` pada putaran kedua.
 2. **Verifikasi `user1`..`user10` di `web-02`:**
-   ``` pesta
+   ```bash
    ansible -i /opt/ansible/inventory.ini web -m ansible.builtin.shell \
-     -a "getent passwd pengguna1 pengguna5 pengguna10 && ls -ld /home/user1 /home/user10"
+     -a "getent passwd user1 user5 user10 && ls -ld /home/user1 /home/user10"
    ```
    Uji login kata sandi (`Skill39!`) untuk `user1` di `web-02` (mis., `su - user1` atau `ssh user1@web-02.nusantara.id`).
 3. **Verifikasi Respon Nginx & Vhost:**
-   ``` pesta
+   ```bash
    curl -s http://ansible.nusantara.id/
    # Diharapkan: Halo dari ansible.nusantara.id
    ```

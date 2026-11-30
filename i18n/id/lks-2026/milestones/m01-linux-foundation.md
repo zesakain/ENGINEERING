@@ -12,7 +12,7 @@ i18n:
 Pada akhir pencapaian ini, Anda akan dapat:
 
 1. Jelaskan batasan kernel/ruang pengguna Linux, panggilan sistem (instruksi `syscall`), sistem file virtual (`/proc`, `/sys`, `/dev`), dan Filesystem Hierarchy Standard (FHS).
-2. Kelola proses, unit `systemd`, dependensi layanan, dan log `journald` terpusat di seluruh sistem Debian 12 (Kutu Buku).
+2. Kelola proses, unit `systemd`, dependensi layanan, dan log `journald` terpusat di seluruh sistem Debian 12 (Bookworm).
 3. Konfigurasikan pengguna POSIX, grup, kepemilikan file (`chown`), dan izin oktal/simbolis (`chmod`, `umask`, setuid/setgid/sticky bit) mengikuti prinsip hak istimewa paling rendah.
 4. Mengelola paket Debian (`apt`, `dpkg`), variabel lingkungan Bash dan aturan kutipan/penguraian, autentikasi berbasis kunci OpenSSH, nama host (`hostnamectl`), dan sinkronisasi waktu `Asia/Jakarta` (`timedatectl`) di keenam VM (`100`–`105`).
 
@@ -404,22 +404,22 @@ Lakukan pelajaran ini di **semua 6 VM (`100`–`105`)** melalui `vmbr1` (`INT-MG
 
 1. **Memahami**: Log terdistribusi dan TLS/DNSSEC gagal saat jam menyimpang atau nama host bertabrakan.
 2. **Implementasikan** (ganti `<host>` dengan `fw`, `int-mail`, `web-lb`, `web-01`, `web-02`, `client` di setiap VM):
-   ``` pesta
+   ```bash
    sudo hostnamectl set-hostname <host>.nusantara.id
    sudo timedatectl set-timezone Asia/Jakarta
    sudo apt-get update && sudo apt-get install -y sudo vim curl tcpdump dnsutils iproute2 netcat-openbsd strace
    ```
 3. **Amati & Verifikasi**:
-   ``` pesta
-   nama hostectl --statis
-   tanggal "+%Y-%m-%d %H:%M:%S %Z (%z)"
+   ```bash
+   hostnamectl --static
+   date "+%Y-%m-%d %H:%M:%S %Z (%z)"
    ```
    Konfirmasikan `Asia/Jakarta` (`WIB (+0700)`).
 
 ### Pelajaran 2: Pengguna Admin dengan Hak Istimewa Terkecil & Otentikasi Kunci SSH
 
 1. **Implementasikan** pada setiap VM:
-   ``` pesta
+   ```bash
    sudo adduser --gecos "" lksadmin
    sudo usermod -aG sudo,adm lksadmin
    ```
@@ -430,10 +430,10 @@ Lakukan pelajaran ini di **semua 6 VM (`100`–`105`)** melalui `vmbr1` (`INT-MG
 ### Pelajaran 3: Pencatatan `journald` yang Persisten
 
 1. **Implementasikan**: Debian 12 defaultnya adalah `/var/log/journal` persisten jika direktorinya ada:
-   ``` pesta
+   ```bash
    sudo mkdir -p /var/log/journal
    sudo systemd-tmpfiles --create --prefix /var/log/journal
-   sudo systemctl restart systemd-jurnal
+   sudo systemctl restart systemd-journald
    ```
 2. **Verifikasi**: `journalctl --disk-usage` menunjukkan `/var/log/journal/` aktif.
 

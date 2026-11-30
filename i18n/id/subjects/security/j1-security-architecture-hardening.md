@@ -284,7 +284,7 @@ Bagian 7.1–7.3 memberikan **referensi cepat 13 dimensi** untuk alat keamanan i
 - **B. Identitas Perintah**: `/usr/bin/ssh-keygen` (`openssh-client` / `openssh`).
 - **C. Tata Bahasa Sintaks**: `ssh-keygen -s <ca_key> -I <key_id> [-h] [-n <principals>] [-V <validity>] [-O <option>] <pubkey.pub>`
 - **D. Penjelasan Token demi Token dari Perintah Sebenarnya**:
-  ``` pesta
+  ```bash
   ssh-keygen -s ~/.ssh/sea_user_ca -I "alice@corp-20261129" -n ops-admin,deploy -V -5m:+8h -z 42 ~/.ssh/id_ed25519.pub
   ```
   - `-s ~/.ssh/sea_user_ca`: Menandatangani kunci publik target menggunakan kunci pribadi CA (tidak pernah disalin ke server).
@@ -296,10 +296,10 @@ Bagian 7.1–7.3 memberikan **referensi cepat 13 dimensi** untuk alat keamanan i
 - **E. Analisis Keputusan Rekayasa**: Mengapa `-t ed25519` (atau `ed25519-sk` untuk perangkat keras FIDO2) dibandingkan RSA-2048? Ed25519 menawarkan keamanan 128-bit dengan kunci 256-bit, operasi waktu konstan (kebal terhadap saluran sisi padding-Oracle/timing), dan tanda tangan kecil. Pasangkan dengan `-a 100` (100 bcrypt putaran KDF) saat mengenkripsi kunci pribadi pada disk.
 - **F. Semantik Input/Output**: Membaca file kunci PEM/OpenSSH; menulis kunci pribadi (`0600`), kunci publik (`0644`), atau `-cert.pub` (`0644`). `-L -f <cert>` menerjemahkan semua bidang sertifikat menjadi `stdout`.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
+  ```bash
   ssh-keygen -t ed25519 -N "" -f /tmp/test_ca -C "test-ca"
   ssh-keygen -t ed25519 -N "" -f /tmp/user_key
-  ssh-keygen -s /tmp/test_ca -I "pengguna uji" -n ops -V +1h /tmp/user_key.pub
+  ssh-keygen -s /tmp/test_ca -I "test-user" -n ops -V +1h /tmp/user_key.pub
   ssh-keygen -L -f /tmp/user_key-cert.pub
   ```
 - **H. Variasi & Contoh Kontra**:
@@ -316,8 +316,8 @@ Bagian 7.1–7.3 memberikan **referensi cepat 13 dimensi** untuk alat keamanan i
 - **B. Identitas Perintah**: `/usr/sbin/lynis` (paket `lynis`; auditor modular berbasis skrip shell).
 - **C. Tata Bahasa Sintaks**: `lynis audit system [--quick] [--pentest] [--tests "<IDs>"] [--profile <file.prf>]`
 - **D. Penjelasan Token demi Token dari Perintah Sebenarnya**:
-  ``` pesta
-  sudo lynis sistem audit --cepat --tes-dari-grup "ssh,kernel" --report-file /tmp/lynis-audit.dat
+  ```bash
+  sudo lynis audit system --quick --tests-from-group "ssh,kernel" --report-file /tmp/lynis-audit.dat
   ```
   - `sudo`: Diperlukan untuk visibilitas penuh ke `/etc/shadow`, `/etc/ssh/sshd_config`, `/proc/sys/`, dan `nftables`.
   - `audit system`: Menjalankan mode audit keamanan host lokal (vs `audit dockerfile`).
@@ -327,9 +327,9 @@ Bagian 7.1–7.3 memberikan **referensi cepat 13 dimensi** untuk alat keamanan i
 - **E. Analisis Keputusan Rekayasa**: Jangan pernah mengejar `100` `hardening_index` secara membabi buta! Beberapa saran Lynis (misalnya, menonaktifkan penyimpanan USB atau menambahkan `aide`) mungkin bertentangan dengan arsitektur Anda atau menduplikasi kontrol eksternal. Perlakukan temuan Lynis sebagai masukan teknis untuk triase risiko, dan cegah pengecualian yang diterima di `/etc/lynis/custom.prf` (`skip-test=KRNL-5788`).
 - **F. Semantik Input/Output**: Memancarkan status berwarna (`[ OK ]`, `[ SUGGESTION ]`, `[ WARNING ]`) ke `stdout`, jejak eksekusi verbose ke `/var/log/lynis.log`, dan baris terstruktur `key=value` / `suggestion[]=...` ke `/var/log/lynis-report.dat`.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
-  sistem audit sudo lynis --cepat
-  sudo grep -E '^(hardening_index|warning\[\]|suggestion\[\])' /var/log/lynis-report.dat | kepala -n 20
+  ```bash
+  sudo lynis audit system --quick
+  sudo grep -E '^(hardening_index|warning\[\]|suggestion\[\])' /var/log/lynis-report.dat | head -n 20
   ```
 - **H. Variasi & Contoh Kontra**:
   - *Contoh tandingan*: Menjalankan `lynis audit system` *tanpa* `sudo` (atau `--pentest`) langsung dibatalkan dengan `This program can only be run by root`. Menggunakan `--pentest` berfungsi tanpa hak istimewa tetapi melewatkan pemeriksaan khusus root, sehingga menurunkan cakupan secara artifisial.
@@ -422,11 +422,11 @@ sudo sysctl --system
 
 ### 9.2 Pengerasan SSH dengan SSH CA & FIDO2
 1. **Buat CA Pengguna SSH offline** (di stasiun kerja admin atau KMS yang aman, jangan pernah di server target):
-   ``` pesta
-   ssh-keygen -t ed25519 -a 100 -f ~/.ssh/sea_user_ca -C "CA Pengguna LAUT"
+   ```bash
+   ssh-keygen -t ed25519 -a 100 -f ~/.ssh/sea_user_ca -C "SEA User CA"
    ```
 2. **Menerapkan kunci publik CA ke server target**:
-   ``` pesta
+   ```bash
    sudo install -o root -g root -m 0644 sea_user_ca.pub /etc/ssh/ca.pub
    ```
 3. **Konfigurasi `/etc/ssh/sshd_config.d/00-sea-hardening.conf`** (catatan `00-` memastikan kemenangan pertandingan pertama lebih diutamakan daripada default distro):
@@ -463,12 +463,12 @@ LogLevel VERBOSE
 
 
 4. **Buat pemetaan utama** (`/etc/ssh/auth_principals/ops`, mode `0644`, `root:root`):
-   ```teks
+   ```text
    ops-admin
    ```
 5. **Validasi dan muat ulang**:
-   ``` pesta
-   sudo sshd -t && sudo systemctl reload sshd # atau 'ssh' di Debian/Ubuntu
+   ```bash
+   sudo sshd -t && sudo systemctl reload sshd   # atau 'ssh' di Debian/Ubuntu
    ```
 
 ### 9.3 Kontrol Akses Wajib (MAC): AppArmor vs SELinux
@@ -505,28 +505,28 @@ add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" alway
 ## 10. Verifikasi
 
 1. **Parameter Kernel**:
-   ``` pesta
+   ```bash
    sysctl kernel.kptr_restrict kernel.dmesg_restrict net.ipv4.tcp_syncookies
    # Diharapkan : = 2, = 1, = 1
    ```
 2. **Konfigurasi Efektif SSH**:
-   ``` pesta
-   sudo sshd -T | grep -E 'izinrootlogin|otentikasi kata sandi|kunci pengguna tepercaya|sandi'
+   ```bash
+   sudo sshd -T | grep -E 'permitrootlogin|passwordauthentication|trustedusercakeys|ciphers'
    # Yang diharapkan: tidak ada izinrootlogin, tidak ada otentikasi kata sandi, kunci pengguna tepercaya /etc/ssh/ca.pub
    ```
 3. **Permukaan Serangan Jaringan**:
-   ``` pesta
+   ```bash
    sudo ss -tulnpe
    # Diharapkan: Hanya port yang dituju yang terikat (misalnya, 22, 443); tidak ada ikatan 0.0.0.0 untuk layanan internal.
    ```
 4. **Verifikasi TLS**:
-   ``` pesta
-   openssl s_client -hubungkan localhost:443 -tls1_3 -singkat
+   ```bash
+   openssl s_client -connect localhost:443 -tls1_3 -brief
    # Diharapkan: Versi protokol: TLSv1.3, Ciphersuite: TLS_AES_256_GCM_SHA384 (atau CHACHA20)
    ```
 5. **Audit Dasar**:
-   ``` pesta
-   sistem audit sudo lynis --cepat
+   ```bash
+   sudo lynis audit system --quick
    # Periksa /var/log/lynis-report.dat untuk hardening_index dan peringatan lainnya.
    ```
 

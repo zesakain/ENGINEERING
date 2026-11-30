@@ -8,7 +8,7 @@ i18n:
 # Milestone 13: Roundcube Webmail dengan Nginx, PHP-FPM & TLS
 
 - **Host Sasaran:** `int-mail.nusantara.id` (`vmbr3=INT`)
-- **OS Lab Utama:** Debian 12 (Kutu Buku)
+- **OS Lab Utama:** Debian 12 (Bookworm)
 - **URL:** `https://int-mail.nusantara.id`
 - **Pencapaian Prasyarat:** M11 (Port Pengiriman SMTP Postfix 587), M12 (Port IMAPS Dovecot 993 + autentikasi LDAP untuk `boaz` dan `budi`), TLS `mail.pem`
 
@@ -250,7 +250,7 @@ Pencapaian ini menggabungkan dua bahasa konfigurasi yang berbeda: **PHP** (`/etc
 
 ### 2. Level Semantik: Roundcube 1.6 Perubahan, Prioritas & Muat Ulang
 > [!PENTING]
-> Debian 12 Kutu Buku dikirimkan **Roundcube 1.6.x**. Di Roundcube 1.6, arahan lama diubah namanya menjadi:
+> Debian 12 Bookworm dikirimkan **Roundcube 1.6.x**. Di Roundcube 1.6, arahan lama diubah namanya menjadi:
 > - `$config['default_host']` $\rightarrow$ **`$config['imap_host']`**
 > - `$config['smtp_server']` $\rightarrow$ **`$config['smtp_host']`**
 > Menggunakan nama 1.4 yang lama memicu peringatan penghentian atau kegagalan koneksi!
@@ -389,20 +389,20 @@ sudo systemctl reload nginx
 ## J. Verifikasi & Validasi
 
 1. **Port Mendengarkan & Soket FPM:**
-   ``` pesta
+   ```bash
    ss -tlpn | grep -E ':80|:443'
-   ls -l /jalankan/php/php8.2-fpm.sock
+   ls -l /run/php/php8.2-fpm.sock
    ```
 2. **HTTP $\rightarrow$ Pengalihan HTTPS & Pemeriksaan TLS:**
-   ``` pesta
+   ```bash
    curl -I http://int-mail.nusantara.id/
    # Harapkan: HTTP/1.1 301 Dipindahkan Secara Permanen -> Lokasi: https://int-mail.nusantara.id/
    curl -Ik https://int-mail.nusantara.id/
    # Harapkan: HTTP/2 200 dan halaman login Roundcube HTML
    ```
 3. **Pemeriksaan Konektivitas Basis Data:**
-   ``` pesta
-   sudo mariadb -e "PILIH user_id, nama pengguna, mail_host DARI roundcube.users;"
+   ```bash
+   sudo mariadb -e "SELECT user_id, username, mail_host FROM roundcube.users;"
    ```
 4. **Login Browser & Verifikasi Kotak Masuk (`boaz`):**
    - Buka `https://int-mail.nusantara.id` di browser (atau melalui `curl`/headless check).

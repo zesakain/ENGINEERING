@@ -73,18 +73,18 @@ Jika dua rantai dasar terpisah menempel pada **kait yang sama** (misalnya, `tabl
 
 - **Kumpulan Anonim**: Sebaris, tidak dapat diubah, tercakup dalam satu aturan, otomatis dibebaskan saat aturan dihapus:
   ```nft
-  tcp dport { 22, 80, 443 } terima
+  tcp dport { 22, 80, 443 } accept
   ```
 - **Set Bernama**: Cakupan tabel, dapat diubah saat runtime (`nft add element ...`), mendukung `flags interval;` (rentang CIDR), `flags timeout;` (daftar ban dinamis yang kedaluwarsa secara otomatis), dan `counter` per elemen:
   ```nft
-  setel daftar blokir {
-      ketik ipv4_addr
-      interval tanda, batas waktu
+  set blocklist {
+      type ipv4_addr
+      flags interval, timeout
   }
   ```
 - **Peta Putusan (`vmap`)**: Memetakan kunci paket langsung ke putusan (`accept`, `drop`, `jump <chain>`), menggantikan puluhan aturan `if/else` berurutan dengan satu pencarian hash $O(1)$:
   ```nft
-  tcp dport vmap { 22 : lompat ssh_rules, 80 : terima, 443 : terima }
+  tcp dport vmap { 22 : jump ssh_rules, 80 : accept, 443 : accept }
   ```
 
 ### 3.4 Putusan: `accept`, `drop`, `reject`, `jump`, `goto`, `return`
@@ -463,22 +463,22 @@ sudo nft -c -f /tmp/ruleset.nft
 ## 10. Verifikasi
 
 1. **Sintaks uji coba dan kompatibilitas kernel**:
-   ``` pesta
+   ```bash
    sudo nft -c -f /etc/nftables.conf
    ```
    *Diharapkan*: Kode keluar `0`, tidak ada keluaran.
 2. **Periksa kumpulan aturan langsung, pegangan, dan penghitung paket**:
-   ``` pesta
-   sudo nft daftar aturan -a
+   ```bash
+   sudo nft list ruleset -a
    ```
 3. **Konfirmasi tidak ada konflik `iptables-legacy`**:
-   ``` pesta
-   lsmod | grep -E 'ip_tables|ip6_tables' || echo "Bersih: tidak ada x_tables lawas yang dimuat"
+   ```bash
+   lsmod | grep -E 'ip_tables|ip6_tables' || echo "Clean: no legacy x_tables loaded"
    ```
 4. **Pelacakan paket langsung**:
-   ``` pesta
-   sudo nft tambahkan aturan filter inet masukan tcp dport 8080 meta nftrace set 1
-   jejak monitor sudo nft
+   ```bash
+   sudo nft add rule inet filter input tcp dport 8080 meta nftrace set 1
+   sudo nft monitor trace
    ```
 
 ---
@@ -516,13 +516,13 @@ sudo nft -c -f /tmp/ruleset.nft
 
 - **`flowtable` Pembongkaran Perangkat Keras/Perangkat Lunak**: Untuk router dengan throughput tinggi, `nftables` mendukung pembongkaran jalur cepat `flowtable`, melewati `NF_INET_FORWARD` dan traversal Netfilter penuh untuk aliran `ESTABLISHED`:
   ```nft
-  tabel alir f {
-      prioritas masuknya kait 0; perangkat = { eth0, eth1 };
+  flowtable f {
+      hook ingress priority 0; devices = { eth0, eth1 };
   }
-  rantai ke depan {
-      tipe filter kait filter prioritas maju; penurunan kebijakan;
-      protokol ip { tcp, udp } aliran tambahkan @f
-      ct negara didirikan, terkait menerima
+  chain forward {
+      type filter hook forward priority filter; policy drop;
+      ip protocol { tcp, udp } flow add @f
+      ct state established,related accept
   }
   ```
 - **JSON API (`libnftables` / `nft -j`)**: Mesin otomatisasi dapat mengurai dan mengeluarkan AST JSON deterministik melalui `sudo nft -j list ruleset`.
@@ -538,36 +538,36 @@ sudo nft -c -f /tmp/ruleset.nft
 5. **Pengalamatan**: Host `10.20.0.1/24`, `ns_fw` `10.20.0.2/24`.
 6. **Kondisi awal**: Kosongkan aturan di dalam `ns_fw`.
 7. **Tugas**:
-   ``` pesta
-   ip netns tambahkan ns_fw && ip netns exec ns_fw ip link atur lo up
-   tautan ip tambahkan veth_h ketik nama rekan veth veth_n
-   tautan ip disetel ke veth_n netns ns_fw
-   ip addr tambahkan 10.20.0.1/24 dev veth_h && ip link atur veth_h up
-   ip netns exec ns_fw ip addr tambahkan 10.20.0.2/24 dev veth_n && ip netns exec ns_fw ip link atur veth_n up
+   ```bash
+   ip netns add ns_fw && ip netns exec ns_fw ip link set lo up
+   ip link add veth_h type veth peer name veth_n
+   ip link set veth_n netns ns_fw
+   ip addr add 10.20.0.1/24 dev veth_h && ip link set veth_h up
+   ip netns exec ns_fw ip addr add 10.20.0.2/24 dev veth_n && ip netns exec ns_fw ip link set veth_n up
 
    ip netns exec ns_fw nft -f - << 'EOF'
-   aturan siram
-   filter inet tabel {
-       atur web_ports {
-           ketik inet_service
-           elemen = { 80, 443, 8080 }
+   flush ruleset
+   table inet filter {
+       set web_ports {
+           type inet_service
+           elements = { 80, 443, 8080 }
        }
-       rantai web_accept {
-           counter menerima
+       chain web_accept {
+           counter accept
        }
-       masukan rantai {
-           ketik filter prioritas masukan kait filter; penurunan kebijakan;
-           iif "lo" terima
-           ct negara didirikan, terkait menerima
-           tcp dport vmap { 80 : lompat web_accept, 443 : lompat web_accept, 8080 : lompat web_accept }
-           penurunan balik
+       chain input {
+           type filter hook input priority filter; policy drop;
+           iif "lo" accept
+           ct state established,related accept
+           tcp dport vmap { 80 : jump web_accept, 443 : jump web_accept, 8080 : jump web_accept }
+           counter drop
        }
    }
    EOF
 
 ip netns exec ns_fw python3 -m http.server 8080 &
    curl -s http://10.20.0.2:8080 >/dev/null && echo "HTTP OK"
-   iptables-translate -A INPUT -p tcp -m multiport --dports 80.443 -m conntrack --ctstate BARU -j TERIMA
+   iptables-translate -A INPUT -p tcp -m multiport --dports 80,443 -m conntrack --ctstate NEW -j ACCEPT
    ```
 8. **Perilaku yang diharapkan**: `curl` berhasil; `iptables-translate` mengeluarkan sintaks `nft` yang valid menggunakan `{ 80, 443 }`.
 9. **Verifikasi**: `ip netns exec ns_fw nft list ruleset` menunjukkan penghitung `web_accept` > 0.

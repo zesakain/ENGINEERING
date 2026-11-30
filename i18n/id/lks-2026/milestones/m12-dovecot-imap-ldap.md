@@ -8,7 +8,7 @@ i18n:
 # Tonggak sejarah 12: IMAPS Dovecot, LDAP `passdb`/`userdb`, SASL & LMTP
 
 - **Host Sasaran:** `int-mail.nusantara.id` (`vmbr3=INT`)
-- **OS Lab Utama:** Debian 12 (Kutu Buku)
+- **OS Lab Utama:** Debian 12 (Bookworm)
 - **Domain:** `nusantara.id`
 - **Pencapaian Prasyarat:** M11 (MTA Postfix dengan `vmail` UID/GID `5000` dan `/var/mail/vhosts/nusantara.id/`, OpenLDAP `dc=nusantara,dc=id`, `mail.pem`)
 
@@ -376,22 +376,22 @@ ssl_min_protocol = TLSv1.2
 ### Pelajaran 4: Konfigurasikan LDAP `passdb` & `userdb`
 1. Di `/etc/dovecot/conf.d/10-auth.conf`:
    ``` ini
-   nonaktifkan_plaintext_auth = ya
-   auth_mechanisms = login biasa
+   disable_plaintext_auth = yes
+   auth_mechanisms = plain login
    auth_default_realm = nusantara.id
    #!sertakan auth-system.conf.ext
-   !termasuk auth-ldap.conf.ext
+   !include auth-ldap.conf.ext
    ```
    *(Komentar `auth-system.conf.ext` sehingga pengguna `/etc/passwd` lokal tidak dapat mengautentikasi.)*
 
 2. Verifikasi titik `/etc/dovecot/conf.d/auth-ldap.conf.ext` baik `passdb` maupun `userdb` ke `/etc/dovecot/dovecot-ldap.conf.ext`:
    ``` ini
    passdb {
-     pengemudi = ldap
+     driver = ldap
      args = /etc/dovecot/dovecot-ldap.conf.ext
    }
-   penggunadb {
-     pengemudi = ldap
+   userdb {
+     driver = ldap
      args = /etc/dovecot/dovecot-ldap.conf.ext
    }
    ```
@@ -399,23 +399,23 @@ ssl_min_protocol = TLSv1.2
 3. Konfigurasikan `/etc/dovecot/dovecot-ldap.conf.ext`:
    ``` ini
    uris = ldap://ldap.nusantara.id
-   dn = uid=svc-mail,ou=layanan,dc=nusantara,dc=id
+   dn = uid=svc-mail,ou=services,dc=nusantara,dc=id
    dnpass = REPLACE_WITH_SVC_MAIL_PASSWORD
-   tl = tidak
-   auth_bind = ya
+   tls = no
+   auth_bind = yes
    ldap_version = 3
-   base = ou=pengguna,dc=nusantara,dc=id
-   cakupan = subpohon
+   base = ou=users,dc=nusantara,dc=id
+   scope = subtree
 
    # Izinkan login melalui uid (boaz) atau mail (boaz@nusantara.id), terbatas pada grup email
    pass_filter = (&(objectClass=inetOrgPerson)(|(uid=%n)(mail=%u))(memberOf=cn=mail,ou=groups,dc=nusantara,dc=id))
-   pass_attrs = email=pengguna
+   pass_attrs = mail=user
 
    user_filter = (&(objectClass=inetOrgPerson)(|(uid=%n)(mail=%u))(memberOf=cn=mail,ou=groups,dc=nusantara,dc=id))
-   pengguna_attrs = =home=/var/mail/vhosts/%d/%n,=mail=maildir:/var/mail/vhosts/%d/%n/Maildir,=uid=5000,=gid=5000,mail=pengguna
+   user_attrs = =home=/var/mail/vhosts/%d/%n,=mail=maildir:/var/mail/vhosts/%d/%n/Maildir,=uid=5000,=gid=5000,mail=user
    ```
    Izin aman:
-   ``` pesta
+   ```bash
    sudo chown root:dovecot /etc/dovecot/dovecot-ldap.conf.ext
    sudo chmod 0640 /etc/dovecot/dovecot-ldap.conf.ext
    ```
@@ -468,26 +468,26 @@ sudo systemctl restart dovecot
 ## J. Verifikasi & Validasi
 
 1. **Soket Pendengaran & Soket UNIX:**
-   ``` pesta
-   ss -tlpn | ambil 993
+   ```bash
+   ss -tlpn | grep 993
    ls -l /var/spool/postfix/private/auth /var/spool/postfix/private/dovecot-lmtp
    ```
    Konfirmasikan kedua soket ada dan dimiliki oleh `postfix:postfix` dengan mode `srw-rw----` (`0660`).
 
 2. **Tes Auth & UserDB `doveadm`:**
-   ``` pesta
-   sudo doveadm tes autentikasi boaz 'BOAZ_PASSWORD'
+   ```bash
+   sudo doveadm auth test boaz 'BOAZ_PASSWORD'
    sudo doveadm auth test budi@nusantara.id 'BUDI_PASSWORD'
-   sudo doveadm pengguna boaz
+   sudo doveadm user boaz
    ```
    Konfirmasikan `passdb` mengembalikan `auth succeeded` dan `userdb` menunjukkan `uid 5000`, `gid 5000`, `home /var/mail/vhosts/nusantara.id/boaz`.
 
 3. **IMAPS TLS & Tes Masuk:**
-   ``` pesta
-   openssl s_client -koneksi int-mail.nusantara.id:993 -nama server int-mail.nusantara.id -crlf
+   ```bash
+   openssl s_client -connect int-mail.nusantara.id:993 -servername int-mail.nusantara.id -crlf
    ```
    Pada prompt `* OK ... Dovecot ready.`, ketik:
-   ```teks
+   ```text
    a1 LOGIN boaz BOAZ_PASSWORD
    a2 DAFTAR "" "*"
    a3 KELUAR
@@ -495,8 +495,8 @@ sudo systemctl restart dovecot
 
 4. **Tes Postfix End-to-End + Pengiriman Dovecot:**
    Kirim pesan dengan `swaks` (dari M11) dari `boaz@nusantara.id` ke `budi@nusantara.id`, lalu verifikasi pengiriman di Maildir `budi`:
-   ``` pesta
-   sudo doveadm daftar kotak surat -u budi@nusantara.id
+   ```bash
+   sudo doveadm mailbox list -u budi@nusantara.id
    sudo ls -la /var/mail/vhosts/nusantara.id/budi/Maildir/new/
    ```
 

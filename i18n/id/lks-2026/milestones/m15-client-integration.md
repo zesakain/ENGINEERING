@@ -1,14 +1,14 @@
 ---
 i18n:
   source: lks-2026/milestones/m15-client-integration.md
-  source_hash: 9f27aaf6d2cf
+  source_hash: 17f7aabab214
   status: translated
 ---
 
 # Milestone 15 — Integrasi Klien (`client.nusantara.id`)
 
 > **Host Sasaran:** `client.nusantara.id`  
-> **OS Utama:** Debian 12 (Kutu Buku)  
+> **OS Utama:** Debian 12 (Bookworm)  
 > **Antarmuka:** WAN `200.200.200.100/24` (`eth0` / `ens3` di `vmbr2=WAN`), MGMT `172.20.0.16/24` (`eth1` / `ens4` di `vmbr1=MGMT`)  
 > **Pengguna Utama:** `boaz` (Boaz Salossa)  
 
@@ -21,7 +21,7 @@ Dengan menyelesaikan pencapaian ini, Anda akan mengintegrasikan workstation Linu
 1. Menyediakan pengguna administratif lokal (`boaz`) dengan hak istimewa `sudo` tanpa kata sandi yang divalidasi melalui `visudo`.
 2. Membangun kepercayaan kriptografi dengan menginstal Nusantara Internal Root CA (`ca.pem`) ke dalam penyimpanan kepercayaan sistem Debian 12 (`ca-certificates`) dan memverifikasi rantai TLS tanpa melewati validasi.
 3. Konfigurasikan klien OpenVPN TUN (`/etc/openvpn/client/client.ovpn`) dengan otentikasi kredensial berbasis file (`/etc/openvpn/auth/user.txt`) dan izin sistem file yang ketat.
-4. Menerapkan resolusi DNS dinamis pasca-VPN sehingga zona internal (`nusantara.id` split-horizon dan `int.nusantara.id`) diselesaikan melalui `ns1.nusantara.id` (`10.10.10.10`) hanya saat terowongan aktif, dan kembali dengan lancar saat pemutusan sambungan.
+4. Menerapkan resolusi DNS dinamis pasca-VPN sehingga zona internal (`nusantara.id` split-horizon dan `int.nusantara.id`) diselesaikan melalui `int-mail.nusantara.id` (`10.0.1.10`) hanya saat terowongan aktif, dan kembali dengan lancar saat pemutusan sambungan.
 5. Verifikasi keterjangkauan ujung ke ujung, validasi TLS, dan fungsionalitas aplikasi di DMZ (`www.nusantara.id`, `vmbr4=DMZ`) dan INT (`www.int.nusantara.id`, `int-mail.nusantara.id`, email web Roundcube, `vmbr3=INT`).
 
 ---
@@ -32,13 +32,13 @@ Sebelum memulai Pencapaian 15, pencapaian hulu berikut harus operasional dan div
 
 | Tonggak Sejarah | Komponen yang Diperlukan | Tuan Rumah/IP | Jembatan / Pesawat | Ketergantungan Verifikasi |
 | :--- | :--- | :--- | :--- | :--- |
-| **M01–M02** | OS Dasar, Jaringan Statis, zona `nftables` WAN/DMZ/INT | `gw.nusantara.id` (`200.200.200.1`) | `vmbr1=MGMT`, `vmbr2=WAN`, `vmbr3=INT`, `vmbr4=DMZ` | Penerusan DNAT WAN-ke-DMZ dan VPN-ke-INT |
-| **M03** | DNS Resmi (`nusantara.id`, `int.nusantara.id`, PTR) | `ns1.nusantara.id` (`10.10.10.10`) | `vmbr4=DMZ` | Catatan internal A/AAAA/MX/PTR |
-| **M04** | PKI Internal / Root CA (`ca.pem`) | `ca.int.nusantara.id` (`172.20.0.14`) | `vmbr1=MGMT` | Sertifikat server yang ditandatangani untuk HAProxy, OpenVPN, Mail |
-| **M05–M06** | Direktori OpenLDAP (`dc=nusantara,dc=id`) | `ldap.int.nusantara.id` (`10.20.20.10`) | `vmbr3=INT` | Kredensial `uid=boaz` untuk VPN dan Mail |
-| **M07–M08** | Pengakhiran HAProxy TLS & backend Nginx | `proxy.nusantara.id` (`10.10.10.20`) | `vmbr4=DMZ` | `www.nusantara.id`, `www.int.nusantara.id` |
-| **M09–M10** | Server OpenVPN (`tun0` `10.8.0.1/24`, UDP 1194) | `gw.nusantara.id` (`200.200.200.1`) | `vmbr2=WAN` -> `tun0` | Rute yang didorong (`10.10.10.0/24`, `10.20.20.0/24`) & DNS |
-| **M11–M12** | Postfix, Tempat Perlindungan Merpati, Roundcube | `mail.int.nusantara.id` (`10.20.20.30`) | `vmbr3=INT` | Email web HTTPS `int-mail.nusantara.id` |
+| **M01–M02** | OS Dasar, Jaringan Statis, zona `nftables` WAN/DMZ/INT | `fw.nusantara.id` (`200.200.200.254`) | `vmbr1=MGMT`, `vmbr2=WAN`, `vmbr3=INT`, `vmbr4=DMZ` | Penerusan DNAT WAN-ke-DMZ dan VPN-ke-INT |
+| **M03** | DNS Resmi (`nusantara.id`, `int.nusantara.id`, PTR) | `int-mail.nusantara.id` (`10.0.1.10`) | `vmbr4=DMZ` | Catatan internal A/AAAA/MX/PTR |
+| **M04** | PKI Internal / Root CA (`ca.pem`) | `int-mail.nusantara.id` (`172.20.0.11`) | `vmbr1=MGMT` | Sertifikat server yang ditandatangani untuk HAProxy, OpenVPN, Mail |
+| **M05–M06** | Direktori OpenLDAP (`dc=nusantara,dc=id`) | `int-mail.nusantara.id` (`10.0.1.10`) | `vmbr3=INT` | Kredensial `uid=boaz` untuk VPN dan Mail |
+| **M07–M08** | Pengakhiran HAProxy TLS & backend Nginx | `web-lb.nusantara.id` (`10.0.2.10`) | `vmbr4=DMZ` | `www.nusantara.id`, `www.int.nusantara.id` |
+| **M09–M10** | Server OpenVPN (`tun0` `10.0.10.1/24`, UDP 1194) | `fw.nusantara.id` (`200.200.200.254`) | `vmbr2=WAN` -> `tun0` | Rute yang didorong (`10.0.1.0/24`, `10.0.2.0/24`) & DNS |
+| **M11–M12** | Postfix, Tempat Perlindungan Merpati, Roundcube | `int-mail.nusantara.id` (`10.0.1.10`) | `vmbr3=INT` | Email web HTTPS `int-mail.nusantara.id` |
 
 ---
 
@@ -50,28 +50,28 @@ Dalam lingkungan produksi, titik akhir road-warrior menghadapi empat tantangan t
 
 1. **Pemisahan Hak Istimewa:** Beroperasi sebagai `root` untuk tugas sehari-hari paling sedikit melanggar hak istimewa dan menghilangkan kemampuan audit. Akun pengguna khusus (`boaz`) harus disediakan dengan elevasi `sudo` yang diperiksa sintaksisnya.
 2. **Kepercayaan PKI Pribadi:** Browser publik dan alat CLI (`curl`, `openssl`, `git`) menolak sertifikat yang ditandatangani oleh CA internal (`SEC_ERROR_UNKNOWN_ISSUER` / `unable to get local issuer certificate`). CA internal harus secara eksplisit ditambatkan dalam bundel kepercayaan OS (`/etc/ssl/certs/ca-certificates.crt`) daripada dilewati dengan tanda tidak aman seperti `curl -k`.
-3. **Perutean & Otentikasi Terowongan Terpisah:** Klien berada di `200.200.200.100/24` (`vmbr2=WAN`) dan harus mencapai `10.20.20.0/24` (`vmbr3=INT`) dan `10.10.10.0/24` (`vmbr4=DMZ`) melalui antarmuka Layer 3 terenkripsi `tun0` (`10.8.0.0/24`) diautentikasi terhadap OpenLDAP.
-4. **Pencegahan Kebocoran DNS Split-Horizon:** Sebelum koneksi VPN, `client.nusantara.id` tidak dapat menjangkau `10.10.10.10`. Setelah tersambung, jika `/etc/resolv.conf` masih menunjuk ke pemecah masalah publik/WAN, kueri untuk `www.int.nusantara.id` atau `int-mail.nusantara.id` akan gagal dengan `NXDOMAIN`. OpenVPN harus secara dinamis memperbarui penyelesai lokal menggunakan `dhcp-option DNS` yang didorong oleh server dan memulihkan penyelesai asli saat pemutusan sambungan.
+3. **Perutean & Otentikasi Terowongan Terpisah:** Klien berada di `200.200.200.100/24` (`vmbr2=WAN`) dan harus mencapai `10.0.1.0/24` (`vmbr3=INT`) dan `10.0.2.0/24` (`vmbr4=DMZ`) melalui antarmuka Layer 3 terenkripsi `tun0` (`10.0.10.0/24`) diautentikasi terhadap OpenLDAP.
+4. **Pencegahan Kebocoran DNS Split-Horizon:** Sebelum koneksi VPN, `client.nusantara.id` tidak dapat menjangkau `10.0.1.10`. Setelah tersambung, jika `/etc/resolv.conf` masih menunjuk ke pemecah masalah publik/WAN, kueri untuk `www.int.nusantara.id` atau `int-mail.nusantara.id` akan gagal dengan `NXDOMAIN`. OpenVPN harus secara dinamis memperbarui penyelesai lokal menggunakan `dhcp-option DNS` yang didorong oleh server dan memulihkan penyelesai asli saat pemutusan sambungan.
 
 ---
 
 ## D. Konsep & Teori Inti
 
 ### 1. Arsitektur Trust Store Linux (Debian 12 vs. RHEL-Family)
-Klien TLS memvalidasi rantai sertifikat server kembali ke sertifikat akar yang dipercaya secara lokal (RFC 5280). Di Debian 12 (Kutu Buku):
+Klien TLS memvalidasi rantai sertifikat server kembali ke sertifikat akar yang dipercaya secara lokal (RFC 5280). Di Debian 12 (Bookworm):
 - **Direktori Jangkar Kepercayaan Sistem:** `/usr/local/share/ca-certificates/` menyimpan sertifikat PEM yang ditambahkan administrator dengan **ekstensi wajib `.crt`** (meskipun file sumber bernama `ca.pem`).
 - **Pembuatan Paket:** `update-ca-certificates` membaca `/etc/ca-certificates.conf`, `/usr/share/ca-certificates/`, dan `/usr/local/share/ca-certificates/*.crt`, membuat symlink hash subjek di `/etc/ssl/certs/` (`openssl x509 -hash`), dan menggabungkan semua akar tepercaya ke dalam `/etc/ssl/certs/ca-certificates.crt`.
 - **Pengecualian Database NSS:** Browser GUI (Firefox, Chromium) menggunakan **Layanan Keamanan Jaringan (NSS)** database SQLite (`~/.pki/nssdb` atau profil Firefox `cert9.db`) daripada `/etc/ssl/certs/ca-certificates.crt` kecuali `p11-kit-trust` dijembatani atau `certutil` digunakan.
 - *Perbandingan RHEL-Family:* Di RHEL/Rocky/AlmaLinux, root kustom ditempatkan di `/etc/pki/ca-trust/source/anchors/` (menerima `.pem` atau `.crt`) dan dikompilasi melalui `update-ca-trust extract` ke dalam `/etc/pki/tls/certs/ca-bundle.crt`.
 
 ### 2. Mode OpenVPN `tun` vs. Mode `tap`
-- **`dev tun` (Terowongan IP Lapisan 3):** Merangkum paket IP di dalam UDP (port default `1194`) atau muatan TCP. Tidak ada siaran Ethernet/overhead ARP; berskala dengan rapi untuk subnet perusahaan yang dirutekan (`10.10.10.0/24`, `10.20.20.0/24`).
+- **`dev tun` (Terowongan IP Lapisan 3):** Merangkum paket IP di dalam UDP (port default `1194`) atau muatan TCP. Tidak ada siaran Ethernet/overhead ARP; berskala dengan rapi untuk subnet perusahaan yang dirutekan (`10.0.1.0/24`, `10.0.2.0/24`).
 - **`dev tap` (Layer 2 Ethernet Tunnel):** Mengemulasi switch Ethernet virtual, membawa frame ARP/siaran. Tidak perlu dan boros bandwidth untuk akses L3 yang dirutekan.
 - **Saluran Kontrol vs. Saluran Data:** OpenVPN memisahkan negosiasi bidang kendali TLS (sertifikat, `auth-user-pass`, opsi yang didorong) dari enkripsi bidang data simetris (`AES-256-GCM` / `CHACHA20-POLY1305` melalui `data-ciphers`).
 
 ### 3. Mekanisme Kait DNS Dinamis
-OpenVPN sendiri tidak menulis ulang `/etc/resolv.conf`. Sebaliknya, ketika server mendorong `push "dhcp-option DNS 10.10.10.10"` dan `push "dhcp-option DOMAIN int.nusantara.id"`, klien memanggil skrip kait eksternal (`up` dan `down`) yang diaktifkan oleh `script-security 2`:
-- Dengan `openresolv` / `resolvconf`: `/etc/openvpn/update-resolv-conf` mem-parsing variabel lingkungan `foreign_option_*` dan menambahkan `nameserver 10.10.10.10` ke `/etc/resolv.conf`.
+OpenVPN sendiri tidak menulis ulang `/etc/resolv.conf`. Sebaliknya, ketika server mendorong `push "dhcp-option DNS 10.0.1.10"` dan `push "dhcp-option DOMAIN nusantara.id"`, klien memanggil skrip kait eksternal (`up` dan `down`) yang diaktifkan oleh `script-security 2`:
+- Dengan `openresolv` / `resolvconf`: `/etc/openvpn/update-resolv-conf` mem-parsing variabel lingkungan `foreign_option_*` dan menambahkan `nameserver 10.0.1.10` ke `/etc/resolv.conf`.
 - Dengan `systemd-resolved`: `/etc/openvpn/update-systemd-resolved` (dari `openvpn-systemd-resolved`) mengonfigurasi DNS pemisahan per tautan pada `tun0` melalui D-Bus (`resolvectl`).
 
 ### 4. Peningkatan Hak Istimewa & `sudoers` yang Gagal Ditutup
@@ -84,41 +84,39 @@ OpenVPN sendiri tidak menulis ulang `/etc/resolv.conf`. Sebaliknya, ketika serve
 ```mermaid
 flowchart LR
     subgraph WAN["vmbr2=WAN (200.200.200.0/24)"]
-        C["client.nusantara.id<br/>eth0: 200.200.200.100<br/>tun0: 10.8.0.x<br/>User: boaz"]
+        C["client.nusantara.id<br/>eth0: 200.200.200.100<br/>tun0: 10.0.10.x<br/>User: boaz"]
     end
 
-    subgraph GW["Gateway (gw.nusantara.id)"]
-        OVPN["OpenVPN Server<br/>UDP 1194 | tun0: 10.8.0.1"]
+    subgraph GW["Gateway (fw.nusantara.id)"]
+        OVPN["OpenVPN Server<br/>UDP 1194 | tun0: 10.0.10.1"]
         NFT["nftables<br/>DNAT / Forward / Masquerade"]
     end
 
-    subgraph DMZ["vmbr4=DMZ (10.10.10.0/24)"]
-        DNS["ns1.nusantara.id<br/>10.10.10.10"]
-        PROXY["proxy.nusantara.id<br/>HAProxy 443<br/>10.10.10.20"]
-        WEBDMZ["web-dmz.nusantara.id<br/>Nginx 80<br/>10.10.10.30"]
+    subgraph DMZ["vmbr4=DMZ (10.0.2.0/24)"]
+        PROXY["web-lb.nusantara.id<br/>HAProxy 443<br/>10.0.2.10"]
+        WEB1["web-01.nusantara.id<br/>Nginx 8080<br/>10.0.2.11"]
+        WEB2["web-02.nusantara.id<br/>Nginx 8080<br/>10.0.2.12"]
     end
 
-    subgraph INT["vmbr3=INT (10.20.20.0/24)"]
-        LDAP["ldap.int.nusantara.id<br/>10.20.20.10"]
-        WEBINT["web-int.int.nusantara.id<br/>10.20.20.20"]
-        MAIL["mail.int.nusantara.id<br/>Postfix/Dovecot/Roundcube<br/>10.20.20.30"]
+    subgraph INT["vmbr3=INT (10.0.1.0/24)"]
+        INTMAIL["int-mail.nusantara.id<br/>10.0.1.10<br/>DNS / LDAP / CA / Mail"]
     end
 
     C -- "1. UDP 1194 (TLS + LDAP Auth)" --> OVPN
-    OVPN -- "2. Verify user" --> LDAP
-    OVPN -- "3. Push routes + DNS 10.10.10.10" --> C
-    C -- "4. DNS Query (tun0)" --> DNS
+    OVPN -- "2. Verify user" --> INTMAIL
+    OVPN -- "3. Push routes + DNS 10.0.1.10" --> C
+    C -- "4. DNS Query (tun0)" --> INTMAIL
     C -- "5. HTTPS 443 (via WAN DNAT or tun0)" --> PROXY
-    PROXY --> WEBDMZ
-    PROXY --> WEBINT
-    PROXY --> MAIL
+    PROXY --> WEB1
+    PROXY --> WEB2
+    PROXY --> INTMAIL
 ```
 
 
 **Ringkasan Jalur Paket:**
-1. **Pra-VPN:** `client.nusantara.id` (`200.200.200.100`, `vmbr2=WAN`) dapat mencapai `www.nusantara.id` hanya jika WAN DNAT (`200.200.200.1:443 -> 10.10.10.20:443`) aktif dan DNS publik/host menyelesaikan `www.nusantara.id` ke `200.200.200.1`. `10.20.20.0/24` (`vmbr3=INT`) sama sekali tidak dapat dijangkau.
-2. **Pembentukan VPN:** `openvpn` membuka UDP `1194` ke `200.200.200.1`, memverifikasi sertifikat server terhadap `nusantara-ca.crt`, mengirim `boaz` / `Skill39!` dari `/etc/openvpn/auth/user.txt`, dan menerima `tun0` (`10.8.0.x/24`), rute untuk `10.10.10.0/24` (`vmbr4=DMZ`) dan `10.20.20.0/24` (`vmbr3=INT`), dan `DNS 10.10.10.10`.
-3. **Pasca-VPN:** Kait `up` memperbarui DNS; `curl https://www.int.nusantara.id` memutuskan ke `10.10.10.20`, melintasi `tun0 -> gw.nusantara.id -> proxy.nusantara.id -> web-int.int.nusantara.id`, dan memvalidasi sertifikat server terhadap `/etc/ssl/certs/ca-certificates.crt`.
+1. **Pra-VPN:** `client.nusantara.id` (`200.200.200.100`, `vmbr2=WAN`) dapat mencapai `www.nusantara.id` hanya jika WAN DNAT (`200.200.200.254:443 -> 10.0.2.10:443`) aktif dan DNS publik/host menyelesaikan `www.nusantara.id` ke `200.200.200.254`. `10.0.1.0/24` (`vmbr3=INT`) sama sekali tidak dapat dijangkau.
+2. **Pembentukan VPN:** `openvpn` membuka UDP `1194` ke `200.200.200.254`, memverifikasi sertifikat server terhadap `nusantara-ca.crt`, mengirim `boaz` / `Skill39!` dari `/etc/openvpn/auth/user.txt`, dan menerima `tun0` (`10.0.10.x/24`), rute untuk `10.0.2.0/24` (`vmbr4=DMZ`) dan `10.0.1.0/24` (`vmbr3=INT`), dan `DNS 10.0.1.10`.
+3. **Pasca-VPN:** Kait `up` memperbarui DNS; `curl https://www.int.nusantara.id` memutuskan ke `10.0.2.10`, melintasi `tun0 -> fw.nusantara.id -> web-lb.nusantara.id -> web-lb.nusantara.id`, dan memvalidasi sertifikat server terhadap `/etc/ssl/certs/ca-certificates.crt`.
 
 ---
 
@@ -165,11 +163,11 @@ sudo apt-get install -y openvpn openresolv ca-certificates curl dnsutils openssl
 > **Catatan:** Di Debian 12 Bookworm, jika `systemd-resolved` aktif (`systemctl is-active systemd-resolved`), instal `openvpn-systemd-resolved` sebagai ganti `openresolv`, dan rujuk `/etc/openvpn/update-systemd-resolved` di `client.ovpn`. Jika standar `/etc/resolv.conf` + `resolvconf` digunakan, `openresolv` menyediakan `/etc/openvpn/update-resolv-conf`.
 
 ### Langkah 3: Instal `ca.pem` ke dalam Debian 12 OS Trust Store
-Salin `ca.pem` dari `ca.int.nusantara.id` (melalui `vmbr1=MGMT` `172.20.0.14`) ke `/usr/local/share/ca-certificates/` dengan ekstensi `.crt`:
+Salin `ca.pem` dari `int-mail.nusantara.id` (melalui `vmbr1=MGMT` `172.20.0.11`) ke `/usr/local/share/ca-certificates/` dengan ekstensi `.crt`:
 
 ```bash
 # Fetch ca.pem over MGMT plane (example using scp)
-scp boaz@172.20.0.14:/etc/ssl/ca/ca.pem /tmp/ca.pem
+scp boaz@172.20.0.11:/opt/grading/ca/ca.pem /tmp/ca.pem
 
 # Verify it is a valid X.509 CA certificate before trusting
 openssl x509 -in /tmp/ca.pem -noout -subject -issuer -dates -ext basicConstraints
@@ -217,7 +215,7 @@ Buat `/etc/openvpn/client/client.ovpn`:
 client
 dev tun
 proto udp
-remote 200.200.200.1 1194
+remote 200.200.200.254 1194
 resolv-retry infinite
 nobind
 persist-key
@@ -405,7 +403,7 @@ done.
 ### 3.`openvpn`
 
 #### A. Masalah & Motivasi
-Dari `vmbr2=WAN` (`200.200.200.100/24`), `client.nusantara.id` tidak dapat merutekan ke subnet RFC 1918 pribadi (`10.10.10.0/24` DMZ, `10.20.20.0/24` INT). `openvpn` membuat terowongan Layer 3 yang diautentikasi dan terenkripsi (`tun0`) melalui UDP `1194`, menerima konfigurasi IP/rute/DNS dinamis dari `gw.nusantara.id`, dan memanggil skrip kait DNS.
+Dari `vmbr2=WAN` (`200.200.200.100/24`), `client.nusantara.id` tidak dapat merutekan ke subnet RFC 1918 pribadi (`10.0.2.0/24` DMZ, `10.0.1.0/24` INT). `openvpn` membuat terowongan Layer 3 yang diautentikasi dan terenkripsi (`tun0`) melalui UDP `1194`, menerima konfigurasi IP/rute/DNS dinamis dari `fw.nusantara.id`, dan memanggil skrip kait DNS.
 
 #### B. Identitas Perintah
 - **Biner:** `/usr/sbin/openvpn`
@@ -448,11 +446,11 @@ sudo openvpn --config /etc/openvpn/client/client.ovpn
 ```bash
 $ sudo openvpn --config /etc/openvpn/client/client.ovpn
 ...
-2026-11-29 10:05:12 Peer Connection Initiated with [AF_INET]200.200.200.1:1194
-2026-11-29 10:05:13 SENT CONTROL [gw.nusantara.id]: 'PUSH_REQUEST' (status=1)
-2026-11-29 10:05:13 PUSH: Received control message: 'PUSH_REPLY,route 10.10.10.0 255.255.255.0,route 10.20.20.0 255.255.255.0,dhcp-option DNS 10.10.10.10,tun-ipv6,route-gateway 10.8.0.1,topology subnet,ifconfig 10.8.0.2 255.255.255.0'
+2026-11-29 10:05:12 Peer Connection Initiated with [AF_INET]200.200.200.254:1194
+2026-11-29 10:05:13 SENT CONTROL [fw.nusantara.id]: 'PUSH_REQUEST' (status=1)
+2026-11-29 10:05:13 PUSH: Received control message: 'PUSH_REPLY,route 10.0.1.0 255.255.255.0,route 10.0.2.0 255.255.255.0,dhcp-option DNS 10.0.1.10,tun-ipv6,route-gateway 10.0.10.1,topology subnet,ifconfig 10.0.10.2 255.255.255.0'
 2026-11-29 10:05:13 TUN/TAP device tun0 opened
-2026-11-29 10:05:13 /etc/openvpn/update-resolv-conf tun0 1500 0 10.8.0.2 255.255.255.0 init
+2026-11-29 10:05:13 /etc/openvpn/update-resolv-conf tun0 1500 0 10.0.10.2 255.255.255.0 init
 2026-11-29 10:05:13 Initialization Sequence Completed
 ```
 
@@ -463,10 +461,10 @@ $ sudo openvpn --config /etc/openvpn/client/client.ovpn
 - **Contoh tandingan (Berjalan tanpa `sudo`):** Gagal dengan `ERROR: Cannot ioctl TUNSETIFF tun: Operation not permitted (errno=1)`.
 
 #### I. Verifikasi & Pemecahan Masalah
-- `ip -4 addr show tun0` (harus menunjukkan `10.8.0.x/24`).
-- `ip route show dev tun0` (harus menunjukkan `10.10.10.0/24` dan `10.20.20.0/24`).
-- `AUTH_FAILED` -> centang `/etc/openvpn/auth/user.txt` untuk spasi tambahan/CRLF atau uji `ldapwhoami` di `gw.nusantara.id`.
-- `TLS Error: TLS key negotiation failed to occur within 60 seconds` -> UDP `1194` diblokir pada rantai `vmbr2=WAN` atau `gw.nusantara.id` `nftables` `input`.
+- `ip -4 addr show tun0` (harus menunjukkan `10.0.10.x/24`).
+- `ip route show dev tun0` (harus menunjukkan `10.0.2.0/24` dan `10.0.1.0/24`).
+- `AUTH_FAILED` -> centang `/etc/openvpn/auth/user.txt` untuk spasi tambahan/CRLF atau uji `ldapwhoami` di `fw.nusantara.id`.
+- `TLS Error: TLS key negotiation failed to occur within 60 seconds` -> UDP `1194` diblokir pada rantai `vmbr2=WAN` atau `fw.nusantara.id` `nftables` `input`.
 
 #### J. Penemuan & Transfer
 - `man 8 openvpn`, `openvpn --help`, `/usr/share/doc/openvpn/`
@@ -494,7 +492,7 @@ curl [options] <URL>
 #### D. Penjelasan Token demi Token
 
 ```bash
-curl -fsS -I --resolve www.int.nusantara.id:443:10.10.10.20 https://www.int.nusantara.id
+curl -fsS -I --resolve www.int.nusantara.id:443:10.0.2.10 https://www.int.nusantara.id
 ```
 
 
@@ -531,11 +529,11 @@ content-type: text/html
 #### H. Variasi & Contoh Kontra
 - **Valid (Lacak Jabat Tangan TLS):** `curl -vI https://int-mail.nusantara.id 2>&1 | grep -E 'SSL|subject|issuer|HTTP/'`
 - **Contoh tandingan (`-f` Hilang):** `curl -sI https://www.int.nusantara.id` keluar dari `0` meskipun HAProxy mengembalikan `HTTP/1.1 503 Service Unavailable`, menyebabkan skrip naif melaporkan `PASS` palsu.
-- **Contoh tandingan (Menggunakan IP di URL):** `curl https://10.10.10.20` gagal dengan `curl: (60) SSL: no alternative certificate subject name matches target host name '10.10.10.20'` dan merusak HAProxy SNI/Host ACL. Gunakan `--resolve` sebagai gantinya.
+- **Contoh tandingan (Menggunakan IP di URL):** `curl https://10.0.2.10` gagal dengan `curl: (60) SSL: no alternative certificate subject name matches target host name '10.0.2.10'` dan merusak HAProxy SNI/Host ACL. Gunakan `--resolve` sebagai gantinya.
 
 #### I. Verifikasi & Pemecahan Masalah
-- Keluar dari `6`: DNS rusak (`cat /etc/resolv.conf`, `dig @10.10.10.10 ...`).
-- Keluar dari `7`: Perutean atau penurunan `nftables` (`ip route get 10.10.10.20`, `nc -zv 10.10.10.20 443`).
+- Keluar dari `6`: DNS rusak (`cat /etc/resolv.conf`, `dig @10.0.1.10 ...`).
+- Keluar dari `7`: Perutean atau penurunan `nftables` (`ip route get 10.0.2.10`, `nc -zv 10.0.2.10 443`).
 - Keluar dari `60`: CA Tidak Tepercaya (`update-ca-certificates`) atau ketidakcocokan SAN (`openssl s_client -connect ...`).
 
 #### J. Penemuan & Transfer
@@ -585,7 +583,7 @@ boaz ALL=(ALL) NOPASSWD: ALL\n
 | `client` | Tandai makro | Diperluas ke `tls-client` + `pull` (menerima rute yang didorong dan `dhcp-option` dari server) |
 | `dev tun` | Kata kunci | Membuka terowongan IP Lapisan 3 `/dev/net/tun` |
 | `proto udp` | Kata kunci | Memilih transportasi UDP (menghindari runtuhnya kemacetan TCP-over-TCP) |
-| `remote 200.200.200.1 1194` | `<IP/host> <port>` | Targetkan IP WAN `gw.nusantara.id` (`vmbr2=WAN`) dan port UDP |
+| `remote 200.200.200.254 1194` | `<IP/host> <port>` | Targetkan IP WAN `fw.nusantara.id` (`vmbr2=WAN`) dan port UDP |
 | `ca /usr/local/share/ca-certificates/nusantara-ca.crt` | `<filepath>` | Menjangkarkan verifikasi sertifikasi server OpenVPN ke Nusantara Root CA |
 | `remote-cert-tls server` | Kata kunci | Menerapkan X.509 `Extended Key Usage = TLS Web Server Authentication`; memblokir MITM menggunakan sertifikat klien lain |
 | `tls-version-min 1.2` | Rangkaian versi | Menolak jabat tangan TLS 1.0/1.1 yang tidak berlaku lagi |
@@ -593,7 +591,7 @@ boaz ALL=(ALL) NOPASSWD: ALL\n
 | `auth-user-pass /etc/openvpn/auth/user.txt` | `<filepath>` | Menyediakan nama pengguna/kata sandi ke server plugin PAM/LDAP |
 | `auth-nocache` | Bendera | Nol kata sandi yang di-cache di OpenVPN RAM segera setelah otentikasi |
 | `script-security 2` | Bilangan Bulat (`0`–`3`) | Level `2` memungkinkan eksekusi skrip shell `up` dan `down` bawaan/pengguna |
-| `up /etc/openvpn/update-resolv-conf` | `<command>` | Dipanggil ketika `tun0` muncul; membaca `foreign_option_*` env vars untuk menyuntikkan `10.10.10.10` |
+| `up /etc/openvpn/update-resolv-conf` | `<command>` | Dipanggil ketika `tun0` muncul; membaca `foreign_option_*` env vars untuk menyuntikkan `10.0.1.10` |
 | `down /etc/openvpn/update-resolv-conf` | `<command>` | Dipanggil pada pembongkaran terowongan untuk memulihkan `/etc/resolv.conf` pra-VPN |
 
 - **Perilaku Muat Ulang:** Diuraikan **hanya saat proses dimulai** (`systemctl restart openvpn-client@client` diperlukan setelah pengeditan).
@@ -625,11 +623,11 @@ Jalankan semua pemeriksaan sebagai `boaz` di `client.nusantara.id` saat OpenVPN 
 | :--- | :--- | :--- |
 | **Pengguna & Sudo** | `id boaz && sudo -n whoami` | `uid=... (boaz) ... sudo` dan `root` tanpa perintah kata sandi |
 | **CA Kepercayaan** | `ls -l /etc/ssl/certs/ \| grep nusantara` | Tautan Sim `nusantara-ca.pem -> /usr/local/share/ca-certificates/nusantara-ca.crt` |
-| **Antarmuka VPN** | `ip -4 addr show tun0` | `inet 10.8.0.x/24` (atau rekan `/32`) menyatakan `UP` / `UNKNOWN` |
-| **Rute VPN** | `ip route \| grep -E '10\.(10\.10\|20\.20)\.0/24'` | Baik `10.10.10.0/24` dan `10.20.20.0/24` mengarahkan `dev tun0` |
-| **DNS Pasca-VPN** | `cat /etc/resolv.conf` (atau `resolvectl status tun0`) | `nameserver 10.10.10.10` aktif |
-| **Resolusi DNS** | `dig +short www.int.nusantara.id int-mail.nusantara.id` | Memutuskan ke DMZ/INT IP melalui `10.10.10.10` |
-| **Ping INT/DMZ** | `ping -c 2 10.10.10.10 && ping -c 2 10.20.20.30` | `0% packet loss` ke DMZ (`vmbr4=DMZ`) dan INT (`vmbr3=INT`) |
+| **Antarmuka VPN** | `ip -4 addr show tun0` | `inet 10.0.10.x/24` (atau rekan `/32`) menyatakan `UP` / `UNKNOWN` |
+| **Rute VPN** | `ip route \| grep -E '10\.0\.(1\|2)\.0/24'` | Baik `10.0.2.0/24` dan `10.0.1.0/24` mengarahkan `dev tun0` |
+| **DNS Pasca-VPN** | `cat /etc/resolv.conf` (atau `resolvectl status tun0`) | `nameserver 10.0.1.10` aktif |
+| **Resolusi DNS** | `dig +short www.int.nusantara.id int-mail.nusantara.id` | Memutuskan ke DMZ/INT IP melalui `10.0.1.10` |
+| **Ping INT/DMZ** | `ping -c 2 10.0.1.10 && ping -c 2 10.0.1.10` | `0% packet loss` ke DMZ (`vmbr4=DMZ`) dan INT (`vmbr3=INT`) |
 | **HTTPS DMZ** | `curl -fsS -I https://www.nusantara.id \| head -n 5` | `HTTP/2 200` (atau `HTTP/1.1 200 OK`), nol bendera `-k` |
 | **HTTPS INT** | `curl -fsS -I https://www.int.nusantara.id \| head -n 5` | `HTTP/2 200`, rantai TLS yang valid |
 | **HTTPS Roundcube** | `curl -fsSL https://int-mail.nusantara.id \| grep -i roundcube` | HTML login Roundcube dikembalikan melalui TLS |
@@ -642,7 +640,7 @@ Jalankan semua pemeriksaan sebagai `boaz` di `client.nusantara.id` saat OpenVPN 
 1. **`ca.pem` disalin tanpa ekstensi `.crt`:** `update-ca-certificates` secara diam-diam mengabaikan file `.pem` di `/usr/local/share/ca-certificates/`, sehingga menghasilkan `curl: (60)`.
 2. **OpenVPN terhubung, tetapi `www.int.nusantara.id` mengembalikan `NXDOMAIN`:** `script-security 2` atau `up /etc/openvpn/update-resolv-conf` hilang, atau `openresolv` tidak diinstal.
 3. **`AUTH_FAILED` dari OpenVPN:** `/etc/openvpn/auth/user.txt` memiliki spasi tambahan, Windows CRLF (`\r\n`), atau `boaz` tidak ada / memiliki kata sandi berbeda di OpenLDAP.
-4. **Terowongan naik, `10.20.20.30` tidak dapat dijangkau:** `gw.nusantara.id` tidak memiliki `ip_forward=1`, `nftables` `forward` penurunan rantai `tun0 -> vmbr3=INT`, atau `client.ovpn` tidak memiliki rute dorong.
+4. **Terowongan naik, `10.0.1.10` tidak dapat dijangkau:** `fw.nusantara.id` tidak memiliki `ip_forward=1`, `nftables` `forward` penurunan rantai `tun0 -> vmbr3=INT`, atau `client.ovpn` tidak memiliki rute dorong.
 
 ---
 
@@ -651,11 +649,11 @@ Jalankan semua pemeriksaan sebagai `boaz` di `client.nusantara.id` saat OpenVPN 
 ### Latihan Lab: Diagnosis DNS Pasca-VPN & Kegagalan Kepercayaan
 1. **Inject Fault:** Pada `client.nusantara.id`, beri komentar `up /etc/openvpn/update-resolv-conf` di `/etc/openvpn/client/client.ovpn` dan ganti nama `/usr/local/share/ca-certificates/nusantara-ca.crt` menjadi `.pem`, lalu jalankan `sudo update-ca-certificates --fresh` dan mulai ulang OpenVPN.
 2. **Amati Gejalanya:**
-   - `ip route` menunjukkan `10.20.20.0/24 dev tun0`, dan `ping 10.20.20.30` berhasil.
+   - `ip route` menunjukkan `10.0.1.0/24 dev tun0`, dan `ping 10.0.1.10` berhasil.
    - `dig www.int.nusantara.id` mengembalikan `NXDOMAIN` (atau `SERVFAIL`).
-   - `curl --resolve www.nusantara.id:443:10.10.10.20 https://www.nusantara.id` gagal dengan `curl: (60) SSL certificate problem: unable to get local issuer certificate`.
+   - `curl --resolve www.nusantara.id:443:10.0.2.10 https://www.nusantara.id` gagal dengan `curl: (60) SSL certificate problem: unable to get local issuer certificate`.
 3. **Isolasi & Remediasi:**
-   - Centang `/etc/resolv.conf` -> `10.10.10.10` hilang. Aktifkan kembali hook `up`/`down` dan mulai ulang OpenVPN.
+   - Centang `/etc/resolv.conf` -> `10.0.1.10` hilang. Aktifkan kembali hook `up`/`down` dan mulai ulang OpenVPN.
    - Cek `/etc/ssl/certs/ca-certificates.crt` -> Nusantara CA yang hilang. Ganti nama menjadi `.crt` dan jalankan `sudo update-ca-certificates`.
 4. **Verifikasi:** Jalankan kembali Matriks Verifikasi Bagian I secara lengkap.
 
@@ -685,7 +683,7 @@ Milestone 15 selesai ketika:
 - [ ] `boaz` ada, diautentikasi dengan `Skill39!`, dan telah memvalidasi `sudo` tanpa kata sandi.
 - [ ] `nusantara-ca.crt` diinstal dan `update-ca-certificates` keluar dari `0` dengan CA ada di `/etc/ssl/certs/ca-certificates.crt`.
 - [ ] `openvpn` terhubung dengan rapi (`Initialization Sequence Completed`) menggunakan `/etc/openvpn/auth/user.txt`.
-- [ ] `tun0` merutekan `10.10.10.0/24` dan `10.20.20.0/24`, dan `10.10.10.10` adalah penyelesai DNS yang aktif.
+- [ ] `tun0` merutekan `10.0.2.0/24` dan `10.0.1.0/24`, dan `10.0.1.10` adalah penyelesai DNS yang aktif.
 - [ ] `https://www.nusantara.id`, `https://www.int.nusantara.id`, dan `https://int-mail.nusantara.id` (Roundcube) semuanya berhasil tanpa peringatan TLS.
 
 ---
@@ -694,7 +692,7 @@ Milestone 15 selesai ketika:
 
 1. Mengapa `update-ca-certificates` mengabaikan `/usr/local/share/ca-certificates/ca.pem` di Debian 12?
 2. Apa risiko keamanan jika `remote-cert-tls server` dihilangkan di `client.ovpn`?
-3. Jelaskan mengapa `ping 10.20.20.30` bisa berhasil melalui OpenVPN sementara `curl https://www.int.nusantara.id` masih gagal dengan `Could not resolve host`.
+3. Jelaskan mengapa `ping 10.0.1.10` bisa berhasil melalui OpenVPN sementara `curl https://www.int.nusantara.id` masih gagal dengan `Could not resolve host`.
 4. Mengapa `visudo -c -f /etc/sudoers.d/boaz` wajib dilakukan sebelum mengakhiri sesi root, dan mengapa `/etc/sudoers.d/boaz.conf` diabaikan secara diam-diam?
 
 ---

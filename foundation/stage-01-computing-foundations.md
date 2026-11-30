@@ -149,18 +149,22 @@ Calculate your age or a favorite number in binary:
 - **Assuming binary is only for numbers**: Text (ASCII/UTF-8), pixel colors (RGB values), audio waveforms, and compiled machine code instructions are all sequences of bytes given distinct meaning by software.
 
 ### 12. Verification & Evidence
-Let us inspect how the computer stores text in memory:
+Let us inspect how the computer stores text in memory using standard Python 3 (available by default on modern Linux installations, without needing external tools or premature shell pipelines):
 
 ```bash
-# Inspect the raw hexadecimal and ASCII representation of a string
-echo -n "HELLO" | xxd
+# Inspect the raw hexadecimal bytes representing each character of a string
+python3 -c "print('HELLO'.encode('utf-8').hex(' '))"
 ```
 Output:
 ```text
-00000000: 4845 4c4c 4f                             HELLO
+48 45 4c 4c 4f
 ```
 - `48` hex = `01001000` binary = \(64 + 8 = 72\) decimal = ASCII letter `H`.
 - `45` hex = `01000101` binary = \(64 + 4 + 1 = 69\) decimal = ASCII letter `E`.
+- `4c` hex = `01001100` binary = \(64 + 8 + 4 = 76\) decimal = ASCII letter `L`.
+- `4f` hex = `01001111` binary = \(64 + 8 + 4 + 2 + 1 = 79\) decimal = ASCII letter `O`.
+
+*(Note: If the optional hex utility `xxd` is installed on your system via `sudo apt install xxd`, running `echo -n "HELLO" | xxd` displays a combined hexadecimal and ASCII column view. Using Python allows zero-dependency byte inspection anywhere.)*
 
 ### 13. Practical Engineering Application
 In systems engineering, binary arithmetic is the foundation of IP subnetting (`/24`, `/28`), Linux file permissions (`chmod 755`), TCP packet flags (`SYN`, `ACK`, `FIN`), and hardware register configuration.

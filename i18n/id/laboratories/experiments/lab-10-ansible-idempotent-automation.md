@@ -102,33 +102,33 @@ cd ~/ansible-lab
 
 1. Buat `ansible.cfg`:
    ``` ini
-   [default]
-   inventaris = inventaris/prod/hosts.yml
-   remote_user = mungkin
-   host_key_checking = Salah
-   retry_files_enabled = Salah
+   [defaults]
+   inventory = inventories/prod/hosts.yml
+   remote_user = ansible
+   host_key_checking = False
+   retry_files_enabled = False
    stdout_callback = yaml
 
-[eskalasi_hak istimewa]
-   menjadi = Benar
-   menjadi_metode = sudo
+   [privilege_escalation]
+   become = True
+   become_method = sudo
    ```
 2. Buat `inventories/prod/hosts.yml`:
    ``` yaml
-   semua:
-     anak-anak:
-       server web:
-         tuan rumah:
+   all:
+     children:
+       webservers:
+         hosts:
            web01.sea.lab:
-             kemungkinan_host: 10.20.10.41
-             berat_backend: 100
+             ansible_host: 10.20.10.41
+             backend_weight: 100
            web02.sea.lab:
-             kemungkinan_host: 10.20.10.42
-             berat_backend: 100
-       penyeimbang beban:
-         tuan rumah:
+             ansible_host: 10.20.10.42
+             backend_weight: 100
+       loadbalancers:
+         hosts:
            lb01.sea.lab:
-             kemungkinan_host: 10.20.10.40
+             ansible_host: 10.20.10.40
    ```
 3. Buat `inventories/prod/group_vars/all.yml`:
    ``` yaml
@@ -139,8 +139,8 @@ cd ~/ansible-lab
 ### Tugas 2: Mengenkripsi Rahasia dengan Ansible Vault
 
 1. Buat file variabel terenkripsi untuk nilai sensitif (misalnya kata sandi statistik atau kunci pribadi TLS):
-   ``` pesta
-   brankas yang memungkinkan membuat inventaris/prod/group_vars/loadbalancers_vault.yml
+   ```bash
+   ansible-vault create inventories/prod/group_vars/loadbalancers_vault.yml
    ```
    Tambahkan:
    ``` yaml
@@ -148,9 +148,9 @@ cd ~/ansible-lab
    vault_haproxy_stats_pass: "StrongLabPass2026!"
    ```
    *(Catatan: Masukkan ke dalam `inventories/prod/group_vars/loadbalancers/vault.yml` sehingga Ansible memuat semua file secara otomatis di direktori `loadbalancers/`.)*
-   ``` pesta
-   mkdir -p inventory/prod/group_vars/loadbalancers
-   mv inventaris/prod/group_vars/loadbalancers_vault.yml inventaris/prod/group_vars/loadbalancers/vault.yml
+   ```bash
+   mkdir -p inventories/prod/group_vars/loadbalancers
+   mv inventories/prod/group_vars/loadbalancers_vault.yml inventories/prod/group_vars/loadbalancers/vault.yml
    ```
 
 ### Tugas 3: Membangun Peran `nginx_backend`
@@ -161,140 +161,140 @@ cd ~/ansible-lab
    ```
 2.`roles/nginx_backend/handlers/main.yml`:
    ``` yaml
-   - nama: Muat ulang nginx
-     layanan.builtin.mungkin:
-       nama: nginx
-       status: dimuat ulang
+   - name: Reload nginx
+     ansible.builtin.service:
+       name: nginx
+       state: reloaded
    ```
 3.`roles/nginx_backend/templates/app.conf.j2`:
-   ```nginx.dll
+   ```nginx
    # Dikelola oleh Ansible - jangan edit secara manual
-   pelayan {
-       dengarkan 80 default_server;
-       nama_server {{ domain_aplikasi }};
-       akar {{ nginx_docroot }};
-       indeks indeks.html;
+   server {
+       listen 80 default_server;
+       server_name {{ app_domain }};
+       root {{ nginx_docroot }};
+       index index.html;
 
        set_real_ip_from {{ lb_ip }};
-       real_ip_header X-Diteruskan-Untuk;
+       real_ip_header X-Forwarded-For;
 
-lokasi = /kesehatanz {
+       location = /healthz {
            access_log off;
-           kembalikan 200 "OK\n";
+           return 200 "OK\n";
        }
    }
    ```
 4.`roles/nginx_backend/tasks/main.yml`:
    ``` yaml
-   - nama: Instal Nginx
-     paket yang mungkin.dibangun:
-       nama: nginx
-       negara: sekarang
+   - name: Install Nginx
+     ansible.builtin.package:
+       name: nginx
+       state: present
 
-   - nama : Pastikan docroot ada
-     kemungkinan.builtin.file:
-       jalur: "{{ nginx_docroot }}"
-       negara: direktori
-       pemilik: www-data
-       grup: www-data
-       modus: "0755"
+   - name: Ensure docroot exists
+     ansible.builtin.file:
+       path: "{{ nginx_docroot }}"
+       state: directory
+       owner: www-data
+       group: www-data
+       mode: "0755"
 
-   - nama: Menyebarkan index.html
-     kemungkinan.builtin.copy:
-       konten: "<h1>Backend: {{ inventory_hostname }}</h1>\n"
-       tujuan: "{{ nginx_docroot }}/index.html"
-       pemilik: www-data
-       grup: www-data
-       modus: "0644"
+   - name: Deploy index.html
+     ansible.builtin.copy:
+       content: "<h1>Backend: {{ inventory_hostname }}</h1>\n"
+       dest: "{{ nginx_docroot }}/index.html"
+       owner: www-data
+       group: www-data
+       mode: "0644"
 
-   - nama: Menyebarkan konfigurasi situs Nginx
-     kemungkinan.builtin.template:
-       src: aplikasi.conf.j2
-       tujuan: /etc/nginx/sites-available/app.conf
-       modus: "0644"
-     beri tahu: Muat ulang nginx
+   - name: Deploy Nginx site config
+     ansible.builtin.template:
+       src: app.conf.j2
+       dest: /etc/nginx/sites-available/app.conf
+       mode: "0644"
+     notify: Reload nginx
 
-   - nama: Aktifkan symlink app.conf
-     kemungkinan.builtin.file:
+   - name: Enable app.conf symlink
+     ansible.builtin.file:
        src: /etc/nginx/sites-available/app.conf
-       tujuan: /etc/nginx/sites-enabled/app.conf
-       negara: tautan
-     beri tahu: Muat ulang nginx
+       dest: /etc/nginx/sites-enabled/app.conf
+       state: link
+     notify: Reload nginx
 
-   - nama: Hapus situs Nginx default
-     kemungkinan.builtin.file:
-       jalur: /etc/nginx/sites-enabled/default
-       negara: tidak ada
-     beri tahu: Muat ulang nginx
+   - name: Remove default Nginx site
+     ansible.builtin.file:
+       path: /etc/nginx/sites-enabled/default
+       state: absent
+     notify: Reload nginx
 
-   - nama: Pastikan Nginx dimulai dan diaktifkan
-     layanan.builtin.mungkin:
-       nama: nginx
-       negara: dimulai
-       diaktifkan: benar
+   - name: Ensure Nginx is started and enabled
+     ansible.builtin.service:
+       name: nginx
+       state: started
+       enabled: true
    ```
 
 ### Tugas 4: Membangun Peran `haproxy_lb`
 
 1.`roles/haproxy_lb/handlers/main.yml`:
    ``` yaml
-   - nama: Muat ulang haproxy
-     layanan.builtin.mungkin:
-       nama: haproxy
-       status: dimuat ulang
+   - name: Reload haproxy
+     ansible.builtin.service:
+       name: haproxy
+       state: reloaded
    ```
 2.`roles/haproxy_lb/templates/haproxy.cfg.j2`:
-   ```haproksi
+   ```haproxy
    # Dikelola oleh Ansible
    global
-       log /dev/log lokal0
-       haproksi pengguna
-       haproksi kelompok
+       log /dev/log local0
+       user haproxy
+       group haproxy
        daemon
 
-   default
-       modus http
-       batas waktu koneksi 5 detik
-       klien batas waktu 30 detik
-       server batas waktu 30 detik
+   defaults
+       mode http
+       timeout connect 5s
+       timeout client 30s
+       timeout server 30s
 
-bagian depan http_in
-       ikat *:80
+   frontend http_in
+       bind *:80
        default_backend web_backends
 
-   web_backends.backend
-       keseimbangan roundrobin
-       opsi httpchk DAPATKAN /healthz
-   {% untuk host di grup['server web'] %}
-       server {{ host }} {{ hostvars[host]['ansible_host'] }}:80 bobot {{ hostvars[host]['backend_weight'] | default(100) }} periksa
-   {% akhir untuk %}
+   backend web_backends
+       balance roundrobin
+       option httpchk GET /healthz
+   {% for host in groups['webservers'] %}
+       server {{ host }} {{ hostvars[host]['ansible_host'] }}:80 weight {{ hostvars[host]['backend_weight'] | default(100) }} check
+   {% endfor %}
 
-   dengarkan statistik
-       mengikat *:8404
-       statistik diaktifkan
-       statistik uri /statistik
-       autentikasi statistik {{ vault_haproxy_stats_user }}:{{ vault_haproxy_stats_pass }}
+   listen stats
+       bind *:8404
+       stats enable
+       stats uri /stats
+       stats auth {{ vault_haproxy_stats_user }}:{{ vault_haproxy_stats_pass }}
    ```
 3.`roles/haproxy_lb/tasks/main.yml`:
    ``` yaml
-   - nama: Instal HAProxy
-     paket yang mungkin.dibangun:
-       nama: haproxy
-       negara: sekarang
+   - name: Install HAProxy
+     ansible.builtin.package:
+       name: haproxy
+       state: present
 
-   - nama: Render haproxy.cfg dengan validasi
-     kemungkinan.builtin.template:
+   - name: Render haproxy.cfg with validation
+     ansible.builtin.template:
        src: haproxy.cfg.j2
-       tujuan: /etc/haproxy/haproxy.cfg
-       modus: "0644"
-       validasi: "haproxy -c -f %s"
-     beri tahu: Muat ulang haproxy
+       dest: /etc/haproxy/haproxy.cfg
+       mode: "0644"
+       validate: "haproxy -c -f %s"
+     notify: Reload haproxy
 
-   - nama: Pastikan HAProxy sedang berjalan
-     layanan.builtin.mungkin:
-       nama: haproxy
-       negara: dimulai
-       diaktifkan: benar
+   - name: Ensure HAProxy is running
+     ansible.builtin.service:
+       name: haproxy
+       state: started
+       enabled: true
    ```
 
 ### Tugas 5: Tulis `site.yml` dan Jalankan Konvergensi
@@ -333,22 +333,22 @@ ansible-playbook site.yml --ask-vault-pass
 ## 10. Prosedur Verifikasi
 
 1. **Verifikasi Idempotensi**:
-   ``` pesta
-   situs buku pedoman yang mungkin.yml --ask-vault-pass
+   ```bash
+   ansible-playbook site.yml --ask-vault-pass
    ```
    `PLAY RECAP` yang diharapkan:
-   ```teks
+   ```text
    lb01.sea.lab : ok=4 berubah=0 tidak dapat dijangkau=0 gagal=0
    web01.sea.lab : ok=8 berubah=0 tidak dapat dijangkau=0 gagal=0
    web02.sea.lab : ok=8 berubah=0 tidak dapat dijangkau=0 gagal=0
    ```
 2. **Periksa Mode & Perbedaan**:
-   ``` pesta
-   situs buku pedoman yang mungkin.yml --ask-vault-pass --check --diff
+   ```bash
+   ansible-playbook site.yml --ask-vault-pass --check --diff
    ```
 3. **Verifikasi HTTP Fungsional**:
-   ``` pesta
-   keriting -s http://10.20.10.40/
+   ```bash
+   curl -s http://10.20.10.40/
    # Alternatif antara <h1>Backend: web01.sea.lab</h1> dan web02.sea.lab
    ```
 
@@ -359,8 +359,8 @@ ansible-playbook site.yml --ask-vault-pass
 ### Kegagalan 1: Tugas `shell` Non-Idempoten
 - **Injeksi**: Tambahkan tugas ke `nginx_backend/tasks/main.yml`:
   ``` yaml
-  - nama: Rekam stempel waktu penerapan
-    ansible.builtin.shell: "tanggal >> /var/www/app/deploy.log"
+  - name: Record deploy timestamp
+    ansible.builtin.shell: "date >> /var/www/app/deploy.log"
   ```
 - **Gejala**: Setiap pengoperasian `ansible-playbook site.yml` berikutnya melaporkan `changed=1` pada `web01` dan `web02`, sehingga merusak idempotensi dan mengisi `/var/www/app/deploy.log`.
 - **Alur Kerja Diagnostik**:

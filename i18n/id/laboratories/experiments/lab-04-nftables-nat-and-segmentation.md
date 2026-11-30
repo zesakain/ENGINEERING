@@ -244,8 +244,8 @@ sudo ip netns exec fw nft list ruleset
 ### Skenario Kegagalan A: Kesalahan Pengurutan Aturan (Lepaskan Sebelum Diterima)
 
 1. Masukkan aturan drop selimut di bagian atas (`position 0`) dari `forward` sebelum `ct state established,related accept`:
-   ``` pesta
-   sudo ip netns exec fw nft masukkan aturan inet sea_filter forward iifname "eth-wan" drop
+   ```bash
+   sudo ip netns exec fw nft insert rule inet sea_filter forward iifname "eth-wan" drop
    ```
 2. Amati `wan` → `dmz` HTTP langsung gagal, padahal aturan `dnat` di `prerouting` masih menulis ulang alamat tujuan.
 3. Verifikasi melalui `nft -a list chain inet sea_filter forward` bahwa `insert` menempatkan aturan drop di depan `accept`, dan kenaikan penghitung paketnya.
@@ -253,10 +253,10 @@ sudo ip netns exec fw nft list ruleset
 ### Skenario Kegagalan B: Menghapus Penemuan Tetangga ICMPv6
 
 1. Hapus aturan `nd-neighbor-solicit` / `nd-neighbor-advert` di `input` di `fw`:
-   ``` pesta
-   sudo ip netns exec fw nft flush chain inet masukan sea_filter
-   sudo ip netns exec fw nft tambahkan aturan inet sea_filter masukan nama iif "lo" terima
-   sudo ip netns exec fw nft tambahkan aturan inet sea_filter input ct state didirikan, terkait diterima
+   ```bash
+   sudo ip netns exec fw nft flush chain inet sea_filter input
+   sudo ip netns exec fw nft add rule inet sea_filter input iifname "lo" accept
+   sudo ip netns exec fw nft add rule inet sea_filter input ct state established,related accept
    ```
 2. Hapus cache tetangga IPv6 (`sudo ip -n wan neigh flush all`) dan jalankan `sudo ip netns exec wan ping -6 -c 2 2001:db8:0::1`.
 3. **Gejala**: `ping -6` gagal sepenuhnya karena IPv6 tidak memiliki ARP — menghapus NDP ICMPv6 (`135`/`136`) mencegah resolusi MAC L2!
@@ -267,9 +267,9 @@ sudo ip netns exec fw nft list ruleset
 
 1. **Pemeriksaan sintaksis**: `sudo ip netns exec fw nft -c -f /tmp/fw-sea.nft`
 2. **Melacak paket melalui setiap hook Netfilter** (`nftrace`):
-   ``` pesta
-   sudo ip netns exec fw nft tambahkan aturan inet sea_filter forward meta nftrace set 1
-   sudo ip netns exec fw nft memantau jejak
+   ```bash
+   sudo ip netns exec fw nft add rule inet sea_filter forward meta nftrace set 1
+   sudo ip netns exec fw nft monitor trace
    ```
 3. **Periksa NAT vs. Filter**: Ingat `prerouting` (DNAT) berjalan **sebelum** perutean dan `forward`, jadi `forward` melihat IP tujuan **pasca-DNAT** (`172.16.10.10:8080`), sedangkan `postrouting` (SNAT) berjalan **setelah** `forward`.
 

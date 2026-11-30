@@ -33,7 +33,7 @@ Terapkan platform observabilitas tumpukan penuh yang menggabungkan **metrik** (*
 | Komponen | Spesifikasi |
 | :--- | :--- |
 | **Virtualisasi** | KVM/QEMU + libvirt |
-| **OS** | Debian 12 (Kutu Buku) / Ubuntu 24.04 LTS |
+| **OS** | Debian 12 (Bookworm) / Ubuntu 24.04 LTS |
 | **Pemantauan Server** | `mon01.sea.lab` (`10.20.10.50`) — 2 vCPU, RAM 2–4 GB |
 | **Tuan Rumah Sasaran** | `web01.sea.lab` (`10.20.10.41`) — 1 vCPU, RAM 1 GB |
 
@@ -108,84 +108,84 @@ curl -s http://localhost:9100/metrics | head -n 10
 ### Tugas 2: Menerapkan Prometheus, Alert Rules, dan Alertmanager di `mon01.sea.lab`
 
 1. Instal Prometheus dan Alertmanager:
-   ``` pesta
-   sudo pembaruan apt-get
+   ```bash
+   sudo apt-get update
    sudo apt-get install -y prometheus prometheus-alertmanager
    ```
 2. Buat `/etc/prometheus/rules/node-alerts.yml`:
    ``` yaml
-   kelompok:
-     - nama: sea_node_alerts
-       aturan:
-         - peringatan: InstanceDown
-           expr: naik == 0
-           untuk: 30an
-           label:
-             tingkat keparahan: kritis
-           anotasi:
-             ringkasan: "Instance {{ $labels.instance }} turun"
-             deskripsi: "{{ $labels.instance }} (pekerjaan {{ $labels.job }}) tidak dapat dijangkau selama >30 detik."
+   groups:
+     - name: sea_node_alerts
+       rules:
+         - alert: InstanceDown
+           expr: up == 0
+           for: 30s
+           labels:
+             severity: critical
+           annotations:
+             summary: "Instance {{ $labels.instance }} down"
+             description: "{{ $labels.instance }} (job {{ $labels.job }}) has been unreachable for >30s."
 
-- peringatan: Penggunaan Disk Tinggi
+         - alert: HighDiskUsage
            expr: (1 - (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"})) * 100 > 85
-           untuk: 1m
-           label:
-             tingkat keparahan: peringatan
-           anotasi:
-             ringkasan: "Penggunaan disk > 85% di {{ $labels.instance }}"
+           for: 1m
+           labels:
+             severity: warning
+           annotations:
+             summary: "Disk usage > 85% on {{ $labels.instance }}"
    ```
 3. Konfigurasikan `/etc/prometheus/prometheus.yml`:
    ``` yaml
    global:
-     interval_kikis: 15 detik
-     interval_evaluasi: 15 detik
+     scrape_interval: 15s
+     evaluation_interval: 15s
 
-   memperingatkan:
-     manajer peringatan:
-       - konfigurasi_statis:
-           - target: ["127.0.0.1:9093"]
+   alerting:
+     alertmanagers:
+       - static_configs:
+           - targets: ["127.0.0.1:9093"]
 
-   file_aturan:
+   rule_files:
      - /etc/prometheus/rules/*.yml
 
    scrape_configs:
-     - nama_pekerjaan: "prometheus"
-       konfigurasi_statis:
-         - target: ["127.0.0.1:9090"]
+     - job_name: "prometheus"
+       static_configs:
+         - targets: ["127.0.0.1:9090"]
 
-     - nama_pekerjaan: "sea_nodes"
-       konfigurasi_statis:
-         - target:
-             - "20.10.10.50:9100"
-             - "20.10.10.41:9100"
+     - job_name: "sea_nodes"
+       static_configs:
+         - targets:
+             - "10.20.10.50:9100"
+             - "10.20.10.41:9100"
    ```
 4. Validasi dengan `promtool` sebelum memulai ulang:
-   ``` pesta
-   promtool periksa konfigurasi /etc/prometheus/prometheus.yml
-   aturan pemeriksaan promtool /etc/prometheus/rules/node-alerts.yml
+   ```bash
+   promtool check config /etc/prometheus/prometheus.yml
+   promtool check rules /etc/prometheus/rules/node-alerts.yml
    sudo systemctl restart prometheus prometheus-alertmanager
    ```
 
 ### Tugas 3: Menerapkan Grafana di `mon01.sea.lab`
 
 1. Instal Grafana dari repositori resmi Grafana APT (atau paket biner):
-   ``` pesta
-   sudo apt-get install -y apt-transport-https perangkat lunak-properti-umum wget
+   ```bash
+   sudo apt-get install -y apt-transport-https software-properties-common wget
    sudo mkdir -p /etc/apt/keyrings/
-   wget -q -O - https://apt.grafana.com/gpg.key | gpg --sayang | sudo tee /etc/apt/keyrings/grafana.gpg >/dev/null
-   echo "deb [ditandatangani-oleh=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main" | sudo tee /etc/apt/sources.list.d/grafana.list
-   sudo apt-get perbarui && sudo apt-get install -y grafana
-   sudo systemctl aktifkan --sekarang grafana-server
+   wget -q -O - https://apt.grafana.com/gpg.key | gpg --dearmor | sudo tee /etc/apt/keyrings/grafana.gpg >/dev/null
+   echo "deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main" | sudo tee /etc/apt/sources.list.d/grafana.list
+   sudo apt-get update && sudo apt-get install -y grafana
+   sudo systemctl enable --now grafana-server
    ```
 2. Penyediaan Prometheus sebagai sumber data melalui `/etc/grafana/provisioning/datasources/prometheus.yml`:
    ``` yaml
-   versi api: 1
-   sumber data:
-     - Nama : Prometheus
-       jenis: prometheus
-       akses: proksi
+   apiVersion: 1
+   datasources:
+     - name: Prometheus
+       type: prometheus
+       access: proxy
        url: http://127.0.0.1:9090
-       isDefault: benar
+       isDefault: true
    ```
    Mulai ulang Grafana: `sudo systemctl restart grafana-server`.
 
@@ -193,19 +193,19 @@ curl -s http://localhost:9100/metrics | head -n 10
 
 1. **Pada `mon01.sea.lab`**, buat `/etc/rsyslog.d/10-central-server.conf`:
    ```rsyslog
-   modul(muat="imtcp")
-   masukan(ketik='imtcp' port='514')
+   module(load="imtcp")
+   input(type="imtcp" port="514")
 
-   templat(nama="RemoteHostLogs" type="string"
+   template(name="RemoteHostLogs" type="string"
             string="/var/log/remote/%HOSTNAME%/%PROGRAMNAME%.log")
 
-if ($fromhost-ip != "127.0.0.1") maka {
-       tindakan(type="omfile" dynaFile="RemoteHostLogs")
-       berhenti
+   if ($fromhost-ip != "127.0.0.1") then {
+       action(type="omfile" dynaFile="RemoteHostLogs")
+       stop
    }
    ```
    Buat `/var/log/remote` dan mulai ulang `rsyslog`:
-   ``` pesta
+   ```bash
    sudo mkdir -p /var/log/remote
    sudo chown syslog:adm /var/log/remote || sudo chown root:adm /var/log/remote
    sudo rsyslogd -N1
@@ -213,20 +213,20 @@ if ($fromhost-ip != "127.0.0.1") maka {
    ```
 2. **Pada `web01.sea.lab`**, buat `/etc/rsyslog.d/90-forward-to-mon01.conf` dengan antrean berbantuan disk sehingga mencatat buffer secara lokal jika `mon01` untuk sementara tidak dapat dijangkau:
    ```rsyslog
-   tindakan(
-     ketik = "omfwd"
+   action(
+     type="omfwd"
      target="10.20.10.50"
-     pelabuhan = "514"
-     protokol="tcp"
-     antrian.type="Daftar Tertaut"
-     antrian.namafile="fwdRule1"
-     antrian.maxdiskspace="100m"
-     antrian.saveonshutdown="aktif"
-     tindakan.resumeRetryCount="-1"
+     port="514"
+     protocol="tcp"
+     queue.type="LinkedList"
+     queue.filename="fwdRule1"
+     queue.maxdiskspace="100m"
+     queue.saveonshutdown="on"
+     action.resumeRetryCount="-1"
    )
    ```
    Validasi dan mulai ulang:
-   ``` pesta
+   ```bash
    sudo rsyslogd -N1
    sudo systemctl restart rsyslog
    ```
@@ -244,16 +244,16 @@ if ($fromhost-ip != "127.0.0.1") maka {
 ## 10. Prosedur Verifikasi
 
 1. **Verifikasi target scrape Prometheus melalui API**:
-   ``` pesta
-   curl -s http://127.0.0.1:9090/api/v1/targets | jq '.data.target aktif[] | {pekerjaan: .labels.job, contoh: .labels.instance, kesehatan: .health}'
+   ```bash
+   curl -s http://127.0.0.1:9090/api/v1/targets | jq '.data.activeTargets[] | {job: .labels.job, instance: .labels.instance, health: .health}'
    ```
    Diharapkan: `"health": "up"` untuk semua target.
 2. **Verifikasi permintaan CPU & memori PromQL**:
-   ``` pesta
-   curl -s 'http://127.0.0.1:9090/api/v1/query?query=up' | jq '.data.hasil'
+   ```bash
+   curl -s 'http://127.0.0.1:9090/api/v1/query?query=up' | jq '.data.result'
    ```
 3. **Verifikasi API Alertmanager**:
-   ``` pesta
+   ```bash
    curl -s http://127.0.0.1:9093/api/v2/status | jq '.cluster.status'
    # Diharapkan: "siap"
    ```
@@ -304,15 +304,15 @@ if ($fromhost-ip != "127.0.0.1") maka {
 ## 13. Bersihkan dan Reset
 
 - **Pada `mon01.sea.lab`**:
-  ``` pesta
+  ```bash
   sudo systemctl stop prometheus prometheus-alertmanager grafana-server rsyslog
   sudo apt-get purge -y prometheus prometheus-alertmanager grafana
   sudo rm -rf /var/log/remote /etc/rsyslog.d/10-central-server.conf /etc/prometheus/rules
   ```
 - **Pada `web01.sea.lab`**:
-  ``` pesta
-  sudo systemctl menghentikan prometheus-node-eksportir
-  sudo apt-get purge -y prometheus-node-eksportir
+  ```bash
+  sudo systemctl stop prometheus-node-exporter
+  sudo apt-get purge -y prometheus-node-exporter
   sudo rm -f /etc/rsyslog.d/90-forward-to-mon01.conf && sudo systemctl restart rsyslog
   ```
 

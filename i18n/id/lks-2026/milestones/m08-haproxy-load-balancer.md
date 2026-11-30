@@ -8,7 +8,7 @@ i18n:
 # Tonggak Pencapaian 08: Penghentian & Penyeimbangan Beban HAProxy TLS (`web-lb`)
 
 **Lagu:** Jalur Pembelajaran Teknik Linier LKS 2026  
-**OS Utama:** Debian 12 (Kutu Buku)  
+**OS Utama:** Debian 12 (Bookworm)  
 **Host Sasaran:** `web-lb.nusantara.id` (`10.0.2.10`)  
 **Prasyarat:** Milestone 07 (`web-01` & `web-02` pada `:8080`), sertifikat PKI/TLS (`web.pem` + kunci pribadi)
 
@@ -405,17 +405,17 @@ bk_web,BACKEND,UP
 
 ### Kesalahan 1: Simulasi Kegagalan Node Backend (`web-02` Turun)
 1. **Injeksi:** Pada **`web-02` (`10.0.2.12`)**, hentikan Nginx:
-   ``` pesta
-   sudo systemctl menghentikan nginx
+   ```bash
+   sudo systemctl stop nginx
    ```
 2. **Amati (dalam ~9 detik, `3s * 3` memeriksa):** Di `web-lb`, periksa statistik dan log HAProxy:
-   ``` pesta
-   gema "tampilkan status" | sudo socat stdio /run/haproxy/admin.sock | grep bk_web | potong -d, -f1,2,18
+   ```bash
+   echo "show stat" | sudo socat stdio /run/haproxy/admin.sock | grep bk_web | cut -d, -f1,2,18
    sudo tail -n 10 /var/log/haproxy.log
    ```
    `web-02` bertransisi ke `DOWN`. Jalankan 4 permintaan `curl`:
-   ``` pesta
-   untuk saya dalam 1 2 3 4; lakukan curl -sk https://10.0.2.10/ | grep "Halo dari"; selesai
+   ```bash
+   for i in 1 2 3 4; do curl -sk https://10.0.2.10/ | grep "Hello from"; done
    ```
    Semua 4 permintaan mengembalikan `Hello from web-01` tanpa kesalahan klien.
 3. **Pulihkan:** Pada `web-02`, jalankan `sudo systemctl start nginx`. Dalam ~6 detik (pemeriksaan `3s * 2`), `web-02` bertransisi kembali ke `UP` dan round-robin dilanjutkan.

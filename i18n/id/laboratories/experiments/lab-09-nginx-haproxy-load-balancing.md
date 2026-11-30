@@ -35,7 +35,7 @@ Rancang tumpukan pengiriman web dua tingkat dengan **HAProxy** yang melakukan pe
 | Komponen | Spesifikasi |
 | :--- | :--- |
 | **Virtualisasi** | KVM/QEMU + libvirt |
-| **OS** | Debian 12 (Kutu Buku) / Ubuntu 24.04 LTS |
+| **OS** | Debian 12 (Bookworm) / Ubuntu 24.04 LTS |
 | **Penyeimbang Beban** | `haproxy` 2.6+ (`lb01.sea.lab`) |
 | **Backend Web** | `nginx` + `php-fpm` (`web01.sea.lab`, `web02.sea.lab`) |
 | **Hitung** | 1 vCPU, 1 GB RAM per VM |
@@ -107,59 +107,59 @@ Client (HTTPS :443)-+  10.20.10.40     |
 Execute on **both** `web01.sea.lab` and `web02.sea.lab`:
 
 1. Instal Nginx dan PHP-FPM:
-   ``` pesta
-   sudo pembaruan apt-get
+   ```bash
+   sudo apt-get update
    sudo apt-get install -y nginx php-fpm
    ```
 2. Buat root web `/var/www/app` dengan titik akhir PHP yang melaporkan nama host backend dan IP klien (`X-Forwarded-For` diselesaikan melalui `real_ip`), ditambah titik akhir `/healthz` yang ringan:
-   ``` pesta
+   ```bash
    sudo mkdir -p /var/www/app
    ```
    Buat `/var/www/app/index.php`:
    ```php
    <?php
-   header('Tipe Konten: aplikasi/json');
-   gema json_encode([
+   header('Content-Type: application/json');
+   echo json_encode([
        'backend' => gethostname(),
        'client_ip' => $_SERVER['REMOTE_ADDR'],
-       'x_forwarded_for' => $_SERVER['HTTP_X_FORWARDED_FOR'] ?? batal,
-       'x_forwarded_proto' => $_SERVER['HTTP_X_FORWARDED_PROTO'] ?? batal,
-   ], JSON_PRETTY_PRINT) . "\N";
+       'x_forwarded_for' => $_SERVER['HTTP_X_FORWARDED_FOR'] ?? null,
+       'x_forwarded_proto' => $_SERVER['HTTP_X_FORWARDED_PROTO'] ?? null,
+   ], JSON_PRETTY_PRINT) . "\n";
    ```
    Buat `/var/www/app/healthz`:
-   ```teks
+   ```text
    Oke
    ```
    Tetapkan kepemilikan:
-   ``` pesta
+   ```bash
    sudo chown -R www-data:www-data /var/www/app
    ```
 3. Konfigurasikan `/etc/nginx/sites-available/app.conf` (perhatikan jalur soket PHP-FPM sebenarnya di `/run/php/`):
-   ```nginx.dll
-   pelayan {
-       dengarkan 80 default_server;
-       nama_server app.sea.lab _;
+   ```nginx
+   server {
+       listen 80 default_server;
+       server_name app.sea.lab _;
 
-       root /var/www/aplikasi;
-       indeks indeks.php indeks.html;
+       root /var/www/app;
+       index index.php index.html;
 
        # Percayai HAProxy untuk IP klien nyata
-       set_real_ip_dari 20.10.10.40;
-       real_ip_header X-Diteruskan-Untuk;
-       real_ip_recursive aktif;
+       set_real_ip_from 10.20.10.40;
+       real_ip_header X-Forwarded-For;
+       real_ip_recursive on;
 
-       lokasi = /kesehatanz {
+       location = /healthz {
            access_log off;
-           default_type teks/polos;
-           coba_files /kesehatanz =404;
+           default_type text/plain;
+           try_files /healthz =404;
        }
 
-       lokasi / {
-           coba_files $uri $uri/ /index.php?$query_string;
+       location / {
+           try_files $uri $uri/ /index.php?$query_string;
        }
 
-       lokasi ~ \.php$ {
-           sertakan cuplikan/fastcgi-php.conf;
+       location ~ \.php$ {
+           include snippets/fastcgi-php.conf;
            fastcgi_pass unix:/run/php/php-fpm.sock;
        }
    }
@@ -167,73 +167,73 @@ Execute on **both** `web01.sea.lab` and `web02.sea.lab`:
    *(Verifikasi `ls /run/php/`—di Debian 12 dengan PHP 8.2, `/run/php/php-fpm.sock` adalah symlink ke `php8.2-fpm.sock`.)*
 
 Aktifkan situs, validasi, dan muat ulang:
-   ``` pesta
+   ```bash
    sudo rm -f /etc/nginx/sites-enabled/default
    sudo ln -s /etc/nginx/sites-available/app.conf /etc/nginx/sites-enabled/app.conf
    sudo nginx -t
-   sudo systemctl aktifkan --sekarang php*-fpm nginx
-   sudo systemctl muat ulang nginx
+   sudo systemctl enable --now php*-fpm nginx
+   sudo systemctl reload nginx
    ```
 
 ### Tugas 2: Konfigurasi HAProxy di `lb01.sea.lab`
 
 1. Instal HAProxy:
-   ``` pesta
-   sudo pembaruan apt-get
+   ```bash
+   sudo apt-get update
    sudo apt-get install -y haproxy
    ```
 2. Konfigurasikan `/etc/haproxy/haproxy.cfg`:
-   ```haproksi
+   ```haproxy
    global
-       log /dev/log lokal0
-       log /dev/log pemberitahuan local1
+       log /dev/log local0
+       log /dev/log local1 notice
        chroot /var/lib/haproxy
-       statistik soket /run/haproxy/admin.sock mode 660 level admin mengekspos-fd pendengar
-       batas waktu statistik 30 detik
-       haproksi pengguna
-       haproksi kelompok
+       stats socket /run/haproxy/admin.sock mode 660 level admin expose-fd listeners
+       stats timeout 30s
+       user haproxy
+       group haproxy
        daemon
-       ssl-default-bind-options ssl-min-ver TLSv1.2 no-tls-tiket
+       ssl-default-bind-options ssl-min-ver TLSv1.2 no-tls-tickets
        ssl-default-bind-ciphersuites TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256
 
-   default
-       mencatat global
-       modus http
-       pilihan httplog
-       opsi jangan lognull
-       opsi meneruskan kecuali 127.0.0.0/8
-       batas waktu koneksi 5 detik
-       klien batas waktu 30 detik
-       server batas waktu 30 detik
+   defaults
+       log     global
+       mode    http
+       option  httplog
+       option  dontlognull
+       option  forwardfor except 127.0.0.0/8
+       timeout connect 5s
+       timeout client  30s
+       timeout server  30s
 
-   bagian depan http_in
-       ikat *:80
-       skema pengalihan permintaan http kode https 301 kecuali { ssl_fc }
+   frontend http_in
+       bind *:80
+       http-request redirect scheme https code 301 unless { ssl_fc }
 
-   bagian depan https_in
-       ikat *:443 ssl crt /etc/haproxy/certs/app.sea.lab.pem alpn h2,http/1.1
-       http-permintaan set-header X-Forwarded-Proto https
+   frontend https_in
+       bind *:443 ssl crt /etc/haproxy/certs/app.sea.lab.pem alpn h2,http/1.1
+       http-request set-header X-Forwarded-Proto https
        default_backend web_backends
 
-   web_backends.backend
-       keseimbangan roundrobin
-       opsi httpchk DAPATKAN /healthz HTTP/1.1
-       http-periksa kirim hdr Host app.sea.lab
-       http-periksa mengharapkan status 200
-       server web01 10.20.10.41:80 periksa antar 3s musim gugur 2 naik 2
-       server web02 10.20.10.42:80 periksa antar 3s musim gugur 2 naik 2
+   backend web_backends
+       balance roundrobin
+       option httpchk GET /healthz HTTP/1.1
+       http-check send hdr Host app.sea.lab
+       http-check expect status 200
+       server web01 10.20.10.41:80 check inter 3s fall 2 rise 2
+       server web02 10.20.10.42:80 check inter 3s fall 2 rise 2
 
-dengarkan statistik
-       ikat 10.20.10.40:8404
-       modus http
-       statistik diaktifkan
-       statistik uri /statistik
-       penyegaran statistik 5 detik
+   listen stats
+       bind 10.20.10.40:8404
+       mode http
+       stats enable
+       stats uri /stats
+       stats refresh 5s
    ```
 3. Validasi dan mulai HAProxy:
-   ``` pesta
+   ```bash
    sudo haproxy -c -f /etc/haproxy/haproxy.cfg
-   sudo systemctl aktifkan --sekarang haproxy
+   sudo systemctl enable --now haproxy
    ```
 
 ---
@@ -251,32 +251,32 @@ dengarkan statistik
 Dari `app01.sea.lab`:
 
 1. **Verifikasi pengalihan HTTP-ke-HTTPS**:
-   ``` pesta
-   ikal -I http://app.sea.lab
+   ```bash
+   curl -I http://app.sea.lab
    # Diharapkan: HTTP/1.1 301 Dipindahkan Secara Permanen, Lokasi: https://app.sea.lab/
    ```
 2. **Verifikasi penyeimbangan beban dan pelestarian `X-Forwarded-For`**:
-   ``` pesta
-   untuk saya dalam 1 2 3 4; lakukan curl -s https://app.sea.lab/; selesai
+   ```bash
+   for i in 1 2 3 4; do curl -s https://app.sea.lab/; done
    ```
    Output bergantian yang diharapkan:
    ``` json
    {
-       "bagian belakang": "web01",
+       "backend": "web01",
        "client_ip": "10.20.20.10",
-       "x_forwarded_for": "20.10.20.10",
+       "x_forwarded_for": "10.20.20.10",
        "x_forwarded_proto": "https"
    }
    {
-       "bagian belakang": "web02",
+       "backend": "web02",
        "client_ip": "10.20.20.10",
-       "x_forwarded_for": "20.10.20.10",
+       "x_forwarded_for": "10.20.20.10",
        "x_forwarded_proto": "https"
    }
    ```
 3. **Verifikasi statistik HAProxy & soket runtime**:
-   ``` pesta
-   gema "tampilkan status" | sudo socat stdio /run/haproxy/admin.sock | potong -d, -f1,2,18
+   ```bash
+   echo "show stat" | sudo socat stdio /run/haproxy/admin.sock | cut -d, -f1,2,18
    # Diharapkan: web_backends,web01,UP dan web_backends,web02,UP
    ```
 

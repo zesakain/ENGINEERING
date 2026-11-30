@@ -158,12 +158,12 @@ flowchart TB
 3. Untuk setiap vCPU, QEMU memunculkan thread, memanggil `ioctl(vm_fd, KVM_CREATE_VCPU, vcpu_id)` → mengembalikan `vcpu_fd`, dan memetakan struct `kvm_run` bersama.
 4. Thread vCPU memasuki loop tak terbatas:
    ```c
-   sambil (berjalan) {
+   while (running) {
        ioctl(vcpu_fd, KVM_RUN, 0); // VM-Masuk ke tamu
-       beralih (jalankan->exit_reason) {
-           case KVM_EXIT_IO: /* menangani port I/O di QEMU */ break;
-           case KVM_EXIT_MMIO: /* menangani MMIO di QEMU */ break;
-           case KVM_EXIT_HLT: /* tunggu interupsi */ break;
+       switch (run->exit_reason) {
+           case KVM_EXIT_IO:   /* handle port I/O in QEMU */ break;
+           case KVM_EXIT_MMIO: /* handle MMIO in QEMU */ break;
+           case KVM_EXIT_HLT:  /* wait for interrupt */ break;
            ...
        }
    }
@@ -237,8 +237,8 @@ Meniru NIC perangkat keras nyata (seperti Intel `e1000`) memerlukan penjebakan s
 - **B. Identitas Perintah**: `/usr/bin/virsh` (`libvirt-clients` / `libvirt-client`).
 - **C. Tata Bahasa Sintaks**: `virsh [-c URI] <subcommand> <domain> [options]`
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
-  virsh -c qemu:///system lampirkan-disk web01 /var/lib/libvirt/images/data.qcow2 vdb --subdriver qcow2 --live --config
+  ```bash
+  virsh -c qemu:///system attach-disk web01 /var/lib/libvirt/images/data.qcow2 vdb --subdriver qcow2 --live --config
   ```
   - `-c qemu:///system` — Secara eksplisit terhubung ke daemon hypervisor sistem yang memiliki hak istimewa (bukan pengguna `qemu:///session`, yang tidak memiliki akses jembatan `virbr0`).
   - `attach-disk` — Sub-perintah hot-plugging perangkat blok virtual.
@@ -251,9 +251,9 @@ Meniru NIC perangkat keras nyata (seperti Intel `e1000`) memerlukan penjebakan s
 - **E. Analisis Keputusan Rekayasa**: Menghilangkan `--config` membuat disk yang dicolokkan panas hilang pada boot dingin berikutnya; menghilangkan `--live` memperbarui XML hanya untuk boot berikutnya. Menentukan `--live --config` menjaga runtime dan status persisten tetap tersinkronisasi.
 - **F. Semantik Input/Output**: Mengirim RPC ke soket Unix `virtqemud`/`libvirtd`; mencetak `Disk attached successfully` ke `stdout` atau QMP/kesalahan izin ke `stderr`.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
-  virsh -c qemu:///daftar sistem --semua
-  virsh -c qemu:///sistem domblklist web01
+  ```bash
+  virsh -c qemu:///system list --all
+  virsh -c qemu:///system domblklist web01
   ```
 - **H. Variasi & Contoh Kontra**:
   - *Variasi*: `virsh shutdown web01` mengirimkan peristiwa tombol daya ACPI (penonaktifan OS dengan baik); `virsh destroy web01` mengirimkan `SIGKILL` ke QEMU (pematian langsung, **bukan** penghapusan disk!).
@@ -290,8 +290,8 @@ Meniru NIC perangkat keras nyata (seperti Intel `e1000`) memerlukan penjebakan s
 - **B. Identitas Perintah**: `/usr/bin/qemu-img` (`qemu-utils` / `qemu-img`).
 - **C. Tata Bahasa Sintaks**: `qemu-img create -f <fmt> [-F <backing_fmt> -b <backing_file>] <output_file> [size]`
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
-  qemu-img buat -f qcow2 -F qcow2 -b /var/lib/libvirt/images/base.qcow2 /var/lib/libvirt/images/vm01.qcow2 20G
+  ```bash
+  qemu-img create -f qcow2 -F qcow2 -b /var/lib/libvirt/images/base.qcow2 /var/lib/libvirt/images/vm01.qcow2 20G
   ```
   - `create` — Sub-perintah untuk membuat image disk baru.
   - `-f qcow2` — Format overlay target (`qcow2`).
@@ -302,11 +302,11 @@ Meniru NIC perangkat keras nyata (seperti Intel `e1000`) memerlukan penjebakan s
 - **E. Analisis Keputusan Rekayasa**: Gunakan jalur absolut untuk `-b` (atau pahami jalur relatif diselesaikan relatif terhadap direktori overlay). Jangan pernah memodifikasi `base.qcow2` saat overlay mana pun mereferensikannya—melakukan hal ini secara diam-diam akan merusak sistem file setiap overlay.
 - **F. Semantik Input/Output**: Membaca header `base.qcow2` untuk memverifikasi ukuran/format; menulis header `vm01.qcow2` dan tabel L1 ke disk; mencetak `Formatting '...', fmt=qcow2 ...` ke `stdout`.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
-  qemu-img buat -f qcow2 /tmp/base.qcow2 1G
-  qemu-img buat -f qcow2 -F qcow2 -b /tmp/base.qcow2 /tmp/ovl.qcow2 2G
+  ```bash
+  qemu-img create -f qcow2 /tmp/base.qcow2 1G
+  qemu-img create -f qcow2 -F qcow2 -b /tmp/base.qcow2 /tmp/ovl.qcow2 2G
   qemu-img info --backing-chain /tmp/ovl.qcow2
-  ls -lh /tmp/ovl.qcow2 # ~196K penggunaan disk aktual vs ukuran virtual 2G
+  ls -lh /tmp/ovl.qcow2   # ~196K penggunaan disk aktual vs ukuran virtual 2G
   rm -f /tmp/base.qcow2 /tmp/ovl.qcow2
   ```
 - **H. Variasi & Contoh Kontra**:
@@ -419,18 +419,18 @@ sudo usermod -aG libvirt "$USER"
 ## 10. Verifikasi
 
 1. **Kemampuan Hypervisor & Host**:
-   ``` pesta
-   virt-host-validasi qemu
+   ```bash
+   virt-host-validate qemu
    # Diharapkan: LULUS untuk virtualisasi Perangkat Keras, /dev/kvm, pengontrol cgroup, IOMMU (jika diaktifkan)
    ```
 2. **Daemon & Jangkauan Soket**:
-   ``` pesta
-   virsh -c qemu:///versi sistem
-   virsh net-list --all # Verifikasi jaringan 'default' aktif & autostart=yes
-   virsh pool-list --all # Verifikasi kumpulan 'default' (/var/lib/libvirt/images) aktif
+   ```bash
+   virsh -c qemu:///system version
+   virsh net-list --all   # Verifikasi jaringan 'default' aktif & autostart=yes
+   virsh pool-list --all  # Verifikasi kumpulan 'default' (/var/lib/libvirt/images) aktif
    ```
 3. **Inspeksi Runtime pada VM yang Sedang Berjalan**:
-   ``` pesta
+   ```bash
    virsh dominfo web01
    virsh domifaddr web01
    ps -ef | grep qemu
@@ -508,8 +508,8 @@ sudo usermod -aG libvirt "$USER"
     - Untuk Fault A: Periksa `/var/log/libvirt/qemu/lab-vm01.log` (`Could not open backing file`), verifikasi dengan `qemu-img info --backing-chain`, pulihkan file atau rebase.
     - Untuk Kesalahan B: Jalankan `virsh net-list --all`, amati `default` adalah `inactive`, pulihkan dengan `virsh net-start default`.
 12. **Pembersihan dan Pemulihan**:
-    ``` pesta
-    virsh menghancurkan lab-vm01 2>/dev/null; virsh tidak mendefinisikan lab-vm01 --hapus-semua-penyimpanan
+    ```bash
+    virsh destroy lab-vm01 2>/dev/null; virsh undefine lab-vm01 --remove-all-storage
     ```
 13. **Eksperimen Lebih Lanjut**: Pasang disk langsung `virtio-blk` dengan `virsh attach-disk`, buat snapshot eksternal dengan `--disk-only`, dan ukur IOPS disk dengan `cache=none` vs `cache=writeback`.
 

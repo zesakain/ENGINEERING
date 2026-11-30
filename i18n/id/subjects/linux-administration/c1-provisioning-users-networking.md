@@ -248,13 +248,13 @@ flowchart TD
 - **SEBUAH. Masalah & Motivasi:** Sistem terdistribusi, validasi sertifikat TLS, dan korelasi log gagal jika host berjalan di zona waktu lokal yang tidak cocok atau menyimpang dari UTC. Mengedit `/etc/localtime` secara manual atau menjalankan `date -s` tidak berkoordinasi dengan `systemd-timedated`, jam perangkat keras RTC, atau daemon NTP. `timedatectl` menyediakan antarmuka atom tunggal untuk menanyakan dan mengonfigurasi zona waktu, pengaktifan NTP, dan kebijakan RTC.
 - **B. Identitas Perintah:** `/usr/bin/timedatectl`, bagian dari paket `systemd` pada distribusi keluarga Debian/Ubuntu dan RHEL. Berkomunikasi melalui D-Bus dengan `systemd-timedated.service`.
 - **C. Tata Bahasa Sintaks:**
-  ```teks
+  ```text
   timedatectl [PILIHAN...] {PERINTAH} [ARGUMEN...]
   ```
   Subperintah utama: `status`, `show`, `set-timezone <TZ>`, `list-timezones`, `set-ntp <BOOL>`, `set-local-rtc <BOOL>`.
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
-  timedatectl set-zona waktu UTC && timedatectl set-ntp benar
+  ```bash
+  timedatectl set-timezone UTC && timedatectl set-ntp true
   ```
   - `timedatectl`: Memanggil klien D-Bus `systemd-timedated`.
   - `set-timezone`: Subperintah yang menginstruksikan `systemd-timedated` untuk mengganti `/etc/localtime` secara atom.
@@ -270,7 +270,7 @@ flowchart TD
   - `stderr`: Kesalahan izin PolicyKit/D-Bus atau kesalahan zona waktu tidak valid.
   - Kode keluar: `0` jika berhasil, bukan nol (`1`) jika zona waktu tidak valid atau D-Bus/polkit gagal.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi:**
-  ```teks
+  ```text
   $ status tanggal waktu
                  Waktu setempat: Minggu 29-11-2026 09:30:12 UTC
              Waktu universal: Minggu 29-11-2026 09:30:12 UTC
@@ -292,12 +292,12 @@ flowchart TD
 - **SEBUAH. Masalah & Motivasi:** Mengetahui bahwa `chronyd` sedang berjalan (`systemctl is-active chrony`) tidak membuktikan bahwa jam tersebut benar-benar disinkronkan—`chronyd` dapat diisolasi dari semua rekan NTP upstream oleh firewall atau melakukan drift secara liar. `chronyc` memperlihatkan status regresi internal, strata, offset, dan jangkauan rekan `chronyd` secara real-time.
 - **B. Identitas Perintah:** `/usr/bin/chronyc` (paket `chrony`). Terhubung ke `chronyd` melalui UDP/323 (`127.0.0.1`) untuk kueri hanya-baca dan `/run/chrony/chronyd.sock` untuk perintah kontrol istimewa.
 - **C. Tata Bahasa Sintaks:**
-  ```teks
+  ```text
   kronik [-4|-6] [-n] [-c] [-m] [PERINTAH [ARGS...]]
   ```
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
-  kronik -n sumber -v
+  ```bash
+  chronyc -n sources -v
   ```
   - `chronyc`: Memanggil klien kontrol Chrony.
   - `-n`: Menekan pencarian DNS terbalik pada alamat IP rekan, mencegah batas waktu DNS 5 detik saat mendiagnosis host dengan DNS yang rusak.
@@ -311,7 +311,7 @@ flowchart TD
   - `stderr`: `506 Cannot talk to daemon` jika `chronyd` tidak aktif atau izin soket menolak akses.
   - Kode keluar: `0` sukses, daemon `1` tidak dapat dijangkau atau kesalahan perintah.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi:**
-  ```teks
+  ```text
   $ kronik -n pelacakan
   ID Referensi : A29FC801 (162.159.200.1)
   Lapisan : 4
@@ -340,13 +340,13 @@ flowchart TD
   - `/usr/bin/nmcli` (`NetworkManager` / `network-manager`).
   - `/usr/bin/networkctl` (`systemd`, mengelola unit `systemd-networkd` yang dihasilkan oleh Netplan atau `/etc/systemd/network/`).
 - **C. Tata Bahasa Sintaks:**
-  ```teks
+  ```text
   nmcli [PILIHAN] {umum|jaringan|koneksi|perangkat} PERINTAH [ARGS...]
   networkctl [PILIHAN] {daftar|status|konfigurasi ulang|muat ulang} [PERANGKAT...]
   ```
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
-  nmcli dengan mod ens18 ipv4.metode manual ipv4.addresses 10.20.1.50/24 ipv4.gateway 10.20.1.1 +ipv4.dns 10.20.0.10
+  ```bash
+  nmcli con mod ens18 ipv4.method manual ipv4.addresses 10.20.1.50/24 ipv4.gateway 10.20.1.1 +ipv4.dns 10.20.0.10
   ```
   - `nmcli`: klien CLI NetworkManager.
   - `con mod`: Singkatan dari `connection modify`—mengedit profil persisten pada disk, bukan status kernel sementara.
@@ -362,7 +362,7 @@ flowchart TD
   - `nmcli -t -f NAME,DEVICE,STATE con show` mengeluarkan kolom yang dibatasi titik dua (`ens18:ens18:activated`) untuk skrip.
   - Kode keluar `nmcli`: `0` sukses, input `2` tidak valid, aktivasi `4` gagal, koneksi `10` tidak ada.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi:**
-  ```teks
+  ```text
   $ nmcli -f GENERAL.STATE,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS dev show ens18
   UMUM.STATE: 100 (terhubung)
   IP4.ALAMAT[1]: 10.20.1.50/24
@@ -370,7 +370,7 @@ flowchart TD
   IP4.DNS[1]: 10.20.0.10
   ```
   Dan pada host `systemd-networkd`/Netplan:
-  ```teks
+  ```text
   $ daftar networkctl
   PENYIAPAN OPERASIONAL JENIS IDX LINK
     1 lo loopback operator tidak dikelola
@@ -388,12 +388,12 @@ flowchart TD
 - **SEBUAH. Masalah & Motivasi:** Membuat pengguna Linux memerlukan pembaruan atom yang disinkronkan di empat file (`/etc/passwd`, `/etc/shadow`, `/etc/group`, `/etc/gshadow`), penghindaran tabrakan UID/GID, pembuatan direktori home dengan penyemaian dotfile `/etc/skel`, dan perbaikan Kepemilikan `0700`/`0750`. Pengeditan tangan `/etc/passwd` berisiko terhadap kondisi balapan dan akun terkunci.
 - **B. Identitas Perintah:** `/usr/sbin/useradd` (paket `passwd` di Debian/Ubuntu, `shadow-utils` di keluarga RHEL).
 - **C. Tata Bahasa Sintaks:**
-  ```teks
+  ```text
   tambahkan pengguna [PILIHAN] LOGIN
   ```
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
-  tambahkan pengguna -m -s /bin/bash -G wheel -c "Ops Admin" opsadmin
+  ```bash
+  useradd -m -s /bin/bash -G wheel -c "Ops Admin" opsadmin
   ```
   - `useradd`: Memanggil biner pembuatan akun tingkat rendah.
   - `-m`: Memaksa pembuatan `/home/opsadmin` dan menyalin `/etc/skel` ke dalamnya (wajib di Debian/Ubuntu; default di RHEL).
@@ -409,7 +409,7 @@ flowchart TD
   - Diam (`0` bytes `stdout`) jika berhasil (keluar dari `0`).
   - Kode keluar: `1` tidak dapat memperbarui file kata sandi, sintaks `2` tidak valid, grup `6` tidak ada (`-G`), nama pengguna `9` sudah ada.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi:**
-  ```teks
+  ```text
   # useradd -m -s /bin/bash -G sudo opsadmin && id opsadmin
   uid=1001(opsadmin) gid=1001(opsadmin) grup=1001(opsadmin),27(sudo)
   ```
@@ -425,13 +425,13 @@ flowchart TD
   - `/usr/bin/apt` (paket `apt`, frontend ke `libapt-pkg` dan `/usr/bin/dpkg`).
   - `/usr/bin/dnf` (paket `dnf`, frontend ke `libsolv` dan `/usr/bin/rpm`).
 - **C. Tata Bahasa Sintaks:**
-  ```teks
+  ```text
   tepat [PILIHAN] {perbarui | meningkatkan | peningkatan penuh | instal | hapus | pembersihan | hapus otomatis} [PKG...]
   dnf [PILIHAN] {makecache | periksa-perbarui | meningkatkan | instal | hapus | sejarah} [PKG...]
   ```
 - **D. Penjelasan Token demi Token:**
-  ``` pesta
-  DEBIAN_FRONTEND=pembaruan apt-get noninteraktif && apt-get install -y --no-install-recommends chrony
+  ```bash
+  DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y --no-install-recommends chrony
   ```
   - `DEBIAN_FRONTEND=noninteractive`: Menekan perintah TUI interaktif `debconf` (penting dalam CI/cloud-init).
   - `apt-get`: CLI pipa yang stabil (lebih disukai daripada `apt` dalam skrip).
@@ -448,7 +448,7 @@ flowchart TD
   - `apt`: Keluar dari `0` sukses, kesalahan `100` (kunci ditahan `/var/lib/dpkg/lock-frontend`, deps rusak, kegagalan GPG).
   - `dnf`: Keluar dari `0` sukses, kesalahan `1`, **`100` di `dnf check-update` ketika pembaruan tersedia** (bukan kesalahan!).
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi:**
-  ```teks
+  ```text
   # dnf install -y kronis
   Ketergantungan teratasi.
   --------------------------------------------------------------------------------
@@ -576,42 +576,42 @@ Match Address 10.20.0.0/24 User backup_svc
 
 ### Alur Kerja Penerapan Dasar Manual
 1. **Nama Host & Waktu:**
-   ``` pesta
-   nama hostectl set-nama host aplikasi-01.prod.internal
-   tanggal waktu setel zona waktu UTC
-   tanggal waktuctl set-ntp benar
+   ```bash
+   hostnamectl set-hostname app-01.prod.internal
+   timedatectl set-timezone UTC
+   timedatectl set-ntp true
    ```
 2. **Jaringan Statis (contoh Netplan di Ubuntu):**
    ``` yaml
    # /etc/netplan/01-static.yaml (chmod 600)
-   jaringan:
-     versi: 2
-     penyaji: jaringand
-     ethernet:
+   network:
+     version: 2
+     renderer: networkd
+     ethernets:
        ens18:
-         alamat: [10.20.1.50/24]
-         rute:
-           - ke: bawaan
-             melalui: 10.20.1.1
-         server nama:
-           alamat: [10.20.0.10, 10.20.0.11]
-           pencarian: [prod.internal]
+         addresses: [10.20.1.50/24]
+         routes:
+           - to: default
+             via: 10.20.1.1
+         nameservers:
+           addresses: [10.20.0.10, 10.20.0.11]
+           search: [prod.internal]
    ```
    Terapkan dengan aman dengan `netplan try --timeout 60`.
 3. **Jaringan Statis (contoh nmcli di RHEL 9):**
-   ``` pesta
-   nmcli dengan mod ens18 ipv4.metode manual ipv4.alamat 10.20.1.50/24 \
-     ipv4.gateway 10.20.1.1 ipv4.dns "10.20.0.10 10.20.0.11" ipv4.dns-pencarian "prod.internal"
-   nmcli konfigurasi ens18
+   ```bash
+   nmcli con mod ens18 ipv4.method manual ipv4.addresses 10.20.1.50/24 \
+     ipv4.gateway 10.20.1.1 ipv4.dns "10.20.0.10 10.20.0.11" ipv4.dns-search "prod.internal"
+   nmcli con up ens18
    ```
 4. **Pengguna Admin & SSH yang Dikeraskan:**
-   ``` pesta
-   useradd -m -s /bin/bash -G wheel opsadmin # gunakan grup 'sudo' di Debian/Ubuntu
-   instal -d -m 700 -o opsadmin -g opsadmin /home/opsadmin/.ssh
+   ```bash
+   useradd -m -s /bin/bash -G wheel opsadmin   # gunakan grup 'sudo' di Debian/Ubuntu
+   install -d -m 700 -o opsadmin -g opsadmin /home/opsadmin/.ssh
    # Tempatkan kunci publik di /home/opsadmin/.ssh/authorized_keys dengan mode 0600
    ```
    Jatuhkan `/etc/ssh/sshd_config.d/99-hardening.conf`:
-   ```teks
+   ```text
    IzinRootLogin no
    Otentikasi Kata Sandi no
    KbdInteractiveAuthentication no

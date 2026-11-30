@@ -232,8 +232,8 @@ Inspeksi dan penyetelan OS bergantung pada:
 - **B. Identitas Perintah**: `/usr/bin/ps` (`procps` di Debian/Ubuntu, `procps-ng` di keluarga RHEL).
 - **C. Tata Bahasa Sintaks**: `ps [options]` — secara unik mendukung tiga gaya opsi: UNIX (`-ef`, didahului oleh `-`), BSD (`aux`, tanpa `-`), dan GNU (`--forest`, `--sort`, didahului oleh `--`). Mencampur gaya secara sembarangan (mis., `ps -aux`) memicu peringatan sintaksis.
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
-  ps -eo pid,ppid,stat,wchan:32,comm --sort=-pid | kepala -n 15
+  ```bash
+  ps -eo pid,ppid,stat,wchan:32,comm --sort=-pid | head -n 15
   ```
   - `-e`: Memilih **setiap** proses pada sistem (setara dengan `-A`). Menghilangkan `-e` hanya menampilkan proses yang terpasang pada terminal Anda saat ini!
   - `-o pid,ppid,stat,wchan:32,comm`: Penentu format keluaran khusus. `wchan:32` memperluas kolom saluran tunggu kernel menjadi 32 karakter (mencegah pemotongan nama fungsi kernel yang panjang seperti `nfs_wait_bit_killable`).
@@ -244,7 +244,7 @@ Inspeksi dan penyetelan OS bergantung pada:
 - **G. Eksekusi & Pengamatan**:
   - Perintah: `ps -eo pid,ppid,stat,wchan:24,comm | head -n 6`
   - Contoh Keluaran:
-    ```teks
+    ```text
         PERINTAH WCHAN STATUS PID PPID
           1 0 Ss sistem ep_polld
           2 0 S kthreadd kthreadd
@@ -264,7 +264,7 @@ Inspeksi dan penyetelan OS bergantung pada:
 - **B. Identitas Perintah**: `/usr/bin/vmstat` (`procps` / `procps-ng`).
 - **C. Tata Bahasa Sintaks**: `vmstat [options] [delay [count]]` — `delay` (detik antar sampel) dan `count` (jumlah sampel) adalah bilangan bulat posisi opsional. Tanpa `delay`, `vmstat` mencetak satu baris ringkasan sejak boot dan keluar.
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
+  ```bash
   vmstat -SM -t 1 5
   ```
   - `-SM`: Menampilkan kolom memori (`swpd`, `free`, `buff`, `cache`) dalam **megabyte** ($1024^2$ bytes) alih-alih kilobyte, mencegah kelebihan kolom pada server RAM besar.
@@ -276,7 +276,7 @@ Inspeksi dan penyetelan OS bergantung pada:
 - **G. Eksekusi & Pengamatan**:
   - Perintah: `vmstat -SM -t 1 3`
   - Contoh Keluaran:
-    ```teks
+    ```text
     proses -----------memori---------- ---swap-- -----io---- -sistem-- ------cpu----- -----cap waktu-----
      rb swpd free buff cache si so bi bo in cs us sy id wa st UTC
      1 0 0 4210 180 3120 0 0 2 14 320 540 2 1 97 0 0 29-11-2026 09:00:01
@@ -297,8 +297,8 @@ Inspeksi dan penyetelan OS bergantung pada:
 - **B. Identitas Perintah**: `/usr/bin/slabtop` (`procps` / `procps-ng`).
 - **C. Tata Bahasa Sintaks**: `slabtop [options]` — defaultnya adalah loop `ncurses` layar penuh interaktif kecuali `-o` diteruskan.
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
-  sudo lempengan -o -s c | kepala -n 12
+  ```bash
+  sudo slabtop -o -s c | head -n 12
   ```
   - `sudo`: Wajib karena `/proc/slabinfo` memiliki izin root-only `0400` (menyembunyikan alamat/jumlah kernel slab dari pengguna yang tidak memiliki hak istimewa untuk memitigasi saluran samping KASLR/heap).
   - `-o` (`--once`): Mencetak satu snapshot ke `stdout` dan segera keluar, sehingga aman untuk disalurkan ke `head` atau disimpan dalam log insiden.
@@ -308,7 +308,7 @@ Inspeksi dan penyetelan OS bergantung pada:
 - **G. Eksekusi & Pengamatan**:
   - Perintah: `sudo slabtop -o -s c | head -n 10`
   - Contoh Keluaran:
-    ```teks
+    ```text
      Objek Aktif / Total (% terpakai): 1420100 / 1510200 (94.0%)
      Lembaran Aktif / Total (% terpakai): 42100 / 42100 (100,0%)
      Aktif / Total Cache (% digunakan): 112/145 (77,2%)
@@ -331,7 +331,7 @@ OBJS AKTIF GUNAKAN OBJ UKURAN SLABS OBJ/SLAB CACHE UKURAN NAMA
 - **B. Identitas Perintah**: `/usr/sbin/sysctl` (`procps` / `procps-ng`).
 - **C. Tata Bahasa Sintaks**: `sysctl [options] [variable[=value]] ...` — tombol bertitik dipetakan langsung ke jalur `/proc/sys/` (`vm.swappiness` $\leftrightarrow$ `/proc/sys/vm/swappiness`).
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
+  ```bash
   sudo sysctl -w vm.swappiness=10
   ```
   - `sudo`: Diperlukan untuk menulis parameter `/proc/sys/*` apa pun.
@@ -342,7 +342,7 @@ OBJS AKTIF GUNAKAN OBJ UKURAN SLABS OBJ/SLAB CACHE UKURAN NAMA
 - **G. Eksekusi & Pengamatan**:
   - Perintah: `sysctl vm.swappiness && sudo sysctl -w vm.swappiness=10`
   - Contoh Keluaran:
-    ```teks
+    ```text
     vm.swappiness = 60
     vm.swappiness = 10
     ```
@@ -477,7 +477,7 @@ Terapkan tanpa reboot: `sudo sysctl --system`.
 2. **Pengetahuan yang Diperlukan**: Bagian 3–8 modul ini.
 3. **Lingkungan yang Diperlukan**: VM Linux dengan cgroups v2 (`systemd`), `procps`, dan `python3` atau `stress-ng`.
 4. **Topologi Sistem**:
-   ```teks
+   ```text
    [systemd-run --scope] -> [irisan cgroup v2: MemoryMax=64M, CPUQuota=25%] -> [Uji Beban Kerja]
    ```
 5. **Rencana Pengalamatan & Penamaan**: Cakupan cgroup sementara `lab-a2-memtest.scope`.

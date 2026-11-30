@@ -252,8 +252,8 @@ Bagian 7.1–7.4 menyediakan **referensi cepat 13 dimensi** untuk alat database 
 - **B. Identitas Perintah**: `/usr/bin/psql` (`postgresql-client` di Debian/Ubuntu; `postgresql` di RHEL). Catatan: di Debian/Ubuntu, `/usr/bin/psql` adalah symlink ke `pg_wrapper`, yang memilih biner klien yang cocok dengan versi cluster target.
 - **C. Tata Bahasa Sintaks**: `psql [option...] [dbname [username]]` (atau libpq URI: `psql "postgresql://user@host:5432/db?sslmode=verify-full"`).
 - **D. Penjelasan Token demi Token dari Perintah Sebenarnya**:
-  ``` pesta
-  psql -X -h 10.10.30.11 -p 5432 -U pengguna aplikasi -d appdb -v ON_ERROR_STOP=1 -1 -f /opt/migrations/004_idx.sql
+  ```bash
+  psql -X -h 10.10.30.11 -p 5432 -U appuser -d appdb -v ON_ERROR_STOP=1 -1 -f /opt/migrations/004_idx.sql
   ```
   - `-X`: Mengabaikan `~/.psqlrc` sehingga alias pemformatan lokal pengguna tidak pernah merusak skrip otomatis.
   - `-h 10.10.30.11 -p 5432`: Terhubung melalui TCP (memicu aturan `host`/`hostssl` di `pg_hba.conf`, bukan aturan `local` soket Unix).
@@ -264,7 +264,7 @@ Bagian 7.1–7.4 menyediakan **referensi cepat 13 dimensi** untuk alat database 
 - **E. Analisis Keputusan Rekayasa**: Mengapa `-X -v ON_ERROR_STOP=1` dalam otomatisasi? Default `psql` dirancang untuk manusia interaktif: ia meneruskan kesalahan dalam skrip dan keluar dari `0` setelah pernyataan terakhir berhasil! Selalu pasangkan `-v ON_ERROR_STOP=1` dengan `-X` di CI/CD.
 - **F. Semantik Input/Output**: Membaca perintah meta SQL atau garis miring terbalik (`\dt`, `\di+`, `\conninfo`, `\timing on`). Kata sandi dibaca dari `PGPASSWORD`, `~/.pgpass` (`0600`), atau perintah interaktif—jangan pernah meneruskan kata sandi pada tanda CLI (terlihat di `ps aux`).
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
+  ```bash
   sudo -u postgres psql -c "\conninfo"
   # Output: Anda terhubung ke database "postgres" sebagai pengguna "postgres" melalui soket di "/var/run/postgresql" di port "5432".
   ```
@@ -282,8 +282,8 @@ Bagian 7.1–7.4 menyediakan **referensi cepat 13 dimensi** untuk alat database 
 - **B. Identitas Perintah**: `/usr/bin/pg_basebackup` (`postgresql-client` / `postgresql`).
 - **C. Tata Bahasa Sintaks**: `pg_basebackup [options] -D <target_directory>`
 - **D. Penjelasan Token demi Token dari Perintah Sebenarnya**:
-  ``` pesta
-  sudo -u postgres pg_basebackup -h 10.10.30.11 -U replikator -D /var/lib/postgresql/16/main -Fp -Xs -P -R -c cepat
+  ```bash
+  sudo -u postgres pg_basebackup -h 10.10.30.11 -U replicator -D /var/lib/postgresql/16/main -Fp -Xs -P -R -c fast
   ```
   - `sudo -u postgres`: Memastikan semua file yang dipulihkan adalah milik `postgres:postgres` dengan izin `0700`/`0600`.
   - `-h 10.10.30.11 -U replicator`: Menyambungkan ke database semu replikasi utama (`pg_hba.conf` harus mengizinkan `replication`).
@@ -456,8 +456,8 @@ Jalankan `sudo -u postgres pgbackrest --stanza=main stanza-create && sudo -u pos
 4. **Periksa ruang disk & inode**: `df -h`, `df -i` (`pg_wal` atau `PGDATA` langsung menyebabkan `PANIC: could not write to file`).
 5. **Periksa kueri & kunci aktif**:
    ```sql
-   PILIH pid, status, wait_event_type, wait_event, now() - durasi query_start AS, kiri(query, 80)
-   DARI pg_stat_activity WHERE status != 'idle' ORDER BY durasi DESC;
+   SELECT pid, state, wait_event_type, wait_event, now() - query_start AS duration, left(query, 80)
+   FROM pg_stat_activity WHERE state != 'idle' ORDER BY duration DESC;
    ```
 6. **Identifikasi rantai pemblokiran**: `SELECT pid, pg_blocking_pids(pid), query FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0;`
 7. **Periksa jeda & slot replikasi**: `pg_stat_replication` dan `pg_replication_slots` (slot replikasi yang tidak aktif mencegah daur ulang WAL dan mengisi disk!).

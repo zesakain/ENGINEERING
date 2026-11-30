@@ -1,7 +1,7 @@
 ---
 i18n:
   source: laboratories/experiments/lab-08-postfix-dovecot-mail-stack.md
-  source_hash: 9fd2e8cd73e9
+  source_hash: 5a3680f47f63
   status: translated
 ---
 
@@ -35,7 +35,7 @@ Terapkan tumpukan email tingkat produksi dan sesuai standar di Linux yang mengga
 | Komponen | Spesifikasi |
 | :--- | :--- |
 | **Virtualisasi** | KVM/QEMU + libvirt |
-| **OS Server Email** | Debian 12 (Kutu Buku) / Ubuntu 24.04 LTS |
+| **OS Server Email** | Debian 12 (Bookworm) / Ubuntu 24.04 LTS |
 | **Paket** | `postfix`, `postfix-ldap`, `dovecot-imapd`, `dovecot-lmtpd`, `dovecot-ldap`, `opendkim`, `opendkim-tools`, `roundcube`, `nginx`, `php-fpm` |
 | **Hitung** | 2 vCPU, RAM 2 GB untuk `mail01.sea.lab` |
 
@@ -125,58 +125,61 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
 ### Tugas 2: Konfigurasikan Dovecot (LDAP Auth, Maildir, LMTP, SASL, IMAPS)
 
 1. Konfigurasikan `/etc/dovecot/dovecot-ldap.conf.ext` (`chmod 0600`):
-   ``` ini
+   ```ini
    uris = ldaps://ldap01.sea.lab:636
    tls_ca_cert_file = /etc/ssl/certs/ca-certificates.crt
-   tls_require_cert = permintaan
-   dn = cn=sssd-bind,ou=ServiceAccounts,dc=laut,dc=lab
+   tls_require_cert = demand
+   dn = cn=sssd-bind,ou=ServiceAccounts,dc=sea,dc=lab
    dnpass = SSSD_BIND_PLAINTEXT_PASSWORD
-   auth_bind = ya
+   auth_bind = yes
    ldap_version = 3
-   base = ou=Manusia,dc=laut,dc=lab
-   cakupan = subpohon
-   pengguna_attrs = =home=/var/vmail/%d/%n,=mail=maildir:/var/vmail/%d/%n/Maildir
+   base = ou=People,dc=sea,dc=lab
+   scope = subtree
+   user_attrs = =home=/var/vmail/%d/%n,=mail=maildir:/var/vmail/%d/%n/Maildir
    user_filter = (&(objectClass=inetOrgPerson)(mail=%u))
-   pass_attrs = mail=pengguna,passwordpengguna=kata sandi
+   pass_attrs = mail=user
    pass_filter = (&(objectClass=inetOrgPerson)(mail=%u))
    ```
+   *(Catatan tentang `auth_bind = yes`: Saat `auth_bind` aktif, Dovecot mengautentikasi pengguna dengan melakukan bind LDAP langsung menggunakan distinguished name (DN) pengguna dan kata sandi yang diberikan. Oleh karena itu, `userPassword=password` tidak boleh dicantumkan di `pass_attrs`; hash kata sandi tidak pernah diambil melalui LDAP, mematuhi ACL ketat OpenLDAP yang melarang pembacaan atribut `userPassword`.)*
 2. Perbarui `/etc/dovecot/conf.d/10-mail.conf`:
-   ``` ini
+   ```ini
    mail_location = maildir:/var/vmail/%d/%n/Maildir
    mail_uid = vmail
-   mail_gid =vmail
+   mail_gid = vmail
    first_valid_uid = 5000
    last_valid_uid = 5000
    ```
 3. Perbarui `/etc/dovecot/conf.d/10-auth.conf`:
-   ``` ini
-   nonaktifkan_plaintext_auth = ya
-   auth_mechanisms = login biasa
-   !termasuk auth-ldap.conf.ext
+   ```ini
+   disable_plaintext_auth = yes
+   auth_mechanisms = plain login
+   #!include auth-system.conf.ext
+   !include auth-ldap.conf.ext
    ```
+   *(Krusial: Beri tanda komentar pada `auth-system.conf.ext` agar akun UNIX lokal tanpa hak khusus di `/etc/passwd` atau PAM tidak dapat diautentikasi ke tumpukan mail. Autentikasi harus fail-closed hanya ke LDAP.)*
 4. Perbarui `/etc/dovecot/conf.d/10-master.conf` sehingga Postfix dapat menjangkau soket LMTP dan SASL Dovecot di dalam chroot Postfix (`/var/spool/postfix`):
    ``` ini
-   layanan lmtp {
+   service lmtp {
      unix_listener /var/spool/postfix/private/dovecot-lmtp {
-       modus = 0600
-       pengguna = postfix
-       grup = postfix
+       mode = 0600
+       user = postfix
+       group = postfix
      }
    }
-   autentikasi layanan {
+   service auth {
      unix_listener /var/spool/postfix/private/auth {
-       modus = 0660
-       pengguna = postfix
-       grup = postfix
+       mode = 0660
+       user = postfix
+       group = postfix
      }
    }
    ```
 5. Perbarui `/etc/dovecot/conf.d/10-ssl.conf`:
    ``` ini
-   sl = wajib
+   ssl = required
    ssl_cert = </etc/ssl/mail/mail.sea.lab.crt
    ssl_key = </etc/ssl/mail/mail.sea.lab.key
-   ssl_min_protokol = TLSv1.2
+   ssl_min_protocol = TLSv1.2
    ```
 
 ### Tugas 3: Konfigurasikan Postfix (Pencarian LDAP Kotak Surat Virtual, Pengiriman, TLS)
@@ -184,77 +187,77 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
 1. Buat `/etc/postfix/ldap-virtual-mailbox.cf` (`chmod 0640`, `chown root:postfix`):
    ``` ini
    server_host = ldaps://ldap01.sea.lab:636
-   search_base = ou=Orang,dc=laut,dc=lab
-   versi = 3
-   mengikat = ya
-   bind_dn = cn=sssd-bind,ou=ServiceAccounts,dc=laut,dc=lab
-   ikat_pw = SSSD_BIND_PLAINTEXT_PASSWORD
+   search_base = ou=People,dc=sea,dc=lab
+   version = 3
+   bind = yes
+   bind_dn = cn=sssd-bind,ou=ServiceAccounts,dc=sea,dc=lab
+   bind_pw = SSSD_BIND_PLAINTEXT_PASSWORD
    query_filter = (&(objectClass=inetOrgPerson)(mail=%s))
-   result_attribute = email
+   result_attribute = mail
    tls_ca_cert_file = /etc/ssl/certs/ca-certificates.crt
-   tls_require_cert = ya
+   tls_require_cert = yes
    ```
 2. Konfigurasikan `/etc/postfix/main.cf`:
    ``` ini
-   namahostsaya = mail.sea.lab
-   domainku = laut.lab
-   asal saya = $domain saya
-   inet_interfaces = semua
+   myhostname = mail.sea.lab
+   mydomain = sea.lab
+   myorigin = $mydomain
+   inet_interfaces = all
    inet_protocols = ipv4
-   tujuanku = localhost
+   mydestination = localhost
 
-   virtual_mailbox_domains = laut.lab
+   virtual_mailbox_domains = sea.lab
    virtual_mailbox_maps = ldap:/etc/postfix/ldap-virtual-mailbox.cf
    virtual_transport = lmtp:unix:private/dovecot-lmtp
 
    smtpd_tls_cert_file = /etc/ssl/mail/mail.sea.lab.crt
    smtpd_tls_key_file = /etc/ssl/mail/mail.sea.lab.key
-   smtpd_tls_security_level = mungkin
-   smtpd_tls_auth_only = ya
+   smtpd_tls_security_level = may
+   smtpd_tls_auth_only = yes
    smtpd_tls_protocols = >=TLSv1.2
 
-   smtpd_sasl_type = tempat perlindungan merpati
-   smtpd_sasl_path = pribadi/auth
-   smtpd_sasl_auth_enable = ya
-   smtpd_recipient_restrictions = izin_jaringan saya, izin_sasl_authenticated, tolak_unauth_destination
+   smtpd_sasl_type = dovecot
+   smtpd_sasl_path = private/auth
+   smtpd_sasl_auth_enable = yes
+   smtpd_recipient_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination
 
-   milter_protokol = 6
-   milter_default_action = terima
+   milter_protocol = 6
+   milter_default_action = accept
    smtpd_milters = inet:127.0.0.1:8891
    non_smtpd_milters = inet:127.0.0.1:8891
    ```
 3. Aktifkan `submission` (`587/tcp`) di `/etc/postfix/master.cf` dengan menghapus komentar dan menerapkan TLS + SASL:
    ``` ini
-   penyerahan inet n - y - - smtpd
-     -o syslog_name=postfix/pengiriman
-     -o smtpd_tls_security_level=enkripsi
-     -o smtpd_sasl_auth_enable=ya
-     -o smtpd_tls_auth_only=ya
-     -o smtpd_recipient_restrictions=izin_sasl_authenticated,tolak
+   submission inet n       -       y       -       -       smtpd
+     -o syslog_name=postfix/submission
+     -o smtpd_tls_security_level=encrypt
+     -o smtpd_sasl_auth_enable=yes
+     -o smtpd_tls_auth_only=yes
+     -o smtpd_recipient_restrictions=permit_sasl_authenticated,reject
    ```
 
 ### Tugas 4: Konfigurasikan OpenDKIM dan Publikasikan Data DNS SPF/DKIM/DMARC
 
 1. Hasilkan pasangan kunci DKIM 2048-bit untuk pemilih `s2026`:
-   ``` pesta
+   ```bash
    sudo mkdir -p /etc/opendkim/keys/sea.lab
    sudo opendkim-genkey -b 2048 -d sea.lab -D /etc/opendkim/keys/sea.lab -s s2026
    sudo chown -R opendkim:opendkim /etc/opendkim
    ```
 2. Konfigurasikan `/etc/opendkim.conf` untuk mendengarkan di `inet:8891@localhost` dan menggunakan `KeyTable` (`/etc/opendkim/key.table`), `SigningTable` (`/etc/opendkim/signing.table`), dan `TrustedHosts` (`127.0.0.1`, `10.20.10.0/24`).
 3. Pada `dns01.sea.lab`, terbitkan catatan DNS berikut di zona `sea.lab`:
-   ```dn
-   laut.lab.                 DI MX 10 mail.sea.lab.
-   mail.sea.lab.            DALAM 20.10.10.30
-   laut.lab.                 DI TXT "v=spf1 mx -semua"
-   s2026._domainkey.sea.lab. DI TXT ("v=DKIM1; h=sha256; k=rsa; p=MIIBIjANBgkqh...")
-   _dmarc.sea.lab.          DI TXT "v=DMARC1; p=karantina; rua=mailto:dmarc@sea.lab"
+   ```dns
+   sea.lab.                 IN MX 10 mail.sea.lab.
+   mail.sea.lab.            IN A     10.20.10.30
+   sea.lab.                 IN TXT   "v=spf1 mx -all"
+   s2026._domainkey.sea.lab. IN TXT  ("v=DKIM1; h=sha256; k=rsa; p=MIIBIjANBgkqh...")
+   _dmarc.sea.lab.          IN TXT   "v=DMARC1; p=quarantine; rua=mailto:dmarc@sea.lab"
    ```
 
 ### Tugas 5: Men-deploy Webmail Roundcube
 
 1. Instal Roundcube dengan Nginx + PHP-FPM dan SQLite/MariaDB:
-   ``` pesta
+   ```bash
    sudo apt-get install -y roundcube roundcube-sqlite3 nginx php-fpm
    ```
 2. Konfigurasikan `/etc/roundcube/config.inc.php`:
@@ -266,7 +269,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
    ```
 3. Sajikan `/usr/share/roundcube` melalui Nginx melalui HTTPS (`443/tcp`) menggunakan `mail.sea.lab.crt` dan `php-fpm`.
 4. Mulai ulang semua layanan:
-   ``` pesta
+   ```bash
    sudo systemctl restart opendkim dovecot postfix nginx php*-fpm
    ```
 
@@ -284,36 +287,52 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
 ## 10. Prosedur Verifikasi
 
 1. **Verifikasi soket pendengaran**:
-   ``` pesta
+   ```bash
    sudo ss -tlnp | grep -E ":(25|587|993|8891|443)\b"
    ```
 2. **Uji Pengiriman SMTP yang diautentikasi (`587/tcp`) dari `app01.sea.lab`**:
-   ``` pesta
-   swaks --ke bob@sea.lab --dari alice@sea.lab --server mail.sea.lab:587 \
-     --tls --auth POLOS --auth-user alice@sea.lab --auth-password 'ALICE_PASS' \
-     --header "Materi: Tes Lab 08" --body "Verifikasi DKI + LMTP"
+   ```bash
+   swaks --to bob@sea.lab --from alice@sea.lab --server mail.sea.lab:587 \
+     --tls --auth PLAIN --auth-user alice@sea.lab --auth-password 'ALICE_PASS' \
+     --header "Subject: Lab 08 Test" --body "DKIM + LMTP verification"
    ```
    Diharapkan: `250 2.0.0 Ok: queued as ...`
 3. **Verifikasi pengiriman Maildir & tanda tangan DKIM**:
-   ``` pesta
+   ```bash
    sudo ls -la /var/vmail/sea.lab/bob/Maildir/new/
-   sudo grep -E "^(DKIM-Signature|Subjek):" /var/vmail/sea.lab/bob/Maildir/new/*
+   sudo grep -E "^(DKIM-Signature|Subject):" /var/vmail/sea.lab/bob/Maildir/new/*
    ```
-4. **Verifikasi login IMAPS (`993/tcp`)**:
-   ``` pesta
-   openssl s_client -hubungkan mail.sea.lab:993 -tenang <<EOF
+4. **Verifikasi login IMAPS (`993/tcp`) dan batasan autentikasi**:
+   Uji empat hasil autentikasi kritis:
+   ```bash
+   # Test 4a: Kredensial valid (LDAP bind langsung berhasil)
+   openssl s_client -connect mail.sea.lab:993 -quiet <<EOF
    a1 LOGIN bob@sea.lab BOB_PASS
-   a2 PILIH KOTAK MASUK
-   a3 KELUAR
+   a2 SELECT INBOX
+   a3 LOGOUT
    EOF
-   # Yang diharapkan : a1 OK [KEMAMPUAN...] Login
+   # Diharapkan: a1 OK [CAPABILITY ...] Logged in
+
+   # Test 4b: Kata sandi salah (LDAP auth_bind gagal karena kredensial tidak valid)
+   openssl s_client -connect mail.sea.lab:993 -quiet <<EOF
+   b1 LOGIN bob@sea.lab WRONG_PASS
+   b2 LOGOUT
+   EOF
+   # Diharapkan: b1 NO [AUTHENTICATIONFAILED] Authentication failed.
+
+   # Test 4c: Percobaan bypass pengguna sistem lokal (Verifikasi auth-system.conf.ext dinonaktifkan)
+   openssl s_client -connect mail.sea.lab:993 -quiet <<EOF
+   c1 LOGIN root ANY_LOCAL_PASS
+   c2 LOGOUT
+   EOF
+   # Diharapkan: c1 NO [AUTHENTICATIONFAILED] (Tidak pernah jatuh kembali ke PAM /etc/shadow)
    ```
 5. **Verifikasi DNS SPF/DKIM/DMARC/MX**:
-   ``` pesta
-   gali + sea.lab MX pendek
-   gali + TXT pendek sea.lab
-   gali +TXT pendek s2026._domainkey.sea.lab
-   gali +TXT pendek _dmarc.sea.lab
+   ```bash
+   dig +short MX sea.lab
+   dig +short TXT sea.lab
+   dig +short TXT s2026._domainkey.sea.lab
+   dig +short TXT _dmarc.sea.lab
    ```
 
 ---

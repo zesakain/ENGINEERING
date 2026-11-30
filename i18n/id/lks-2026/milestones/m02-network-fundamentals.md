@@ -519,17 +519,17 @@ iface ens19 inet static
    - `client` (`105`): `ens18` (`vmbr1`) `172.20.0.16/24`, `ens19` (`vmbr2` `NET-WAN`) `200.200.200.100/24` (gw `200.200.200.254`)
    *(Catatan: `fw.nusantara.id` (`100`) dikonfigurasi di Milestone 03.)*
 3. **Verifikasi**:
-   ``` pesta
-   ip -br -4 tampilkan alamat
-   pertunjukan rute ip
+   ```bash
+   ip -br -4 addr show
+   ip route show
    ```
 
 ### Pelajaran 2: Amati ARP & ICMP pada Wire dengan `tcpdump`
 
 1. **Implementasi**: Pada `web-lb` (`10.0.2.10`), bersihkan cache ARP dan ambil ARP + ICMP sambil melakukan ping ke `web-01` (`10.0.2.11`):
-   ``` pesta
+   ```bash
    sudo ip neigh flush dev ens19
-   sudo tcpdump -i ens19 -nn -e -c 6 'arp atau icmp' &
+   sudo tcpdump -i ens19 -nn -e -c 6 'arp or icmp' &
    ping -c 2 -I ens19 10.0.2.11
    ```
 2. **Amati**: Dua frame pertama adalah `ARP, Request who-has 10.0.2.11 tell 10.0.2.10` (siaran `ff:ff:ff:ff:ff:ff`) dan `ARP, Reply 10.0.2.11 is-at <MAC>`, diikuti oleh 4 frame Permintaan/Balasan Gema ICMP.
@@ -538,8 +538,8 @@ iface ens19 inet static
 ### Pelajaran 3: Periksa Soket Mendengarkan dengan `ss`
 
 1. **Implementasikan**: Di `web-01`, mulai pendengar TCP sementara dengan `nc -l -p 9000 &` dan periksa:
-   ``` pesta
-   sudo ss -tlpn '( olahraga = :22 atau olahraga = :9000 )'
+   ```bash
+   sudo ss -tlpn '( sport = :22 or sport = :9000 )'
    ```
 2. **Perhatikan**: `LISTEN 0 1 0.0.0.0:9000 0.0.0.0:* users:(("nc",pid=...,fd=3))`. Bunuh `nc` sesudahnya (`pkill nc`).
 

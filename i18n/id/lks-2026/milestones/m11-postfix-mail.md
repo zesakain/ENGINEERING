@@ -8,7 +8,7 @@ i18n:
 # Milestone 11: Postfix Mail Transfer Agent (MTA) dengan LDAP & Dovecot LMTP
 
 - **Host Sasaran:** `int-mail.nusantara.id` (`vmbr3=INT`)
-- **OS Lab Utama:** Debian 12 (Kutu Buku)
+- **OS Lab Utama:** Debian 12 (Bookworm)
 - **Domain:** `nusantara.id`
 - **Pencapaian Prasyarat:** M01–M10 (Jaringan pada `vmbr3=INT`, data DNS `MX`/`A`, TLS PKI `mail.pem`, direktori OpenLDAP `dc=nusantara,dc=id` dengan akun layanan `uid=svc-mail,ou=services,dc=nusantara,dc=id` dan grup `mail` yang berisi `boaz` dan `budi`)
 
@@ -558,29 +558,29 @@ sudo systemctl restart postfix
 ## J. Verifikasi & Validasi
 
 1. **Soket Pendengar:** Pastikan port 25 dan 587 terikat oleh `master`:
-   ``` pesta
+   ```bash
    ss -tlpn | grep -E ':25|:587'
    ```
 2. **Audit Konfigurasi:**
-   ``` pesta
-   pascakonf -n
+   ```bash
+   postconf -n
    ```
 3. **Jabat Tangan STARTTLS di Port 587:**
-   ``` pesta
-   openssl s_client -connect int-mail.nusantara.id:587 -starttls smtp -nama server int-mail.nusantara.id </dev/null
+   ```bash
+   openssl s_client -connect int-mail.nusantara.id:587 -starttls smtp -servername int-mail.nusantara.id </dev/null
    ```
    Verifikasi `Verify return code: 0 (ok)` (jika CA dipercaya) dan `250 STARTTLS` / `250 AUTH PLAIN LOGIN` setelah peningkatan TLS.
 4. **Uji Pengiriman & Pengiriman yang Diautentikasi (setelah M12 Dovecot SASL/LMTP berjalan):**
-   ``` pesta
-   swaks --ke budi@nusantara.id --from boaz@nusantara.id \
+   ```bash
+   swaks --to budi@nusantara.id --from boaz@nusantara.id \
      --server int-mail.nusantara.id --port 587 --tls \
-     --auth POLOS --auth-user boaz --auth-password 'USER_PASSWORD' \
-     --header "Subjek: Tes Postfix LKS M11" --body "Postfix -> Dovecot LMTP OK"
+     --auth PLAIN --auth-user boaz --auth-password 'USER_PASSWORD' \
+     --header "Subject: LKS M11 Postfix Test" --body "Postfix -> Dovecot LMTP OK"
    ```
 5. **Pemeriksaan Antrian & Log:**
-   ``` pesta
-   antrian tambahan -p
-   jurnalctl -u postfix -n 30 --no-pager
+   ```bash
+   postqueue -p
+   journalctl -u postfix -n 30 --no-pager
    ```
 
 ---

@@ -14,7 +14,7 @@ By completing this milestone, you will integrate an external road-warrior Linux 
 1. Provision a local administrative user (`boaz`) with passwordless `sudo` privileges validated via `visudo`.
 2. Establish cryptographic trust by installing the Nusantara Internal Root CA (`ca.pem`) into the Debian 12 system trust store (`ca-certificates`) and verifying TLS chains without bypassing validation.
 3. Configure an OpenVPN TUN client (`/etc/openvpn/client/client.ovpn`) with file-based credential authentication (`/etc/openvpn/auth/user.txt`) and strict filesystem permissions.
-4. Implement dynamic post-VPN DNS resolution so that internal zones (`nusantara.id` split-horizon and `int.nusantara.id`) resolve via `ns1.nusantara.id` (`10.10.10.10`) only while the tunnel is active, and revert cleanly on disconnect.
+4. Implement dynamic post-VPN DNS resolution so that internal zones (`nusantara.id` split-horizon and `int.nusantara.id`) resolve via `int-mail.nusantara.id` (`10.0.1.10`) only while the tunnel is active, and revert cleanly on disconnect.
 5. Verify end-to-end reachability, TLS validation, and application functionality across DMZ (`www.nusantara.id`, `vmbr4=DMZ`) and INT (`www.int.nusantara.id`, `int-mail.nusantara.id`, Roundcube webmail, `vmbr3=INT`).
 
 ---
@@ -25,13 +25,13 @@ Before starting Milestone 15, the following upstream milestones must be operatio
 
 | Milestone | Required Component | Host / IP | Bridge / Plane | Verification Dependency |
 | :--- | :--- | :--- | :--- | :--- |
-| **M01–M02** | Base OS, Static Networking, `nftables` WAN/DMZ/INT zones | `gw.nusantara.id` (`200.200.200.1`) | `vmbr1=MGMT`, `vmbr2=WAN`, `vmbr3=INT`, `vmbr4=DMZ` | WAN-to-DMZ DNAT and VPN-to-INT forwarding |
-| **M03** | Authoritative DNS (`nusantara.id`, `int.nusantara.id`, PTR) | `ns1.nusantara.id` (`10.10.10.10`) | `vmbr4=DMZ` | Internal A/AAAA/MX/PTR records |
-| **M04** | Internal PKI / Root CA (`ca.pem`) | `ca.int.nusantara.id` (`172.20.0.14`) | `vmbr1=MGMT` | Signed server certs for HAProxy, OpenVPN, Mail |
-| **M05–M06** | OpenLDAP directory (`dc=nusantara,dc=id`) | `ldap.int.nusantara.id` (`10.20.20.10`) | `vmbr3=INT` | `uid=boaz` credentials for VPN and Mail |
-| **M07–M08** | HAProxy TLS termination & Nginx backends | `proxy.nusantara.id` (`10.10.10.20`) | `vmbr4=DMZ` | `www.nusantara.id`, `www.int.nusantara.id` |
-| **M09–M10** | OpenVPN Server (`tun0` `10.8.0.1/24`, UDP 1194) | `gw.nusantara.id` (`200.200.200.1`) | `vmbr2=WAN` -> `tun0` | Pushed routes (`10.10.10.0/24`, `10.20.20.0/24`) & DNS |
-| **M11–M12** | Postfix, Dovecot, Roundcube | `mail.int.nusantara.id` (`10.20.20.30`) | `vmbr3=INT` | `int-mail.nusantara.id` HTTPS webmail |
+| **M01–M02** | Base OS, Static Networking, `nftables` WAN/DMZ/INT zones | `fw.nusantara.id` (`200.200.200.254`) | `vmbr1=MGMT`, `vmbr2=WAN`, `vmbr3=INT`, `vmbr4=DMZ` | WAN-to-DMZ DNAT and VPN-to-INT forwarding |
+| **M03** | Authoritative DNS (`nusantara.id`, `int.nusantara.id`, PTR) | `int-mail.nusantara.id` (`10.0.1.10`) | `vmbr4=DMZ` | Internal A/AAAA/MX/PTR records |
+| **M04** | Internal PKI / Root CA (`ca.pem`) | `int-mail.nusantara.id` (`172.20.0.11`) | `vmbr1=MGMT` | Signed server certs for HAProxy, OpenVPN, Mail |
+| **M05–M06** | OpenLDAP directory (`dc=nusantara,dc=id`) | `int-mail.nusantara.id` (`10.0.1.10`) | `vmbr3=INT` | `uid=boaz` credentials for VPN and Mail |
+| **M07–M08** | HAProxy TLS termination & Nginx backends | `web-lb.nusantara.id` (`10.0.2.10`) | `vmbr4=DMZ` | `www.nusantara.id`, `www.int.nusantara.id` |
+| **M09–M10** | OpenVPN Server (`tun0` `10.0.10.1/24`, UDP 1194) | `fw.nusantara.id` (`200.200.200.254`) | `vmbr2=WAN` -> `tun0` | Pushed routes (`10.0.1.0/24`, `10.0.2.0/24`) & DNS |
+| **M11–M12** | Postfix, Dovecot, Roundcube | `int-mail.nusantara.id` (`10.0.1.10`) | `vmbr3=INT` | `int-mail.nusantara.id` HTTPS webmail |
 
 ---
 
@@ -43,8 +43,8 @@ In production environments, road-warrior endpoints face four distinct engineerin
 
 1. **Privilege Separation:** Operating as `root` for daily tasks violates least privilege and eliminates auditability. A dedicated user account (`boaz`) must be provisioned with syntax-checked `sudo` elevation.
 2. **Private PKI Trust:** Public browsers and CLI tools (`curl`, `openssl`, `git`) reject certificates signed by an internal CA (`SEC_ERROR_UNKNOWN_ISSUER` / `unable to get local issuer certificate`). The internal CA must be explicitly anchored in the OS trust bundle (`/etc/ssl/certs/ca-certificates.crt`) rather than bypassed with insecure flags like `curl -k`.
-3. **Split-Tunnel Routing & Authentication:** The client sits on `200.200.200.100/24` (`vmbr2=WAN`) and must reach `10.20.20.0/24` (`vmbr3=INT`) and `10.10.10.0/24` (`vmbr4=DMZ`) through an encrypted Layer 3 `tun0` interface (`10.8.0.0/24`) authenticated against OpenLDAP.
-4. **Split-Horizon DNS Leak Prevention:** Before VPN connection, `client.nusantara.id` cannot reach `10.10.10.10`. Once connected, if `/etc/resolv.conf` still points to a public/WAN resolver, queries for `www.int.nusantara.id` or `int-mail.nusantara.id` will fail with `NXDOMAIN`. OpenVPN must dynamically update the local resolver using `dhcp-option DNS` pushed by the server and restore the original resolver on disconnect.
+3. **Split-Tunnel Routing & Authentication:** The client sits on `200.200.200.100/24` (`vmbr2=WAN`) and must reach `10.0.1.0/24` (`vmbr3=INT`) and `10.0.2.0/24` (`vmbr4=DMZ`) through an encrypted Layer 3 `tun0` interface (`10.0.10.0/24`) authenticated against OpenLDAP.
+4. **Split-Horizon DNS Leak Prevention:** Before VPN connection, `client.nusantara.id` cannot reach `10.0.1.10`. Once connected, if `/etc/resolv.conf` still points to a public/WAN resolver, queries for `www.int.nusantara.id` or `int-mail.nusantara.id` will fail with `NXDOMAIN`. OpenVPN must dynamically update the local resolver using `dhcp-option DNS` pushed by the server and restore the original resolver on disconnect.
 
 ---
 
@@ -58,13 +58,13 @@ TLS clients validate a server's certificate chain back to a locally trusted root
 - *RHEL-Family Comparison:* On RHEL/Rocky/AlmaLinux, custom roots are placed in `/etc/pki/ca-trust/source/anchors/` (accepting `.pem` or `.crt`) and compiled via `update-ca-trust extract` into `/etc/pki/tls/certs/ca-bundle.crt`.
 
 ### 2. OpenVPN `tun` Mode vs. `tap` Mode
-- **`dev tun` (Layer 3 IP Tunnel):** Encapsulates IP packets inside UDP (default port `1194`) or TCP payloads. No Ethernet broadcast/ARP overhead; scales cleanly for routed enterprise subnets (`10.10.10.0/24`, `10.20.20.0/24`).
+- **`dev tun` (Layer 3 IP Tunnel):** Encapsulates IP packets inside UDP (default port `1194`) or TCP payloads. No Ethernet broadcast/ARP overhead; scales cleanly for routed enterprise subnets (`10.0.1.0/24`, `10.0.2.0/24`).
 - **`dev tap` (Layer 2 Ethernet Tunnel):** Emulates a virtual Ethernet switch, carrying ARP/broadcast frames. Unnecessary and bandwidth-wasteful for routed L3 access.
 - **Control Channel vs. Data Channel:** OpenVPN separates TLS control-plane negotiation (certificates, `auth-user-pass`, pushed options) from symmetric data-plane encryption (`AES-256-GCM` / `CHACHA20-POLY1305` via `data-ciphers`).
 
 ### 3. Dynamic DNS Hook Mechanism
-OpenVPN itself does not rewrite `/etc/resolv.conf`. Instead, when the server pushes `push "dhcp-option DNS 10.10.10.10"` and `push "dhcp-option DOMAIN int.nusantara.id"`, the client invokes external hook scripts (`up` and `down`) enabled by `script-security 2`:
-- With `openresolv` / `resolvconf`: `/etc/openvpn/update-resolv-conf` parses `foreign_option_*` environment variables and prepends `nameserver 10.10.10.10` to `/etc/resolv.conf`.
+OpenVPN itself does not rewrite `/etc/resolv.conf`. Instead, when the server pushes `push "dhcp-option DNS 10.0.1.10"` and `push "dhcp-option DOMAIN nusantara.id"`, the client invokes external hook scripts (`up` and `down`) enabled by `script-security 2`:
+- With `openresolv` / `resolvconf`: `/etc/openvpn/update-resolv-conf` parses `foreign_option_*` environment variables and prepends `nameserver 10.0.1.10` to `/etc/resolv.conf`.
 - With `systemd-resolved`: `/etc/openvpn/update-systemd-resolved` (from `openvpn-systemd-resolved`) configures per-link split DNS on `tun0` via D-Bus (`resolvectl`).
 
 ### 4. Privilege Escalation & Fail-Closed `sudoers`
@@ -77,40 +77,38 @@ OpenVPN itself does not rewrite `/etc/resolv.conf`. Instead, when the server pus
 ```mermaid
 flowchart LR
     subgraph WAN["vmbr2=WAN (200.200.200.0/24)"]
-        C["client.nusantara.id<br/>eth0: 200.200.200.100<br/>tun0: 10.8.0.x<br/>User: boaz"]
+        C["client.nusantara.id<br/>eth0: 200.200.200.100<br/>tun0: 10.0.10.x<br/>User: boaz"]
     end
 
-    subgraph GW["Gateway (gw.nusantara.id)"]
-        OVPN["OpenVPN Server<br/>UDP 1194 | tun0: 10.8.0.1"]
+    subgraph GW["Gateway (fw.nusantara.id)"]
+        OVPN["OpenVPN Server<br/>UDP 1194 | tun0: 10.0.10.1"]
         NFT["nftables<br/>DNAT / Forward / Masquerade"]
     end
 
-    subgraph DMZ["vmbr4=DMZ (10.10.10.0/24)"]
-        DNS["ns1.nusantara.id<br/>10.10.10.10"]
-        PROXY["proxy.nusantara.id<br/>HAProxy 443<br/>10.10.10.20"]
-        WEBDMZ["web-dmz.nusantara.id<br/>Nginx 80<br/>10.10.10.30"]
+    subgraph DMZ["vmbr4=DMZ (10.0.2.0/24)"]
+        PROXY["web-lb.nusantara.id<br/>HAProxy 443<br/>10.0.2.10"]
+        WEB1["web-01.nusantara.id<br/>Nginx 8080<br/>10.0.2.11"]
+        WEB2["web-02.nusantara.id<br/>Nginx 8080<br/>10.0.2.12"]
     end
 
-    subgraph INT["vmbr3=INT (10.20.20.0/24)"]
-        LDAP["ldap.int.nusantara.id<br/>10.20.20.10"]
-        WEBINT["web-int.int.nusantara.id<br/>10.20.20.20"]
-        MAIL["mail.int.nusantara.id<br/>Postfix/Dovecot/Roundcube<br/>10.20.20.30"]
+    subgraph INT["vmbr3=INT (10.0.1.0/24)"]
+        INTMAIL["int-mail.nusantara.id<br/>10.0.1.10<br/>DNS / LDAP / CA / Mail"]
     end
 
     C -- "1. UDP 1194 (TLS + LDAP Auth)" --> OVPN
-    OVPN -- "2. Verify user" --> LDAP
-    OVPN -- "3. Push routes + DNS 10.10.10.10" --> C
-    C -- "4. DNS Query (tun0)" --> DNS
+    OVPN -- "2. Verify user" --> INTMAIL
+    OVPN -- "3. Push routes + DNS 10.0.1.10" --> C
+    C -- "4. DNS Query (tun0)" --> INTMAIL
     C -- "5. HTTPS 443 (via WAN DNAT or tun0)" --> PROXY
-    PROXY --> WEBDMZ
-    PROXY --> WEBINT
-    PROXY --> MAIL
+    PROXY --> WEB1
+    PROXY --> WEB2
+    PROXY --> INTMAIL
 ```
 
 **Packet Path Summary:**
-1. **Pre-VPN:** `client.nusantara.id` (`200.200.200.100`, `vmbr2=WAN`) can reach `www.nusantara.id` only if WAN DNAT (`200.200.200.1:443 -> 10.10.10.20:443`) is active and public/hosts DNS resolves `www.nusantara.id` to `200.200.200.1`. `10.20.20.0/24` (`vmbr3=INT`) is completely unreachable.
-2. **VPN Establishment:** `openvpn` opens UDP `1194` to `200.200.200.1`, verifies the server certificate against `nusantara-ca.crt`, sends `boaz` / `Skill39!` from `/etc/openvpn/auth/user.txt`, and receives `tun0` (`10.8.0.x/24`), routes for `10.10.10.0/24` (`vmbr4=DMZ`) and `10.20.20.0/24` (`vmbr3=INT`), and `DNS 10.10.10.10`.
-3. **Post-VPN:** `up` hook updates DNS; `curl https://www.int.nusantara.id` resolves to `10.10.10.20`, traverses `tun0 -> gw.nusantara.id -> proxy.nusantara.id -> web-int.int.nusantara.id`, and validates the server certificate against `/etc/ssl/certs/ca-certificates.crt`.
+1. **Pre-VPN:** `client.nusantara.id` (`200.200.200.100`, `vmbr2=WAN`) can reach `www.nusantara.id` only if WAN DNAT (`200.200.200.254:443 -> 10.0.2.10:443`) is active and public/hosts DNS resolves `www.nusantara.id` to `200.200.200.254`. `10.0.1.0/24` (`vmbr3=INT`) is completely unreachable.
+2. **VPN Establishment:** `openvpn` opens UDP `1194` to `200.200.200.254`, verifies the server certificate against `nusantara-ca.crt`, sends `boaz` / `Skill39!` from `/etc/openvpn/auth/user.txt`, and receives `tun0` (`10.0.10.x/24`), routes for `10.0.2.0/24` (`vmbr4=DMZ`) and `10.0.1.0/24` (`vmbr3=INT`), and `DNS 10.0.1.10`.
+3. **Post-VPN:** `up` hook updates DNS; `curl https://www.int.nusantara.id` resolves to `10.0.2.10`, traverses `tun0 -> fw.nusantara.id -> web-lb.nusantara.id -> web-lb.nusantara.id`, and validates the server certificate against `/etc/ssl/certs/ca-certificates.crt`.
 
 ---
 
@@ -152,11 +150,11 @@ sudo apt-get install -y openvpn openresolv ca-certificates curl dnsutils openssl
 > **Note:** On Debian 12 Bookworm, if `systemd-resolved` is active (`systemctl is-active systemd-resolved`), install `openvpn-systemd-resolved` instead of `openresolv`, and reference `/etc/openvpn/update-systemd-resolved` in `client.ovpn`. If standard `/etc/resolv.conf` + `resolvconf` is used, `openresolv` provides `/etc/openvpn/update-resolv-conf`.
 
 ### Step 3: Install `ca.pem` into the Debian 12 OS Trust Store
-Copy `ca.pem` from `ca.int.nusantara.id` (via `vmbr1=MGMT` `172.20.0.14`) to `/usr/local/share/ca-certificates/` with a `.crt` extension:
+Copy `ca.pem` from `int-mail.nusantara.id` (via `vmbr1=MGMT` `172.20.0.11`) to `/usr/local/share/ca-certificates/` with a `.crt` extension:
 
 ```bash
 # Fetch ca.pem over MGMT plane (example using scp)
-scp boaz@172.20.0.14:/etc/ssl/ca/ca.pem /tmp/ca.pem
+scp boaz@172.20.0.11:/opt/grading/ca/ca.pem /tmp/ca.pem
 
 # Verify it is a valid X.509 CA certificate before trusting
 openssl x509 -in /tmp/ca.pem -noout -subject -issuer -dates -ext basicConstraints
@@ -197,7 +195,7 @@ Create `/etc/openvpn/client/client.ovpn`:
 client
 dev tun
 proto udp
-remote 200.200.200.1 1194
+remote 200.200.200.254 1194
 resolv-retry infinite
 nobind
 persist-key
@@ -368,7 +366,7 @@ done.
 ### 3. `openvpn`
 
 #### A. Problem & Motivation
-From `vmbr2=WAN` (`200.200.200.100/24`), `client.nusantara.id` cannot route to private RFC 1918 subnets (`10.10.10.0/24` DMZ, `10.20.20.0/24` INT). `openvpn` establishes an authenticated, encrypted Layer 3 tunnel (`tun0`) over UDP `1194`, receives dynamic IP/route/DNS configuration from `gw.nusantara.id`, and invokes DNS hook scripts.
+From `vmbr2=WAN` (`200.200.200.100/24`), `client.nusantara.id` cannot route to private RFC 1918 subnets (`10.0.2.0/24` DMZ, `10.0.1.0/24` INT). `openvpn` establishes an authenticated, encrypted Layer 3 tunnel (`tun0`) over UDP `1194`, receives dynamic IP/route/DNS configuration from `fw.nusantara.id`, and invokes DNS hook scripts.
 
 #### B. Command Identity
 - **Binary:** `/usr/sbin/openvpn`
@@ -406,11 +404,11 @@ sudo openvpn --config /etc/openvpn/client/client.ovpn
 ```bash
 $ sudo openvpn --config /etc/openvpn/client/client.ovpn
 ...
-2026-11-29 10:05:12 Peer Connection Initiated with [AF_INET]200.200.200.1:1194
-2026-11-29 10:05:13 SENT CONTROL [gw.nusantara.id]: 'PUSH_REQUEST' (status=1)
-2026-11-29 10:05:13 PUSH: Received control message: 'PUSH_REPLY,route 10.10.10.0 255.255.255.0,route 10.20.20.0 255.255.255.0,dhcp-option DNS 10.10.10.10,tun-ipv6,route-gateway 10.8.0.1,topology subnet,ifconfig 10.8.0.2 255.255.255.0'
+2026-11-29 10:05:12 Peer Connection Initiated with [AF_INET]200.200.200.254:1194
+2026-11-29 10:05:13 SENT CONTROL [fw.nusantara.id]: 'PUSH_REQUEST' (status=1)
+2026-11-29 10:05:13 PUSH: Received control message: 'PUSH_REPLY,route 10.0.1.0 255.255.255.0,route 10.0.2.0 255.255.255.0,dhcp-option DNS 10.0.1.10,tun-ipv6,route-gateway 10.0.10.1,topology subnet,ifconfig 10.0.10.2 255.255.255.0'
 2026-11-29 10:05:13 TUN/TAP device tun0 opened
-2026-11-29 10:05:13 /etc/openvpn/update-resolv-conf tun0 1500 0 10.8.0.2 255.255.255.0 init
+2026-11-29 10:05:13 /etc/openvpn/update-resolv-conf tun0 1500 0 10.0.10.2 255.255.255.0 init
 2026-11-29 10:05:13 Initialization Sequence Completed
 ```
 
@@ -420,10 +418,10 @@ $ sudo openvpn --config /etc/openvpn/client/client.ovpn
 - **Counterexample (Running without `sudo`):** Fails with `ERROR: Cannot ioctl TUNSETIFF tun: Operation not permitted (errno=1)`.
 
 #### I. Verification & Troubleshooting
-- `ip -4 addr show tun0` (must show `10.8.0.x/24`).
-- `ip route show dev tun0` (must show `10.10.10.0/24` and `10.20.20.0/24`).
-- `AUTH_FAILED` -> check `/etc/openvpn/auth/user.txt` for trailing spaces/CRLF or test `ldapwhoami` on `gw.nusantara.id`.
-- `TLS Error: TLS key negotiation failed to occur within 60 seconds` -> UDP `1194` blocked on `vmbr2=WAN` or `gw.nusantara.id` `nftables` `input` chain.
+- `ip -4 addr show tun0` (must show `10.0.10.x/24`).
+- `ip route show dev tun0` (must show `10.0.2.0/24` and `10.0.1.0/24`).
+- `AUTH_FAILED` -> check `/etc/openvpn/auth/user.txt` for trailing spaces/CRLF or test `ldapwhoami` on `fw.nusantara.id`.
+- `TLS Error: TLS key negotiation failed to occur within 60 seconds` -> UDP `1194` blocked on `vmbr2=WAN` or `fw.nusantara.id` `nftables` `input` chain.
 
 #### J. Discovery & Transfer
 - `man 8 openvpn`, `openvpn --help`, `/usr/share/doc/openvpn/`
@@ -448,7 +446,7 @@ curl [options] <URL>
 
 #### D. Token-by-Token Explanation
 ```bash
-curl -fsS -I --resolve www.int.nusantara.id:443:10.10.10.20 https://www.int.nusantara.id
+curl -fsS -I --resolve www.int.nusantara.id:443:10.0.2.10 https://www.int.nusantara.id
 ```
 
 | Token | Role | Explanation |
@@ -482,11 +480,11 @@ content-type: text/html
 #### H. Variations & Counterexamples
 - **Valid (Trace TLS Handshake):** `curl -vI https://int-mail.nusantara.id 2>&1 | grep -E 'SSL|subject|issuer|HTTP/'`
 - **Counterexample (Missing `-f`):** `curl -sI https://www.int.nusantara.id` exits `0` even if HAProxy returns `HTTP/1.1 503 Service Unavailable`, causing naive scripts to report false `PASS`.
-- **Counterexample (Using IP in URL):** `curl https://10.10.10.20` fails with `curl: (60) SSL: no alternative certificate subject name matches target host name '10.10.10.20'` and breaks HAProxy SNI/Host ACLs. Use `--resolve` instead.
+- **Counterexample (Using IP in URL):** `curl https://10.0.2.10` fails with `curl: (60) SSL: no alternative certificate subject name matches target host name '10.0.2.10'` and breaks HAProxy SNI/Host ACLs. Use `--resolve` instead.
 
 #### I. Verification & Troubleshooting
-- Exit `6`: DNS broken (`cat /etc/resolv.conf`, `dig @10.10.10.10 ...`).
-- Exit `7`: Routing or `nftables` drop (`ip route get 10.10.10.20`, `nc -zv 10.10.10.20 443`).
+- Exit `6`: DNS broken (`cat /etc/resolv.conf`, `dig @10.0.1.10 ...`).
+- Exit `7`: Routing or `nftables` drop (`ip route get 10.0.2.10`, `nc -zv 10.0.2.10 443`).
 - Exit `60`: Untrusted CA (`update-ca-certificates`) or SAN mismatch (`openssl s_client -connect ...`).
 
 #### J. Discovery & Transfer
@@ -534,7 +532,7 @@ boaz ALL=(ALL) NOPASSWD: ALL\n
 | `client` | Flag macro | Expands to `tls-client` + `pull` (accepts pushed routes and `dhcp-option` from server) |
 | `dev tun` | Keyword | Opens Layer 3 IP tunnel `/dev/net/tun` |
 | `proto udp` | Keyword | Selects UDP transport (avoids TCP-over-TCP congestion collapse) |
-| `remote 200.200.200.1 1194` | `<IP/host> <port>` | Target `gw.nusantara.id` WAN IP (`vmbr2=WAN`) and UDP port |
+| `remote 200.200.200.254 1194` | `<IP/host> <port>` | Target `fw.nusantara.id` WAN IP (`vmbr2=WAN`) and UDP port |
 | `ca /usr/local/share/ca-certificates/nusantara-ca.crt` | `<filepath>` | Anchors OpenVPN server cert verification to Nusantara Root CA |
 | `remote-cert-tls server` | Keyword | Enforces X.509 `Extended Key Usage = TLS Web Server Authentication`; blocks MITM using another client's cert |
 | `tls-version-min 1.2` | Version string | Rejects deprecated TLS 1.0/1.1 handshakes |
@@ -542,7 +540,7 @@ boaz ALL=(ALL) NOPASSWD: ALL\n
 | `auth-user-pass /etc/openvpn/auth/user.txt` | `<filepath>` | Supplies username/password to server PAM/LDAP plugin |
 | `auth-nocache` | Flag | Zeros cached password in OpenVPN RAM immediately after authentication |
 | `script-security 2` | Integer (`0`–`3`) | Level `2` allows execution of built-in/user `up` and `down` shell scripts |
-| `up /etc/openvpn/update-resolv-conf` | `<command>` | Invoked when `tun0` comes up; reads `foreign_option_*` env vars to inject `10.10.10.10` |
+| `up /etc/openvpn/update-resolv-conf` | `<command>` | Invoked when `tun0` comes up; reads `foreign_option_*` env vars to inject `10.0.1.10` |
 | `down /etc/openvpn/update-resolv-conf` | `<command>` | Invoked on tunnel teardown to restore pre-VPN `/etc/resolv.conf` |
 
 - **Reload Behavior:** Parsed **only at process startup** (`systemctl restart openvpn-client@client` required after edits).
@@ -572,11 +570,11 @@ Run all checks as `boaz` on `client.nusantara.id` while OpenVPN is connected:
 | :--- | :--- | :--- |
 | **User & Sudo** | `id boaz && sudo -n whoami` | `uid=... (boaz) ... sudo` and `root` without password prompt |
 | **CA Trust** | `ls -l /etc/ssl/certs/ \| grep nusantara` | Symlink `nusantara-ca.pem -> /usr/local/share/ca-certificates/nusantara-ca.crt` |
-| **VPN Interface** | `ip -4 addr show tun0` | `inet 10.8.0.x/24` (or `/32` peer) state `UP` / `UNKNOWN` |
-| **VPN Routes** | `ip route \| grep -E '10\.(10\.10\|20\.20)\.0/24'` | Both `10.10.10.0/24` and `10.20.20.0/24` routed `dev tun0` |
-| **Post-VPN DNS** | `cat /etc/resolv.conf` (or `resolvectl status tun0`) | `nameserver 10.10.10.10` active |
-| **DNS Resolution** | `dig +short www.int.nusantara.id int-mail.nusantara.id` | Resolves to DMZ/INT IP(s) via `10.10.10.10` |
-| **INT/DMZ Ping** | `ping -c 2 10.10.10.10 && ping -c 2 10.20.20.30` | `0% packet loss` to both DMZ (`vmbr4=DMZ`) and INT (`vmbr3=INT`) |
+| **VPN Interface** | `ip -4 addr show tun0` | `inet 10.0.10.x/24` (or `/32` peer) state `UP` / `UNKNOWN` |
+| **VPN Routes** | `ip route \| grep -E '10\.0\.(1\|2)\.0/24'` | Both `10.0.2.0/24` and `10.0.1.0/24` routed `dev tun0` |
+| **Post-VPN DNS** | `cat /etc/resolv.conf` (or `resolvectl status tun0`) | `nameserver 10.0.1.10` active |
+| **DNS Resolution** | `dig +short www.int.nusantara.id int-mail.nusantara.id` | Resolves to DMZ/INT IP(s) via `10.0.1.10` |
+| **INT/DMZ Ping** | `ping -c 2 10.0.1.10 && ping -c 2 10.0.1.10` | `0% packet loss` to both DMZ (`vmbr4=DMZ`) and INT (`vmbr3=INT`) |
 | **HTTPS DMZ** | `curl -fsS -I https://www.nusantara.id \| head -n 5` | `HTTP/2 200` (or `HTTP/1.1 200 OK`), zero `-k` flag |
 | **HTTPS INT** | `curl -fsS -I https://www.int.nusantara.id \| head -n 5` | `HTTP/2 200`, valid TLS chain |
 | **Roundcube HTTPS** | `curl -fsSL https://int-mail.nusantara.id \| grep -i roundcube` | Roundcube login HTML returned over valid TLS |
@@ -589,7 +587,7 @@ Run all checks as `boaz` on `client.nusantara.id` while OpenVPN is connected:
 1. **`ca.pem` copied without `.crt` extension:** `update-ca-certificates` silently ignores `.pem` files in `/usr/local/share/ca-certificates/`, resulting in `curl: (60)`.
 2. **OpenVPN connects, but `www.int.nusantara.id` returns `NXDOMAIN`:** `script-security 2` or `up /etc/openvpn/update-resolv-conf` is missing, or `openresolv` is not installed.
 3. **`AUTH_FAILED` from OpenVPN:** `/etc/openvpn/auth/user.txt` has trailing whitespace, Windows CRLF (`\r\n`), or `boaz` does not exist / has a different password in OpenLDAP.
-4. **Tunnel up, `10.20.20.30` unreachable:** `gw.nusantara.id` lacks `ip_forward=1`, `nftables` `forward` chain drops `tun0 -> vmbr3=INT`, or `client.ovpn` is missing pushed routes.
+4. **Tunnel up, `10.0.1.10` unreachable:** `fw.nusantara.id` lacks `ip_forward=1`, `nftables` `forward` chain drops `tun0 -> vmbr3=INT`, or `client.ovpn` is missing pushed routes.
 
 ---
 
@@ -598,11 +596,11 @@ Run all checks as `boaz` on `client.nusantara.id` while OpenVPN is connected:
 ### Lab Exercise: Diagnose Post-VPN DNS & Trust Failure
 1. **Inject Fault:** On `client.nusantara.id`, comment out `up /etc/openvpn/update-resolv-conf` in `/etc/openvpn/client/client.ovpn` and rename `/usr/local/share/ca-certificates/nusantara-ca.crt` to `.pem`, then run `sudo update-ca-certificates --fresh` and restart OpenVPN.
 2. **Observe Symptoms:**
-   - `ip route` shows `10.20.20.0/24 dev tun0`, and `ping 10.20.20.30` succeeds.
+   - `ip route` shows `10.0.1.0/24 dev tun0`, and `ping 10.0.1.10` succeeds.
    - `dig www.int.nusantara.id` returns `NXDOMAIN` (or `SERVFAIL`).
-   - `curl --resolve www.nusantara.id:443:10.10.10.20 https://www.nusantara.id` fails with `curl: (60) SSL certificate problem: unable to get local issuer certificate`.
+   - `curl --resolve www.nusantara.id:443:10.0.2.10 https://www.nusantara.id` fails with `curl: (60) SSL certificate problem: unable to get local issuer certificate`.
 3. **Isolate & Remediate:**
-   - Check `/etc/resolv.conf` -> missing `10.10.10.10`. Re-enable `up`/`down` hooks and restart OpenVPN.
+   - Check `/etc/resolv.conf` -> missing `10.0.1.10`. Re-enable `up`/`down` hooks and restart OpenVPN.
    - Check `/etc/ssl/certs/ca-certificates.crt` -> missing Nusantara CA. Rename to `.crt` and run `sudo update-ca-certificates`.
 4. **Verify:** Re-run the full Section I Verification Matrix.
 
@@ -632,7 +630,7 @@ Milestone 15 is complete when:
 - [ ] `boaz` exists, authenticates with `Skill39!`, and has validated passwordless `sudo`.
 - [ ] `nusantara-ca.crt` is installed and `update-ca-certificates` exits `0` with the CA present in `/etc/ssl/certs/ca-certificates.crt`.
 - [ ] `openvpn` connects cleanly (`Initialization Sequence Completed`) using `/etc/openvpn/auth/user.txt`.
-- [ ] `tun0` routes `10.10.10.0/24` and `10.20.20.0/24`, and `10.10.10.10` is the active DNS resolver.
+- [ ] `tun0` routes `10.0.2.0/24` and `10.0.1.0/24`, and `10.0.1.10` is the active DNS resolver.
 - [ ] `https://www.nusantara.id`, `https://www.int.nusantara.id`, and `https://int-mail.nusantara.id` (Roundcube) all succeed with zero TLS warnings.
 
 ---
@@ -641,7 +639,7 @@ Milestone 15 is complete when:
 
 1. Why does `update-ca-certificates` ignore `/usr/local/share/ca-certificates/ca.pem` on Debian 12?
 2. What is the security risk of omitting `remote-cert-tls server` in `client.ovpn`?
-3. Explain why `ping 10.20.20.30` can succeed over OpenVPN while `curl https://www.int.nusantara.id` still fails with `Could not resolve host`.
+3. Explain why `ping 10.0.1.10` can succeed over OpenVPN while `curl https://www.int.nusantara.id` still fails with `Could not resolve host`.
 4. Why is `visudo -c -f /etc/sudoers.d/boaz` mandatory before ending a root session, and why would `/etc/sudoers.d/boaz.conf` be silently ignored?
 
 ---

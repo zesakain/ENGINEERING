@@ -171,8 +171,8 @@ Inti **tidak** berisi logika API cloud. Saat runtime, Core memunculkan setiap bi
 - **B. Identitas Perintah**: `/usr/bin/tofu` (OpenTofu, MPL-2.0) atau `/usr/bin/terraform` (HashiCorp, BSL 1.1)—biner Go statis.
 - **C. Tata Bahasa Sintaks**: `tofu [-chdir=DIR] <subcommand> [options] [plan_file]`
 - **D. Penjelasan Token demi Token**:
-  ``` pesta
-  tahu -chdir=envs/prod plan -var-file=prod.tfvars -lock-timeout=2m -detailed-exitcode -out=prod.tfplan
+  ```bash
+  tofu -chdir=envs/prod plan -var-file=prod.tfvars -lock-timeout=2m -detailed-exitcode -out=prod.tfplan
   ```
   - `-chdir=envs/prod` — Berpindah direktori kerja sebelum membaca file `.tf` dan `.terraform/` (bendera global: harus muncul *sebelum* `plan`).
   - `plan` — Subperintah yang menyegarkan status, membuat DAG, dan menghitung perbedaan tanpa mengubah sumber daya nyata.
@@ -183,8 +183,8 @@ Inti **tidak** berisi logika API cloud. Saat runtime, Core memunculkan setiap bi
 - **E. Analisis Keputusan Rekayasa**: Jangan pernah melewati `-auto-approve` tanpa `tfplan` yang disimpan di CI/CD; `tofu apply -auto-approve` menghitung ulang rencana pada waktu penerapan dan dapat menghancurkan sumber daya yang hilang setelah persetujuan PR.
 - **F. Semantik Input/Output**: Membaca semua file `*.tf` di `envs/prod` (digabung secara leksikal), `.tfstate` dari backend, dan API penyedia; menulis perbedaan manusia ke `stdout` dan rencana biner ke `prod.tfplan`.
 - **G. Eksekusi & Pengamatan yang Dapat Direproduksi**:
-  ``` pesta
-  tahu -chdir=envs/prod init -backend=false && tahu -chdir=envs/prod validasi
+  ```bash
+  tofu -chdir=envs/prod init -backend=false && tofu -chdir=envs/prod validate
   # Keluaran : Sukses! Konfigurasinya valid.
   ```
 - **H. Variasi & Contoh Kontra**:
@@ -331,9 +331,9 @@ sudo tar -C /usr/local/bin -xzf "tofu_${VER}_linux_amd64.tar.gz" tofu
 4. **Topologi Sistem**: Direktori lokal `/tmp/g3-lab/` yang mengelola file lokal, pasangan kunci TLS, dan rahasia SOPS terenkripsi.
 5. **Rencana Penamaan**: `/tmp/g3-lab/main.tf`, `/tmp/g3-lab/secrets.enc.yaml`, `/tmp/g3-lab/keys.txt`.
 6. **Kondisi Awal**:
-   ``` pesta
+   ```bash
    mkdir -p /tmp/g3-lab && cd /tmp/g3-lab
-   umur-keygen -o kunci.txt
+   age-keygen -o keys.txt
    ```
 7. **Tugas**:
    - Buat `.sops.yaml` yang mereferensikan kunci publik dari `keys.txt`, dan enkripsi `secrets.yaml` dengan `sops -e secrets.yaml > secrets.enc.yaml`.
@@ -341,11 +341,11 @@ sudo tar -C /usr/local/bin -xzf "tofu_${VER}_linux_amd64.tar.gz" tofu
    - Verifikasi `.tfstate` JSON berisi kunci pribadi `tls_private_key` dalam teks biasa (menunjukkan peringatan keamanan Bagian 12!).
 8. **Perilaku yang Diharapkan**: `tofu apply` menciptakan sumber daya dengan rapi; `tofu plan -detailed-exitcode` kedua keluar dari `0` (tidak ada perubahan).
 9. **Perintah Verifikasi**:
-   ``` pesta
-   validasi tahu
-   rencana tahu -kode keluar-detail
-   daftar negara tahu
-   jq '.sumber daya[] | pilih(.type=="tls_private_key") | .instances[0].attributes.private_key_pem' terraform.tfstate | kepala -n 3
+   ```bash
+   tofu validate
+   tofu plan -detailed-exitcode
+   tofu state list
+   jq '.resources[] | select(.type=="tls_private_key") | .instances[0].attributes.private_key_pem' terraform.tfstate | head -n 3
    ```
 10. **Skenario Kegagalan (Injeksi Kesalahan yang Disengaja)**:
     - **Kesalahan A (Drift)**: Hapus secara manual satu `local_file` yang dihasilkan pada disk (`rm alpha.conf`), lalu jalankan `tofu plan -detailed-exitcode` dan amati kode keluar `2` dan remediasi drift `+ create`.
