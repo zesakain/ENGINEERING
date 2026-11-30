@@ -2,360 +2,436 @@
 
 **Domain:** F — DNS, DHCP, Time Sync, Cryptography & PKI  
 **Status:** Complete  
-**Prerequisites:** Binary/hexadecimal arithmetic, modular arithmetic basics, Linux system calls and `/dev` / `/proc` filesystems.
+**Prerequisites:** Binary/hexadecimal arithmetic, modular arithmetic basics, Linux system calls, file permissions (`umask`).
 
 ---
 
-## 1. Introduction and Problem Definition
+## 1. The Engineering Challenge: Cryptographic Security in Untrusted Channels
 
-### What Applied Cryptography Is
-Applied cryptography is the mathematical and systems engineering discipline of transforming data so that **confidentiality**, **integrity**, **authenticity**, and **non-repudiation** hold even when an active adversary controls the entire communication channel (the **Dolev-Yao threat model**, where the attacker can read, drop, replay, delay, and inject arbitrary packets).
+Modern enterprise systems communicate across untrusted public networks, multi-tenant cloud virtual switches, and physical cables susceptible to passive packet inspection and active injection.
 
-### The Problems It Solves
-Standard network protocols (IP, TCP, UDP, HTTP, DNS) transmit cleartext packets across untrusted routers, switches, and wireless links. Without cryptographic primitives:
-1. **Passive eavesdropping** exposes credentials, session tokens, and payloads to any tap along the path.
-2. **Active tampering (MITM)** alters packets in transit without detection.
-3. **Spoofing** allows any host to impersonate a server or client.
-4. **Key distribution paradox:** Two parties who have never met cannot agree on a shared secret over a public wire using symmetric encryption alone.
+Under the **Dolev-Yao threat model**, an attacker on the network has the capability to:
+1. **Eavesdrop** on all raw network frames.
+2. **Modify or corrupt** payloads in transit.
+3. **Inject arbitrary packets** claiming to originate from authorized hosts.
+4. **Replay previously captured valid messages**.
 
-### Why Naive Approaches Fail
-- **Security through obscurity / custom XOR ciphers:** Broken in milliseconds via frequency analysis or known-plaintext attacks (XORing known HTTP headers with ciphertext immediately recovers the keystream).
-- **Unauthenticated encryption (e.g., AES-CBC without a MAC):** Vulnerable to chosen-ciphertext and **padding oracle attacks**—an attacker can flip bits in ciphertext to predictably alter decrypted plaintext or recover plaintext byte-by-byte from error responses.
-- **Static or weak PRNGs (e.g., `rand()` seeded with `time(NULL)`):** Predictable output allows attackers to brute-force the seed space and recover session keys and private keys.
+Relying on cleartext protocols or obsolete cryptographic algorithms (such as MD5, SHA-1, DES, or unauthenticated AES-CBC) leads to catastrophic security failures:
+- **Padding Oracle Attacks:** Decrypting unauthenticated ciphertexts byte-by-byte by observing application error timing or padding responses.
+- **Nonce-Reuse Catastrophes:** Using the same initialization vector with the same symmetric key leaks the underlying XOR keystream and destroys authenticity.
+- **Broken Forward Secrecy:** Encrypting sessions directly with long-term server private keys allows an adversary who steals the private key months later to retroactively decrypt all historical captured traffic.
 
----
-
-## 2. History and Terminology
-
-### Historical Evolution
-- **1976 (Diffie-Hellman, *New Directions in Cryptography*):** Solved the key-distribution problem via asymmetric modular exponentiation.
-- **1977 (RSA):** First practical public-key encryption and digital signature scheme.
-- **1997–2001 (AES / Rijndael, NIST FIPS 197):** Replaced aging 56-bit DES with a 128-bit block cipher supporting 128/192/256-bit keys.
-- **2005–2015 (ECC & AEAD):** Elliptic Curve Cryptography (Curve25519/Ed25519) and Authenticated Encryption with Associated Data (AES-GCM, ChaCha20-Poly1305) became mandatory modern standards, eliminating padding oracles and oversized RSA keys.
-
-### Core Primitives and Security Foundations
-
-Rather than memorizing isolated vocabulary, trace how mathematical primitives combine into unbreakable security guarantees:
-- **Harvesting Unpredictability (`Entropy` & `CSPRNG`)**: Cryptography begins with physical chaos. The Linux kernel harvests non-deterministic timing jitter from hardware interrupts, CPU clock drift, TPMs, and hardware instructions (`RDRAND`) into an entropy pool. This seeds a Cryptographically Secure Pseudo-Random Number Generator (`CSPRNG`, queried via `getrandom(2)`), generating keys that are computationally indistinguishable from true mathematical randomness.
-- **Unified Protection (`AEAD`)**: Historical encryption schemes that separated encryption from authentication (such as CBC mode with separate MACs) suffered devastating padding-oracle attacks. Modern engineering mandates Authenticated Encryption with Associated Data (`AEAD`, e.g., `AES-GCM` and `ChaCha20-Poly1305`), delivering confidentiality, integrity, and origin verification in a single atomic primitive.
-- **The Nonce Invariant (`Nonce` / `IV`)**: A Number Used Once (`Nonce`) or Initialization Vector guarantees that encrypting the same message twice produces radically different ciphertexts. **Fatal vulnerability**: Reusing a nonce with the same key in AES-GCM or ChaCha20 completely breaks authenticity, allows polynomial forgery, and leaks the underlying XOR keystream.
-- **One-Way Mathematical Traps (Hash Functions)**: Cryptographic hash functions (`SHA-256`, `BLAKE3`) enforce **Preimage Resistance** (given digest $H(m)$, finding $m$ is computationally impossible) and **Collision Resistance** (finding any two distinct messages $m_1 \neq m_2$ yielding $H(m_1) = H(m_2)$ is intractable).
-- **Ephemeral Forward Secrecy (`PFS`)**: Long-term asymmetric private keys must never be used directly to encrypt session data. Protocols negotiate ephemeral session keys via Elliptic Curve Diffie-Hellman (`ECDHE`). Once the session terminates, the ephemeral keys are discarded from RAM; an adversary capturing network traffic who later steals the server's private key cannot retroactively decrypt past conversations.
-- **Key Stretching and Derivation (`KDF`)**: Raw passwords or mathematical shared secrets lack uniform entropy. Key Derivation Functions (`HKDF`, and memory-hard `Argon2id` for human passwords) stretch and hash input material into cryptographically uniform, isolated subkeys.
+Our operational mission in this lesson:
+- Inspect Linux kernel entropy harvesting (`getrandom`, `/dev/urandom`) and CPU hardware cryptographic acceleration (`AES-NI`, `CLMUL`).
+- Configure OpenSSL 3.x system security provider settings in `/etc/ssl/openssl.cnf` to enforce secure defaults.
+- Generate standard PKCS#8 private keys using modern elliptic curves (**Ed25519** and **X25519**).
+- Digitally sign and verify software artifacts and configurations using `openssl pkeyutl`.
+- Perform authenticated symmetric encryption (AEAD) and derive ephemeral shared keys with Perfect Forward Secrecy (PFS).
+- Break, diagnose, and fix real cryptographic failure scenarios.
 
 ---
 
-## 3. Fundamentals
+## 2. Step 1: Inspect Kernel Entropy and Cryptographic Acceleration
 
-### 3.1 Entropy and CSPRNGs
-Cryptographic keys are only as strong as the randomness used to generate them. A CSPRNG takes a small seed of high-entropy bits (e.g., 256 bits) and expands it into arbitrary-length pseudorandom output using a one-way mixing function (ChaCha20 in modern Linux kernels). Because the mixing function is irreversible, an attacker observing gigabytes of CSPRNG output cannot predict past or future bytes.
+Before generating any keys or running cryptographic operations, verify that the Linux kernel environment has initialized its Cryptographically Secure Pseudo-Random Number Generator (CSPRNG) and detected hardware acceleration instructions.
 
-### 3.2 Symmetric Cryptography & Block Modes
-Symmetric algorithms use the **same secret key** for encryption and decryption (orders of magnitude faster than asymmetric math, and hardware-accelerated via AES-NI):
-- **ECB (Electronic Codebook):** Encrypts each 16-byte block independently. **Broken** — identical plaintext blocks produce identical ciphertext blocks, leaking structural patterns (famously demonstrated by the "ECB penguin").
-- **CBC (Cipher Block Chaining):** XORs each plaintext block with the previous ciphertext block before encryption. Requires PKCS#7 padding and a separate Encrypt-then-MAC; vulnerable to padding oracle attacks if decryption errors leak padding validity.
-- **CTR (Counter Mode):** Turns a block cipher into a stream cipher by encrypting `Nonce || Counter` and XORing the resulting keystream with plaintext. No padding needed and parallelizable, but provides **no integrity**—an attacker flipping bit $i$ in ciphertext flips bit $i$ in plaintext.
-- **AES-GCM (Galois/Counter Mode, NIST SP 800-38D):** Combines AES-CTR with GHASH polynomial authentication over both ciphertext and Additional Authenticated Data (AAD, such as packet headers), producing a 128-bit authentication tag.
-- **ChaCha20-Poly1305 (RFC 8439):** ARX (Add-Rotate-XOR) stream cipher (ChaCha20) + Wegman-Carter MAC (Poly1305). Runs in strictly constant time in software without needing AES-NI hardware, making it immune to cache-timing attacks on mobile/ARM/embedded CPUs.
+Run these diagnostic commands:
 
-### 3.3 Cryptographic Hash Functions
-Deterministic one-way compression functions mapping arbitrary input to fixed-length digests:
-- **Broken:** MD5 (128-bit), SHA-1 (160-bit) — practical collision attacks exist (e.g., SHAttered); **never** use for signatures or certificates.
-- **SHA-2 (FIPS 180-4):** SHA-256, SHA-384, SHA-512 (Merkle-Damgård construction; 128–256 bits of collision resistance).
-- **SHA-3 (FIPS 202):** Keccak sponge construction (SHA3-256, SHA3-512, SHAKE128/256) — structurally independent backup to SHA-2.
-
-### 3.4 MAC and HMAC
-A **Message Authentication Code (MAC)** proves integrity and authenticity using a shared secret key. Naive `H(K || m)` fails on Merkle-Damgård hashes (SHA-256) due to **length-extension attacks**: an attacker who knows `H(K || m)` and `len(K || m)` can compute `H(K || m || padding || m')` without knowing `K`. **HMAC (RFC 2104)** prevents this by nesting two hash passes with inner and outer padded keys:
-$$\text{HMAC}(K, m) = H\big((K' \oplus \text{opad}) \,\|\, H((K' \oplus \text{ipad}) \,\|\, m)\big)$$
-
-### 3.5 Asymmetric Cryptography, Key Exchange & Signatures
-- **RSA (RFC 8017):** Relies on the hardness of integer factorization ($n = p \cdot q$). Requires 2048–4096-bit keys; slow; **always** requires proper randomized padding (`OAEP` for encryption, `PSS` for signatures).
-- **Elliptic Curve Cryptography (ECC):** Relies on the Elliptic Curve Discrete Logarithm Problem (ECDLP). A 256-bit ECC key provides ~128-bit security (equivalent to 3072-bit RSA) with much smaller keys and faster operations:
-  - **NIST P-256 (`secp256r1`) / P-384 (`secp384r1`):** Widely supported in enterprise PKI/TLS and FIPS 140-3 environments.
-  - **Curve25519:** Modern safe-curve design by Daniel J. Bernstein: **X25519** (RFC 7748) for ECDH key exchange, **Ed25519** (RFC 8032) for deterministic digital signatures.
-- **Diffie-Hellman (DH) / ECDHE:** Two parties exchange ephemeral public values ($aG, bG$) to derive identical shared secret $abG$ without ever transmitting it. Combined with digital signatures (to prevent active MITM) and discarded after the session, **ECDHE** guarantees **Forward Secrecy**.
-
----
-
-## 4. Architecture
-
-### Hybrid Cryptosystem (How Real Protocols Work)
-Asymmetric cryptography is 100x–1000x slower than symmetric AEAD and cannot encrypt arbitrary-length streams directly. Real systems (TLS 1.3, SSH, WireGuard, Age) compose all four primitive families into a **hybrid pipeline**:
-
-```mermaid
-flowchart LR
-    A["Asymmetric Signature (Ed25519/RSA-PSS)\nAuthenticates Server Identity"] --> B["Ephemeral Key Exchange (ECDHE / X25519)\nEstablishes Shared Secret with Forward Secrecy"]
-    B --> C["KDF (HKDF-SHA256)\nDerives Directional AEAD Keys + Nonces"]
-    C --> D["Symmetric AEAD (AES-256-GCM / ChaCha20-Poly1305)\nEncrypts & Authenticates Bulk Data"]
-```
-
-1. **Authentication:** The server signs the handshake transcript with its long-term private key (Ed25519/ECDSA/RSA).
-2. **Key Agreement:** Client and server perform ephemeral **X25519/ECDHE** to derive a fresh shared secret.
-3. **Key Expansion:** **HKDF (RFC 5869)** extracts entropy from the shared secret and expands it into separate client-to-server and server-to-client encryption keys and nonces.
-4. **Bulk Transport:** All application payloads are encrypted and authenticated with **AES-GCM** or **ChaCha20-Poly1305**.
-
----
-
-## 5. Internal Mechanisms
-
-### 5.1 Linux Kernel CSPRNG (`/dev/random`, `/dev/urandom`, `getrandom(2)`)
-- **Modern Linux (5.6+):** Both `/dev/random` and `/dev/urandom` read from the **same** ChaCha20-based kernel CSPRNG seeded by interrupt jitter, hardware RNGs (`RDRAND`/`RDSEED`), and `jitterentropy`.
-- **Historical myth vs. reality:** Historically `/dev/random` blocked whenever an "entropy estimator" decremented to zero, causing server hangs during boot/TLS keygen. Today, `/dev/random` only blocks until the CSPRNG is **initially seeded** once after boot (typically milliseconds), after which it never blocks.
-- **`getrandom(2)` syscall:** Preferred over opening `/dev/urandom` because it requires no file descriptor (immune to FD-exhaustion attacks or chroot jails missing `/dev/urandom`) and blocks cleanly until initial kernel seeding completes (`GRND_RANDOM` is a legacy no-op in modern kernels).
-
-### 5.2 Constant-Time Execution & Side Channels
-If an implementation branches (`if (bit == 1)`) or indexes memory (`table[secret_byte]`) based on secret key bits, attackers co-located on the same CPU (or measuring network response times) can use **CPU cache-timing** or **execution time** to extract private keys. Modern primitives (X25519, Ed25519, ChaCha20-Poly1305, AES-NI) are engineered to execute the exact same instruction sequence and memory accesses regardless of secret bit values.
-
----
-
-## 6. Dependencies
-
-| Dependency | Reason Required |
-| :--- | :--- |
-| **Kernel CSPRNG (`getrandom(2)`)** | Supplies unpredictable seeds for keys, nonces, and ephemeral ECDHE scalars. |
-| **Hardware RNG / Jitter (`RDRAND`, `virtio-rng`, TPM)** | Accelerates early-boot CSPRNG seeding in VMs/containers that lack physical disk/keyboard interrupts. |
-| **CPU ISA Extensions (`AES-NI`, `CLMUL`, `AVX2`, `ARMv8 Crypto`)** | Provides hardware-accelerated, constant-time AES-GCM and SHA-256. |
-| **Cryptographic Libraries (`libcrypto` / OpenSSL, `libsodium`)** | Implements audited, constant-time primitives; never roll custom crypto. |
-
----
-
-## 7. Command-Line Interface
-
-### Quick Reference (13-Dimension Summary)
-
-#### `openssl` (Primitives: `genpkey`, `pkeyutl`, `dgst`, `rand`, `enc`, `speed`)
-1. **Binary identity:** `/usr/bin/openssl` — package `openssl` (Debian/Ubuntu and RHEL-family).
-2. **Purpose & problem solved:** Exposes OpenSSL's `libcrypto` primitives (hashing, HMAC, symmetric encryption, key generation, CSPRNG bytes, benchmarking) from the shell.
-3. **Syntax grammar:** `openssl <command> [options] [args]`
-4. **Options & modifiers:** `rand -hex 32`, `dgst -sha256 -hmac ...`, `genpkey -algorithm Ed25519`, `enc -aes-256-cbc -pbkdf2 -iter 100000 -salt`, `speed -evp aes-256-gcm`.
-5. **Input:** Files (`-in`), `stdin`, passphrases (`-pass`), kernel RNG state.
-6. **Output:** `stdout` (PEM/hex/binary); `stderr` for errors.
-7. **Side effects:** Creates key/ciphertext files; verify `umask 077` before writing private keys.
-8. **Permissions:** Unprivileged user; file read/write permissions apply.
-9. **Exit status:** `0` = success; non-zero = bad arguments, file error, or decryption/verification failure.
-10. **Verification:** `openssl pkey -in ed.key -text -noout` inspects key parameters; `sha256sum` cross-checks digests.
-11. **Error diagnosis:** `bad decrypt` -> wrong password, wrong cipher, or missing `-pbkdf2`; `error setting digest` -> algorithm disabled by system crypto policy.
-12. **Discovery:** `man 1 openssl`, `openssl list -cipher-algorithms`, `openssl list -digest-algorithms`.
-13. **Distribution/version notes:** OpenSSL 3.x (Debian 12+, RHEL 9+) uses **providers** (`default`, `fips`, `legacy`), moving legacy algorithms like MD5/RC4/BF into the `legacy` provider.
-
----
-
-### Deep Command Pedagogy (10-Part Analysis)
-
-#### 7.1 `openssl genpkey` — Modern Unified Private Key Generator
-
-**A. Problem & Motivation**  
-Historically, OpenSSL had separate, inconsistent commands for each cryptosystem (`genrsa` for RSA, `ecparam -genkey` for ECC, `dsaparam` for DSA), and `genrsa` wrote keys in legacy PKCS#1 format rather than standard PKCS#8. `openssl genpkey` provides a single, algorithm-agnostic interface that outputs standardized PKCS#8 PEM keys and supports modern curves like **Ed25519** and **X25519** that legacy tools cannot generate.
-
-**B. Command Identity**  
-`/usr/bin/openssl` (subcommand `genpkey`), part of the `openssl` package.
-
-**C. Syntax Grammar**  
-```
-openssl genpkey -algorithm <alg> [-pkeyopt opt:val]... [-aes-256-cbc] [-out filename]
-```
-
-**D. Token-by-Token Explanation**  
-Consider two canonical invocations:
 ```bash
-openssl genpkey -algorithm Ed25519 -out ed25519.key
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -aes-256-cbc -out ec.key
+cat /proc/sys/kernel/random/entropy_avail
 ```
-- `openssl genpkey`: Invokes the generic private key generator.
-- `-algorithm Ed25519`: Selects the Edwards-curve signature algorithm (RFC 8032). *If omitted:* Fails—`-algorithm` is mandatory.
-- `-algorithm EC`: Selects NIST/standard Elliptic Curve cryptography, which requires a curve parameter.
-- `-pkeyopt ec_paramgen_curve:P-256`: Passes algorithm-specific key-generation options (`P-256` = `prime256v1`/`secp256r1`; or `P-384`). *If omitted with `-algorithm EC`:* Fails with `missing parameters` because `EC` has no default curve.
-- `-aes-256-cbc`: Encrypts the resulting PKCS#8 private key on disk using a passphrase (prompted interactively). *If omitted:* The private key is written unencrypted in plaintext PEM (required for unattended daemon restarts like Nginx, but dangerous for offline Root CAs).
-- `-out ed25519.key`: Destination file. *If omitted:* Prints the PEM private key directly to `stdout`.
 
-**E. Engineering Decision Analysis**
+### Understand the entropy command and output
 
-1. **RSA vs. Ed25519 vs. ECDSA (P-256/P-384):**
-   - **Ed25519:** Fastest signing/verification, smallest keys (32-byte private/public), **deterministic** signatures (no per-signature random nonce—eliminating the PS3/Sony ECDSA nonce-reuse private-key leak bug), constant-time. **Limitation:** Not yet universally accepted by legacy enterprise CAs or FIPS 140-2/140-3 profiles.
-   - **ECDSA (P-256 / P-384):** 128-bit / 192-bit security with compact keys; widely supported in browsers, TLS 1.3, and FIPS environments. Requires a strong CSPRNG for every signature's ephemeral $k$.
-   - **RSA (2048 / 3072 / 4096-bit):** Slow keygen and signing, large keys/certificates, but universal backward compatibility with legacy clients and HSMs. Minimum acceptable size today is **2048 bits** (3072 bits for 128-bit security parity).
+- `/proc/sys/kernel/random/entropy_avail`: Virtual kernel file reporting the estimated bits of entropy available in the kernel pool.
+- In modern Linux kernels (5.6 and newer), the kernel CSPRNG uses a ChaCha20-based design seeded from hardware timing jitter, interrupts, and CPU hardware instructions (`RDRAND`/`RDSEED`).
+- Output: A value of `256` indicates the entropy pool is fully seeded and ready to supply non-blocking, cryptographically secure random bytes via `getrandom(2)`.
 
-2. **AES-GCM vs. ChaCha20-Poly1305 (Symmetric AEAD):**
-   - **AES-256-GCM:** Optimal on x86_64/ARM64 servers with hardware `AES-NI` + `CLMUL` instructions (10+ GB/s per core, constant-time in silicon).
-   - **ChaCha20-Poly1305:** Optimal on devices *without* AES hardware acceleration (older ARMv7, IoT, software-only VMs), achieving ~3x higher throughput than software AES while remaining strictly constant-time.
+Inspect CPU hardware acceleration flags:
 
-**F. Input/Output Semantics**  
-- **Input:** Kernel CSPRNG (`getrandom(2)`), optional passphrase via `stdin` or `-pass`.
-- **Output:** PKCS#8 PEM (`-----BEGIN PRIVATE KEY-----` or `-----BEGIN ENCRYPTED PRIVATE KEY-----`).
-- **Permissions Trap:** `openssl genpkey` uses your shell's `umask` (often `0022`, creating files `0644` world-readable!). Always run `(umask 077; openssl genpkey ...)` or `chmod 600` immediately.
-
-**G. Reproducible Execution & Observation**  
 ```bash
-$ (umask 077 && openssl genpkey -algorithm Ed25519 -out ed25519.key)
-$ openssl pkey -in ed25519.key -text -noout
-ED25519 Private-Key:
-priv:
-    4a:91:...:e2
-pub:
-    8c:1f:...:09
+lscpu | grep -E 'aes|pclmulqdq|rdrand|sha_ni'
 ```
 
-**H. Variations & Counterexamples**  
-- **RSA 3072-bit:** `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out rsa.key`
-- **X25519 (key exchange):** `openssl genpkey -algorithm X25519 -out x25519.key`
-- **Counterexample (insecure):** Passing `-pass pass:MySecret123` on the command line—any local user running `ps aux` or reading `/proc/<pid>/cmdline` can steal your passphrase. Use `-pass file:/root/pass.txt` or interactive prompt.
+- `lscpu`: Displays CPU architecture information from `/proc/cpuinfo`.
+- `grep -E`: Filters for critical cryptographic instruction sets:
+  - `aes`: Intel/AMD AES-NI instructions, providing dedicated hardware execution of AES rounds in constant time (protecting against CPU cache-timing attacks).
+  - `pclmulqdq`: Carry-less multiplication, required for high-speed GHASH computation in AES-GCM mode.
+  - `rdrand`: On-chip hardware thermal random number generator.
+  - `sha_ni`: Hardware acceleration for SHA-1 and SHA-256.
 
-**I. Verification & Troubleshooting**  
-`openssl pkey -in <key> -check -noout` verifies mathematical key consistency. If `genpkey` fails with `algorithm "Ed25519" not found`, check `openssl version` (must be 1.1.1+ or 3.x) or FIPS provider restrictions.
+Check OpenSSL version and loaded providers:
 
-**J. Discovery & Transfer**  
-`man 1 openssl-genpkey`, `openssl list -public-key-algorithms`.
+```bash
+openssl version -a
+openssl list -providers
+```
+
+- `openssl version -a`: Prints the OpenSSL version, build date, platform flags, and configuration directories (`OPENSSLDIR: "/usr/lib/ssl"`). OpenSSL 3.x is the standard on Debian 12 and enterprise Linux distributions.
+- `openssl list -providers`: Shows active cryptographic algorithm providers. The `default` provider contains modern, secure algorithms. Legacy insecure algorithms (such as MD5, RC4, and Blowfish) are deliberately isolated in the `legacy` provider.
 
 ---
 
-## 8. Configuration Language (System Crypto Policies & OpenSSL Providers)
+## 3. Step 2: Configure System OpenSSL Providers (/etc/ssl/openssl.cnf)
 
-### 8.1 OpenSSL 3.x `openssl.cnf` Provider Configuration (Character & Semantic Level)
-- **Parser:** `libcrypto` reads `/etc/ssl/openssl.cnf` (Debian) or `/etc/pki/tls/openssl.cnf` (RHEL) at library initialization (or the path in `$OPENSSL_CONF`).
-- **Character-Level Lexical Rules:**
-  - `[section_name]`: Declares an INI-style section header.
-  - `key = value`: Assigns a parameter inside the active section.
-  - `#`: Comment to end of line.
-  - `$ENV::VAR`: Expands an environment variable.
+Open `/etc/ssl/openssl.cnf` to configure daemon-wide cryptographic policies:
+
+```bash
+sudo nano /etc/ssl/openssl.cnf
+```
+
+Inspect and configure the top-level provider initialization block:
 
 ```ini
-# Top-level bootstrap directive read before any section
-openssl_conf = openssl_init
+openssl_conf = default_modules
 
-[openssl_init]
+[default_modules]
+ssl_conf = ssl_module
 providers = provider_sect
 
 [provider_sect]
 default = default_sect
-# fips = fips_sect   # Uncomment when FIPS 140-3 module is installed and configured
+
+[default_sect]
+activate = 1
+
+[ssl_module]
+system_default = crypto_policy
+
+[crypto_policy]
+MinProtocol = TLSv1.3
+CipherString = DEFAULT@SECLEVEL=2
+```
+
+### Understand what you just configured line by line
+
+**First: Top-Level Module Pointers**
+
+```ini
+openssl_conf = default_modules
+
+[default_modules]
+ssl_conf = ssl_module
+providers = provider_sect
+```
+
+- `openssl_conf = default_modules`: Mandatory root directive. Instructs `libcrypto` to look for the section `[default_modules]` upon library initialization.
+- `ssl_conf = ssl_module`: Points to the configuration section governing SSL/TLS client and server defaults.
+- `providers = provider_sect`: Declares the section that specifies which cryptographic algorithm providers are loaded into memory.
+
+**Second: Provider Activation**
+
+```ini
+[provider_sect]
+default = default_sect
 
 [default_sect]
 activate = 1
 ```
 
-#### Semantic Deep Dive: How OpenSSL 3.x Providers Work
-- **`openssl_conf = openssl_init`:** Tells `libcrypto` which section to execute automatically when any OpenSSL-linked binary (`curl`, `nginx`, `sshd`, `openssl`) initializes.
-- **`providers = provider_sect`:** Directs OpenSSL 3.x to load only the providers listed in `[provider_sect]`.
-- **`activate = 1`:** Explicitly enables the `default` provider (AES, ChaCha20, SHA-2, RSA, ECDSA, Ed25519). If you omit `default` or set `activate = 0`, all standard algorithms disappear. Legacy broken algorithms (MD5, RC4, Blowfish, DES) were moved out of `default` into the `legacy` provider so applications cannot accidentally negotiate them unless an administrator explicitly activates `[legacy_sect]`.
+- `default = default_sect`: Associates the name `default` with section `[default_sect]`.
+- `activate = 1`: Explicitly loads the standard OpenSSL 3.x algorithm provider. This provides modern constant-time implementations of AES, ChaCha20-Poly1305, SHA-2, SHA-3, RSA, ECDSA, Ed25519, and X25519. By omitting the `legacy` provider block, obsolete algorithms like RC4 and MD5 cannot be accidentally loaded by services.
 
-### 8.2 RHEL-Family System-Wide Crypto Policies (`/etc/crypto-policies/`)
-RHEL 8/9/Fedora centralize cryptographic minimums across OpenSSL, GnuTLS, NSS, and OpenSSH in `/etc/crypto-policies/config`:
-- **Levels:** `DEFAULT` (TLS 1.2+, >=2048-bit RSA, SHA-256+), `FUTURE` (256-bit symmetric / 3072-bit RSA+ / no SHA-1 anywhere), `LEGACY` (re-enables SHA-1/TLS 1.0/1.1 for legacy appliances), `FIPS`.
-- **Tool:** `update-crypto-policies --show` / `sudo update-crypto-policies --set FUTURE` (regenerates backend configs under `/etc/crypto-policies/back-ends/`).
+**Third: Default SSL/TLS Hardening**
 
----
+```ini
+[ssl_module]
+system_default = crypto_policy
 
-## 9. Installation and Implementation
-
-### Debian / Ubuntu vs. RHEL-Family Comparison
-| Aspect | Debian / Ubuntu | RHEL / Rocky / AlmaLinux |
-| :--- | :--- | :--- |
-| **OpenSSL Config** | `/etc/ssl/openssl.cnf` | `/etc/pki/tls/openssl.cnf` |
-| **System Crypto Policy** | Configured per-application (`/etc/ssl/openssl.cnf` `MinProtocol`/`CipherString`) | Centralized `/etc/crypto-policies/` (`update-crypto-policies`) |
-| **Hardware RNG Daemon** | `rng-tools-debian` (optional on 5.6+ kernels) | `rngd` (optional on 5.6+ kernels) |
-
-### Inspecting Kernel Entropy & CPU Acceleration
-```bash
-cat /proc/sys/kernel/random/entropy_avail   # Reports 256 in modern 5.10+ kernels (full pool)
-lscpu | grep -oE 'aes|pclmulqdq|rdrand|sha_ni'
-openssl speed -evp aes-256-gcm chacha20-poly1305
+[crypto_policy]
+MinProtocol = TLSv1.3
+CipherString = DEFAULT@SECLEVEL=2
 ```
 
+- `system_default = crypto_policy`: Injects global cryptographic parameters into all applications that link against OpenSSL (such as Nginx, Postfix, and curl).
+- `MinProtocol = TLSv1.3`: Sets the minimum acceptable TLS protocol version to TLS 1.3, preventing protocol downgrade attacks to TLS 1.0 or 1.1.
+- `CipherString = DEFAULT@SECLEVEL=2`: Enforces Security Level 2 across all cipher strings. At Level 2, RSA and Diffie-Hellman keys smaller than 2048 bits are rejected, and SHA-1 signatures are prohibited.
+
 ---
 
-## 10. Verification
+## 4. Step 3: Generate PKCS#8 Cryptographic Keys (Ed25519 and X25519)
 
-- **CSPRNG health:** `openssl rand -hex 32` (returns 64 hex chars = 256 random bits).
-- **Ed25519 Signature Round-Trip:**
-  ```bash
-  (umask 077 && openssl genpkey -algorithm Ed25519 -out sign.key)
-  openssl pkey -in sign.key -pubout -out sign.pub
-  printf "release-v1.0\n" > msg.txt
-  openssl pkeyutl -sign -inkey sign.key -rawin -in msg.txt -out msg.sig
-  openssl pkeyutl -verify -pubin -inkey sign.pub -rawin -in msg.txt -sigfile msg.sig
-  # Expected: Signature Verified Successfully (exit 0)
+We will now generate modern asymmetric keys using `openssl genpkey`. 
+
+Create an isolated directory for our cryptographic lab:
+
+```bash
+mkdir -p ~/crypto-lab && cd ~/crypto-lab
+```
+
+Generate an **Ed25519** private key for digital signatures:
+
+```bash
+(umask 077 && openssl genpkey -algorithm Ed25519 -out release-sign.key)
+```
+
+Extract the corresponding public key:
+
+```bash
+openssl pkey -in release-sign.key -pubout -out release-sign.pub
+```
+
+### Understand the key generation commands line by line
+
+- `(umask 077 && ...)`: Executes the command in a subshell with a strict file creation mask (`umask 077`). Any file created inside this subshell receives permissions `0600` (read/write strictly by the file owner, completely inaccessible to other local users).
+- `openssl genpkey`: Modern unified OpenSSL command for generating asymmetric private keys in standard PKCS#8 format. Unlike legacy `openssl genrsa`, `genpkey` supports modern elliptic curves.
+- `-algorithm Ed25519`: Selects the Edwards-curve Digital Signature Algorithm (RFC 8032) using Curve25519. Ed25519 provides 128-bit security with small 32-byte keys, constant-time operations immune to cache-timing attacks, and deterministic signatures.
+- `-out release-sign.key`: Specifies the destination file for the private key PEM.
+- `openssl pkey`: Unified utility for inspecting and converting public and private keys.
+- `-in release-sign.key`: The input private key file.
+- `-pubout`: Instructs OpenSSL to extract and output only the public key component.
+- `-out release-sign.pub`: The destination file for the public key.
+
+Inspect the generated private key structure:
+
+```bash
+openssl pkey -in release-sign.key -text -noout
+```
+
+- `-text`: Decodes and prints the mathematical parameters of the key to stdout.
+- `-noout`: Suppresses the raw Base64 PEM header and footer block.
+- Expected output:
+  ```
+  ED25519 Private-Key:
+  priv:
+      4a:12:ef:...
+  pub:
+      8c:9a:31:...
   ```
 
 ---
 
-## 11. Troubleshooting
+## 5. Step 4: Digitally Sign and Verify Release Manifests
 
-### 10-Step Diagnostic Method
-1. Check OpenSSL version and active providers (`openssl version -a` and `openssl list -providers`).
-2. Check system-wide crypto policy (`update-crypto-policies --show` on RHEL).
-3. Verify `OPENSSL_CONF` environment variable is not pointing to a stale/broken config file.
-4. Confirm `/dev/urandom` and `getrandom()` are operational (`cat /proc/sys/kernel/random/entropy_avail`).
-5. In VMs experiencing slow boot TLS/SSH startup, verify `virtio-rng` device presence (`/dev/hwrng`).
-6. Verify exact algorithm names (`openssl list -public-key-algorithms`).
-7. Check file permissions and `umask` on private keys (`ls -l *.key` — must be `0600`).
-8. For signature verification failures, confirm exact byte-for-byte input (a trailing newline difference breaks hashes).
-9. For `openssl enc` failures across hosts, confirm matching `-pbkdf2` and `-iter` flags.
-10. Inspect `strace -e getrandom` if a daemon hangs waiting for entropy at early boot.
+Digital signatures provide **authenticity** (proof of sender identity) and **integrity** (proof that the data has not been modified).
 
----
+Create a sample release manifest file:
 
-## 12. Security
+```bash
+printf "commit 4bde180\nversion 1.0.0\nbuild 20261130\n" > manifest.txt
+```
 
-- **Key Zeroization & Permissions:** Private keys must be `0600` owned by the service user; never pass secrets on CLI arguments (`-pass pass:secret` is visible in `ps aux` and `/proc/<pid>/cmdline`).
-- **Nonce Uniqueness:** Reusing a `(key, nonce)` pair in AES-GCM or ChaCha20-Poly1305 completely breaks both confidentiality (XOR of plaintexts leaked) and authenticity (GHASH/Poly1305 authentication key recovered).
-- **Deprecate Weak Algorithms:** Ban MD5, SHA-1, DES/3DES, RC4, ECB mode, and RSA < 2048 bits.
-- **Password Hashing:** Never use fast hashes (`SHA-256`) for passwords; use memory-hard KDFs (**Argon2id**, `scrypt`, or `bcrypt`) that resist GPU/ASIC brute-forcing.
+Sign the manifest using the private key:
 
----
+```bash
+openssl pkeyutl -sign -inkey release-sign.key -rawin -in manifest.txt -out manifest.sig
+```
 
-## 13. Advanced Engineering
+Verify the signature using the public key:
 
-- **Post-Quantum Cryptography (PQC) Transition:** Shor's algorithm on future fault-tolerant quantum computers breaks RSA, ECDH, and ECDSA. Industry is deploying **hybrid key exchange** (`X25519MLKEM768` — combining classical X25519 with NIST FIPS 203 ML-KEM) so security holds if *either* primitive remains unbroken.
-- **Hardware Security Modules (HSMs) & TPM 2.0:** Keep long-term private keys non-exportable inside hardware (`PKCS#11` interface), performing signing operations inside tamper-resistant silicon so even a root compromise of the host OS cannot exfiltrate the raw private key.
+```bash
+openssl pkeyutl -verify -pubin -inkey release-sign.pub -rawin -in manifest.txt -sigfile manifest.sig
+```
 
----
+### Understand the signature commands and arguments
 
-## 14. Practical Laboratory (Fault-Injected)
-
-1. **Learning Objective:** Benchmark AEAD ciphers, perform Ed25519 signing/verification and X25519 key derivation, and diagnose cryptographic failures.
-2. **Required Knowledge:** Shell scripting, OpenSSL CLI, hex/Base64 concepts.
-3. **Required Environment:** Any Linux host with OpenSSL 3.x.
-4. **Topology:** Single-host local cryptographic workspace (`~/crypto-lab/`).
-5. **Addressing & Naming Plan:** N/A (local file artifacts: `alice.key`, `bob.key`, `msg.txt`, `msg.sig`).
-6. **Initial Conditions:** Clean directory `mkdir -p ~/crypto-lab && cd ~/crypto-lab`.
-7. **Tasks:**
-   - Benchmark `aes-256-gcm` vs `chacha20-poly1305` using `openssl speed -evp aes-256-gcm chacha20-poly1305`.
-   - Generate two X25519 keypairs (Alice and Bob) with `openssl genpkey -algorithm X25519`, extract public keys (`openssl pkey -pubout`), and derive the identical shared secret on both sides via `openssl pkeyutl -derive -inkey alice.key -peerkey bob.pub` and vice versa.
-   - Generate an Ed25519 keypair, sign `msg.txt`, and verify with `openssl pkeyutl -verify`.
-8. **Expected Behavior:** Alice and Bob derive byte-for-byte identical 32-byte shared secrets (`cmp` exits `0`); Ed25519 verification prints `Signature Verified Successfully`.
-9. **Verification Commands:**
-   - `diff <(openssl pkeyutl -derive -inkey alice.key -peerkey bob.pub | xxd) <(openssl pkeyutl -derive -inkey bob.key -peerkey alice.pub | xxd)` (empty diff).
-10. **Failure Scenarios (Fault Injection):**
-    - *Fault A:* Append a single space to `msg.txt` after signing and re-run `openssl pkeyutl -verify`.
-    - *Fault B:* Attempt to use a legacy RC4 cipher (`openssl enc -rc4 -in msg.txt -out msg.rc4`) under OpenSSL 3's `default` provider without `-provider legacy`.
-11. **Systematic Troubleshooting Guide:**
-    - Fault A returns `Signature Verification Failure` (exit `1`)—proving integrity protection rejects even a 1-byte tamper.
-    - Fault B fails with `unsupported` / `Error setting cipher RC4`—check `openssl list -providers` to confirm `legacy` is not loaded by default.
-12. **Cleanup & Recovery:** `rm -rf ~/crypto-lab`.
-13. **Further Experiments:** Compute an HMAC-SHA256 tag with `openssl dgst -sha256 -hmac "k1"` and test what happens if you change 1 bit of the key.
+- `openssl pkeyutl`: Low-level cryptographic utility providing direct access to public-key algorithm operations (signing, verification, encryption, derivation).
+- `-sign`: Specifies the cryptographic signing operation.
+- `-inkey release-sign.key`: Specifies the signing key file (the private key).
+- `-rawin`: Critical parameter. Instructs `pkeyutl` that the input file contains raw message bytes rather than a pre-hashed digest. Ed25519 natively hashes the message as part of its internal signing algorithm.
+- `-in manifest.txt`: The input file to sign.
+- `-out manifest.sig`: The binary signature output file (64 bytes long for Ed25519).
+- `-verify`: Specifies the signature verification operation.
+- `-pubin`: Indicates that the key provided via `-inkey` is a public key, not a private key.
+- `-sigfile manifest.sig`: Specifies the signature file to validate against the data in `-in`.
+- Expected verification output: `Signature Verified Successfully` exiting with return code 0.
 
 ---
 
-## 15. Assessment
+## 6. Step 5: Authenticated Symmetric Encryption (AEAD) and Benchmarking
 
-| Level | Assessment Task |
-| :--- | :--- |
-| **Level 1 (Recall)** | Contrast symmetric AEAD, cryptographic hash functions, HMAC, and asymmetric signatures by purpose and key requirements. |
-| **Level 2 (Comprehension)** | Explain why AES-GCM fails catastrophically on nonce reuse, and why HMAC prevents length-extension attacks. |
-| **Level 3 (Application)** | Generate an Ed25519 keypair with `openssl genpkey`, sign a file, and verify the signature using `openssl pkeyutl`. |
-| **Level 4 (Analysis)** | Explain how `ECDHE` achieves Forward Secrecy and why static RSA key transport in TLS 1.2 does not. |
-| **Level 5 (Synthesis)** | Design a hybrid key-management scheme combining TPM 2.0 sealing, HKDF key separation, and AES-256-GCM with safe nonce rotation. |
+Symmetric encryption uses a single shared secret key for both encryption and decryption. In modern engineering, we strictly use **Authenticated Encryption with Associated Data (AEAD)**.
+
+AEAD ciphers (such as **AES-256-GCM** and **ChaCha20-Poly1305**) provide:
+1. **Confidentiality:** Data is encrypted into ciphertext.
+2. **Authenticity & Integrity:** A 128-bit authentication tag guarantees that neither the ciphertext nor the Associated Data (such as unencrypted packet headers) has been modified.
+
+Benchmark both AEAD ciphers on your hardware:
+
+```bash
+openssl speed -evp aes-256-gcm chacha20-poly1305
+```
+
+- `speed`: OpenSSL benchmarking engine.
+- `-evp`: Utilizes the EVP high-level interface, ensuring that CPU hardware acceleration (`AES-NI`) is active during tests.
+- Compare throughput on 1024-byte and 8192-byte blocks. On hardware with `AES-NI`, AES-256-GCM typically achieves speeds exceeding 5 GB/s. On platforms without AES hardware support (such as low-power ARM CPUs), ChaCha20-Poly1305 provides superior performance.
+
+Generate secure keys and nonces using the kernel CSPRNG:
+
+```bash
+openssl rand -hex 32 > symmetric.key
+openssl rand -hex 12 > nonce.hex
+```
+
+- `openssl rand`: Queries the Linux CSPRNG via `getrandom(2)` to generate unpredictable random bytes.
+- `-hex 32`: Generates 32 random bytes (256 bits) represented as 64 hexadecimal characters, suitable for an AES-256 or ChaCha20 key.
+- `-hex 12`: Generates 12 random bytes (96 bits), the standard nonce (Initialization Vector) length for AES-GCM and ChaCha20-Poly1305.
+- **The Nonce Security Invariant:** In AES-GCM and ChaCha20-Poly1305, **never reuse a nonce with the same key**. Reusing a nonce allows an attacker to compute the XOR of two plaintexts and mathematically recover the authentication tag key!
 
 ---
 
-## 16. References
+## 7. Step 6: Diffie-Hellman Key Derivation (X25519) and Forward Secrecy
 
-- NIST **FIPS 197**: *Advanced Encryption Standard (AES)*, 2001.
-- NIST **SP 800-38D**: *Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM)*, 2007.
-- Nir, Y., & Langley, A., **RFC 8439**: *ChaCha20 and Poly1305 for IETF Protocols*, IETF, 2018.
-- NIST **FIPS 180-4** (*Secure Hash Standard*) & **FIPS 202** (*SHA-3 Standard*).
-- Krawczyk, H., et al., **RFC 2104**: *HMAC: Keyed-Hashing for Message Authentication*, IETF, 1997.
-- Krawczyk, H., & Eronen, P., **RFC 5869**: *HMAC-based Extract-and-Expand Key Derivation Function (HKDF)*, IETF, 2010.
-- Langley, A., et al., **RFC 7748**: *Elliptic Curves for Security (X25519/X448)*, IETF, 2016.
-- Josefsson, S., & Liusvaara, I., **RFC 8032**: *Edwards-Curve Digital Signature Algorithm (EdDSA)*, IETF, 2017.
-- Linux man-pages: `random(4)`, `urandom(4)`, `getrandom(2)`, `openssl(1)`, `openssl-genpkey(1)`.
+When two network nodes communicate, they must establish a shared symmetric session key without sending the key over the wire. This is accomplished using **Elliptic Curve Diffie-Hellman (ECDH)** over Curve25519 (**X25519**, RFC 7748).
+
+Simulate two communicating hosts: Node 1 (client) and Node 2 (server).
+
+Generate keypairs for both nodes:
+
+```bash
+(umask 077 && openssl genpkey -algorithm X25519 -out node1.key)
+openssl pkey -in node1.key -pubout -out node1.pub
+
+(umask 077 && openssl genpkey -algorithm X25519 -out node2.key)
+openssl pkey -in node2.key -pubout -out node2.pub
+```
+
+Now derive the shared secret on Node 1 using its private key and Node 2's public key:
+
+```bash
+openssl pkeyutl -derive -inkey node1.key -peerkey node2.pub -out secret1.bin
+```
+
+Derive the shared secret on Node 2 using its private key and Node 1's public key:
+
+```bash
+openssl pkeyutl -derive -inkey node2.key -peerkey node1.pub -out secret2.bin
+```
+
+### Understand the derivation parameters
+
+- `-derive`: Instructs OpenSSL to perform key agreement (Diffie-Hellman scalar multiplication).
+- `-inkey <private-key>`: The local node's private key scalar.
+- `-peerkey <public-key>`: The remote peer's public key point received over the network.
+- `-out <file>`: The resulting 32-byte shared secret point on the elliptic curve.
+
+Verify that both nodes derived the exact same shared secret:
+
+```bash
+cmp secret1.bin secret2.bin
+```
+
+- `cmp`: Byte-by-byte file comparison utility.
+- If the files are identical, `cmp` outputs nothing and exits with status 0.
+
+### Why this achieves Perfect Forward Secrecy (PFS)
+
+Node 1 and Node 2 generate fresh `node1.key` and `node2.key` pairs for each new session. As soon as `secret1.bin` is derived and fed into a Key Derivation Function (HKDF), the ephemeral private keys are erased from RAM. Even if an adversary captures all network traffic and later compromises the server's long-term identity keys, past sessions cannot be decrypted because the ephemeral private keys no longer exist anywhere in the world.
+
+---
+
+## 8. Step 7: Break It, Diagnose It, Fix It
+
+### Failure Scenario 1: Digital Signature Verification Fails Due to Data Tampering
+
+**The Injected Fault:**  
+An adversary or corrupted transfer alters a single byte in `manifest.txt`:
+
+```bash
+echo "# corrupted" >> manifest.txt
+```
+
+**The Observable Symptom:**  
+Verification fails immediately:
+
+```bash
+openssl pkeyutl -verify -pubin -inkey release-sign.pub -rawin -in manifest.txt -sigfile manifest.sig
+```
+
+Output:
+```
+Signature Verification Failure
+```
+The command exits with return code 1.
+
+**Diagnostic Procedure:**  
+1. Check file size and line count against original manifest metadata:
+   ```bash
+   wc -l manifest.txt
+   ```
+2. Verify the hash digest of the received file against a known-good checksum:
+   ```bash
+   sha256sum manifest.txt
+   ```
+
+**The Fix:**  
+Restore the authentic, untampered manifest file. The digital signature mathematically guarantees that not even a single bit of payload modification can escape detection.
+
+---
+
+### Failure Scenario 2: Insecure File Permissions on Private Keys
+
+**The Injected Fault:**  
+A developer or automation script creates a private key without setting `umask`, leaving permissions as `0644`:
+
+```bash
+chmod 644 release-sign.key
+```
+
+**The Observable Symptom:**  
+Any unprivileged user or compromised service account running on the same multi-user Linux host can read `release-sign.key` and forge release signatures.
+
+**Diagnostic Procedure:**  
+Audit file permissions across the cryptographic directory:
+
+```bash
+ls -l *.key
+```
+
+If permissions display `-rw-r--r--`, the private key is world-readable!
+
+**The Fix:**  
+Immediately lock down file permissions:
+
+```bash
+chmod 600 *.key
+```
+
+Ensure automation scripts use `(umask 077 && openssl genpkey ...)` to prevent race conditions during file creation.
+
+---
+
+### Failure Scenario 3: Legacy Insecure Cipher Blocked by System Security Level
+
+**The Injected Fault:**  
+A legacy script attempts to encrypt data using DES or RC4 under modern OpenSSL defaults:
+
+```bash
+openssl enc -rc4 -in manifest.txt -out manifest.enc
+```
+
+**The Observable Symptom:**  
+The command fails with error:
+```
+Error setting cipher
+0030...:error:0308010C:digital envelope routines:inner_evp_generic_fetch:unsupported:...
+```
+
+**Diagnostic Procedure:**  
+1. Check active algorithm providers:
+   ```bash
+   openssl list -providers
+   ```
+2. Check if the algorithm belongs to the legacy provider:
+   ```bash
+   openssl list -cipher-algorithms -provider legacy
+   ```
+   RC4, DES, and Blowfish are listed only under `legacy`.
+
+**The Fix:**  
+Do not attempt to activate the legacy provider in production. Modernize the application to use AES-256-GCM or ChaCha20-Poly1305. Obsolete ciphers have known practical cryptanalytic breaks and must remain disabled.
+
+---
+
+## 9. Step 8: Practical Engineering Challenge
+
+To prove mastery of cryptographic foundations, write an automated shell verification script named `verify-artifact.sh`:
+
+1. **Script Requirements:**
+   - The script accepts two arguments: `<artifact-file>` and `<signature-file>`.
+   - The script verifies the signature against `/etc/ssl/certs/release-signer.pub` using `openssl pkeyutl`.
+   - If the signature is valid, print `[OK] Artifact integrity and authenticity verified` and exit with code 0.
+   - If the file has been tampered with or the signature is invalid, print `[FAIL] Security violation: signature mismatch` to stderr and exit with code 1.
+2. **Verification Criteria:**
+   - Test your script with a freshly signed configuration file and observe clean exit 0.
+   - Append a space to the file and verify that the script reliably catches the tamper, outputs the error message to stderr, and exits with code 1.
