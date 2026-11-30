@@ -532,6 +532,37 @@ Before reloading any service during integration:
 - **`/etc/bind/named.conf.local` (`int-mail.nusantara.id`):** `sudo named-checkconf -z` (parses `named.conf` *and* loads every declared zone file).
 - **`/etc/postfix/main.cf` & `/etc/dovecot/conf.d/` (`int-mail.nusantara.id`):** `sudo postconf -n` and `sudo doveconf -n` (prints active non-default parameters and flags syntax errors).
 
+##### Directive-by-Directive Engineering Breakdown (Full Integration Architecture)
+
+1. **`set -euo pipefail` (Bash Verification Guard)**
+   - **What it controls:** Strict execution semantics for integration test scripts.
+   - **Clause analysis:**
+     - `-e` (`errexit`): Immediately aborts script execution if any command returns a non-zero exit status, except when part of an explicit test conditional like `if "$@"`.
+     - `-u` (`nounset`): Treats any reference to an unset environment variable as an error, terminating immediately to prevent silent failure cascades.
+     - `-o pipefail`: Forces pipelines to return the exit code of the *rightmost failing command*. In `dig ... | grep -q ...`, if `dig` times out (exit code 9), the pipeline returns 9 rather than 0!
+
+2. **`check() { local name="$1"; shift; if "$@" ... }`**
+   - **What it controls:** Non-destructive integration test harness.
+   - **Mechanism:** Captures the test label in `$1`, shifts the argument array left, and executes the remaining argument vector `"$@"`.
+   - **Whitespace preservation:** Double-quoting `"$@"` preserves multi-token parameters and flags, allowing complex commands like `curl -fsS -I https://www.nusantara.id` to be passed without shell word-splitting.
+
+3. **`[ "$FAIL" -eq 0 ]`**
+   - **What it controls:** Automated CI/CD and competition grading exit contract.
+   - **Operational meaning:** Emits return code `0` if all 25 integration checks pass, and return code `1` if any test fails, enabling integration into automated evaluation pipelines.
+
+---
+
+#### Meaningful Variations & Troubleshooting
+
+- **Verbose Failure Inspection:** To debug a failing check without stderr suppression, run the test command directly:
+  `curl -vI https://www.int.nusantara.id`
+
+| Misconfiguration Pattern | Failure Type | Observable Error / Diagnostic Symptom | Root Cause & Exact Fix |
+| :--- | :--- | :--- | :--- |
+| `grep -q` placed bare under `set -e` | Premature Script Abort | Script exits abruptly with code 1 before reporting summary. | `grep -q` returns 1 on non-match, triggering `errexit`. Fix: Always encapsulate `grep -q` inside an `if` condition. |
+| Missing quotes around `"$@"` in wrapper | Argument Splitting | `curl: (3) URL using bad/illegal format or missing URL` | Unquoted `$@` split URL or header strings containing spaces. Fix: Always use `"$@"`. |
+| Testing status with `systemctl status` | False Positive | Script reports PASS even when service is in failed restart loop. | `systemctl status` output formatting parsed improperly. Fix: Use `systemctl is-active --quiet <service>` or query real network sockets with `ss -tlnp`. |
+
 ---
 
 ## I. Verification Matrix

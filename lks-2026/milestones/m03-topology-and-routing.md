@@ -291,6 +291,34 @@ net.ipv4.conf.all.send_redirects = 0
 - **Trade-off (`rp_filter=1` vs `rp_filter=2`)**: Strict mode (`1`) drops any packet whose source IP is not reachable back out the exact ingress interface—ideal for our single-path topology (`INT`/`DMZ`/`WAN`). Loose mode (`2`) is only needed in asymmetric multi-ISP BGP topologies.
 - **Security**: Disabling `accept_redirects` and `send_redirects` prevents attackers on `NET-DMZ` or `NET-WAN` from injecting malicious ICMP Redirect routes into `fw`'s FIB.
 
+##### Parameter-by-Parameter Engineering Breakdown (`99-lks-router.conf`)
+
+1. **`net.ipv4.ip_forward = 1`**
+   - **What it controls:** Instructs the Linux kernel to act as a router (Forwarding Information Base / FIB router).
+   - **Kernel mechanism:** When set to `0`, if the Linux kernel receives an IPv4 packet whose destination IP does not match any local interface IP on the machine, the kernel immediately drops the packet (`PREROUTING` $\to$ drop). When set to `1`, the kernel checks its routing table and forwards the packet out the appropriate egress interface via the `FORWARD` netfilter hook.
+   - **Why this parameter is mandatory:** On `fw.nusantara.id`, this single line makes the difference between a dead firewall and a functioning router. Without it, zero packets will ever cross from `10.0.1.0/24` to `10.0.2.0/24` or `200.200.200.0/24`.
+
+2. **`net.ipv4.conf.all.rp_filter = 1` and `default.rp_filter = 1`**
+   - **What it controls:** Strict Reverse Path Forwarding (RFC 3704).
+   - **Kernel mechanism:** When a packet enters an interface (e.g. `ens19` on INT), the kernel performs a reverse lookup in its routing table for the packet's *source IP*. If the best route back to that source IP would NOT go out the very same interface `ens19`, the packet is dropped immediately as IP spoofing.
+   - **Why strict mode (`1`):** In our 6-VM topology, all subnets are symmetric and non-overlapping. Strict mode guarantees that a rogue packet claiming to come from internal server `10.0.1.10` entering via WAN `ens21` is killed in hardware/kernel before reaching any server.
+
+3. **`net.ipv4.conf.all.accept_redirects = 0` and `send_redirects = 0`**
+   - **What it controls:** ICMP Redirect messages (RFC 792).
+   - **Security risk:** An attacker on the local network can send fake ICMP Redirect frames telling a router or host that a specific IP should be reached via the attacker's machine instead, performing a stealthy Man-In-The-Middle (MITM) hijacking attack. Disabling redirects prevents dynamic, unauthorized routing table modifications.
+
+---
+
+#### Meaningful Variations & Troubleshooting
+
+- **Temporary testing:** Run `sudo sysctl -w net.ipv4.ip_forward=1` to test forwarding in memory without rebooting.
+- **Immediate reload:** Apply persistent file changes with `sudo sysctl -p /etc/sysctl.d/99-lks-router.conf`.
+
+| Bad Configuration Snippet | Exact Type of Failure | Observable Error / Diagnostic Symptom | Root Cause & Exact Fix |
+| :--- | :--- | :--- | :--- |
+| `net.ipv4.ip_forward = 0` | Routing Black Hole | Hosts can ping `10.0.1.254`, but cannot ping `10.0.2.10` or WAN. | Packet forwarding disabled. Fix: Change to `1` in `99-lks-router.conf` and run `sysctl -p`. |
+| `rp_filter = 1` in asymmetric routing topology | Valid Return Traffic Dropped | Packets reach destination but return packets disappear (`martian source` logged in `dmesg`). | Strict reverse path check fails. Fix: Use loose mode (`rp_filter = 2`) only if asymmetric paths exist. |
+
 ### 3. Return Routes on `client.nusantara.id` (`vmbr2` `NET-WAN`)
 
 Because `client` (`200.200.200.100/24` on `ens19` -> `vmbr2`) has `gateway 200.200.200.254`, it automatically routes `10.0.1.0/24` (`NET-INT`) and `10.0.2.0/24` (`NET-DMZ`) via `fw` (`200.200.200.254`):

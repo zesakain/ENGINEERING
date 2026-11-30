@@ -417,6 +417,54 @@ dn: uid=budi,ou=users,dc=nusantara,dc=id
 4. **Security**:
    - Ensure `olcAccess: {0}to attrs=userPassword by self write by anonymous auth by * none` is present so `userPassword` hashes are never readable via `ldapsearch`, even by authenticated users.
 
+##### Directive-by-Directive Engineering Breakdown (`cn=config` & LDIF Schema)
+
+1. **`olcSuffix: dc=nusantara,dc=id`**
+   - **What it controls:** Sets the root Base DN of the directory tree served by this database instance (`olcDatabase={1}mdb`).
+   - **Operational meaning:** All client queries targeting `dc=nusantara,dc=id` or any subordinate object (such as `ou=users,dc=nusantara,dc=id`) are routed directly to this LMDB database engine.
+   - **Failure effect:** If a client queries `-b "dc=example,dc=com"`, `slapd` immediately returns `No such object (32)`.
+
+2. **`olcRootDN: cn=admin,dc=nusantara,dc=id`**
+   - **What it controls:** The "Superuser" (root) Distinguished Name for this database.
+   - **Operational significance:** Bypasses all `olcAccess` restrictions. The `RootDN` can read, modify, or delete any entry regardless of ACLs.
+   - **Security requirement:** The corresponding password is set via `olcRootPW`. In competition/production, this must always be a salted hash (`{SSHA}`), never cleartext.
+
+3. **`olcAccess: {0}to attrs=userPassword by self write by anonymous auth by * none`**
+   - **What it controls:** Attribute-level access control for passwords.
+   - **Clause analysis:**
+     - `to attrs=userPassword`: Targets the password field.
+     - `by self write`: Allows a user (e.g. `boaz`) to change their own password.
+     - `by anonymous auth`: Allows an unauthenticated client to present a password during a simple bind (`ldapwhoami -x -D ... -w ...`) to prove their identity, without allowing them to read the stored hash.
+     - `by * none`: Blocks all other users from reading or seeing password hashes.
+   - **THE FATAL ACL LEAK:** If you omit `by * none` or misconfigure this rule, any authenticated user can run `ldapsearch -b "dc=nusantara,dc=id" userPassword` and dump every user's password hash across the organization!
+
+4. **`olcAccess: {1}to * by self write by dn="uid=svc-mail,ou=services,dc=nusantara,dc=id" read by * read`**
+   - **What it controls:** General directory read and service account permissions.
+   - **Role in LKS 2026:** Allows the mail service account (`svc-mail`) and internal services to read user email addresses (`mail`) and group memberships (`member`) to authenticate IMAP/SMTP connections.
+
+5. **`objectClass: inetOrgPerson` (RFC 2798)**
+   - **What it controls:** The structural object class schema defining user entries.
+   - **Inheritance chain:** `top` $\to$ `person` (`sn`, `cn`) $\to$ `organizationalPerson` $\to$ `inetOrgPerson` (`mail`, `userPassword`, `givenName`, `uid`).
+   - **Operational constraint:** An entry can only have **one structural object class** (plus `top`). You cannot combine `inetOrgPerson` and `groupOfNames` on the same entry!
+
+6. **`objectClass: groupOfNames` (RFC 4519)**
+   - **What it controls:** Structural class for directory groups (such as `cn=mail,ou=groups,dc=nusantara,dc=id`).
+   - **Mandatory attribute:** Requires at least one `member:` attribute pointing to a valid DN. If you attempt to create a `groupOfNames` entry without a `member:` line, `slapd` rejects it with `schema violation: missing required attribute member`.
+
+---
+
+#### Meaningful Variations & Troubleshooting
+
+- **Testing ACL changes safely:** Always use `slaptest -u` before testing client queries.
+- **Auditing live permissions:** Run `ldapwhoami -Y EXTERNAL -H ldapi:///` to verify local root administration.
+
+| Bad LDIF Snippet | Exact Type of Failure | Observable Error / Diagnostic Symptom | Root Cause & Exact Fix |
+| :--- | :--- | :--- | :--- |
+| Missing blank line between entries | LDIF Syntax Error | `ldapadd: invalid format (line N) entry: "ou=users..."` | LDIF requires a blank line `\n\n` to terminate an entry. Fix: Add an empty line between `dn:` blocks. |
+| `objectClass: inetOrgPerson` + `objectClass: groupOfNames` | Schema Violation (65) | `ldap_add: Object class violation (65) - structural object class conflict` | Cannot mix two structural object classes. Fix: Keep users and groups in separate entries. |
+| Trailing space on empty line (`   \n`) | Parsing Abort | `ldapadd` treats whitespace line as continuation of previous attribute. | Line folding rule triggered. Fix: Ensure blank lines contain 0 spaces. |
+| Cleartext password in `olcRootPW` | Security Vulnerability | Password hash readable in config dump. | Storing raw plaintext. Fix: Generate `{SSHA}` hash using `slappasswd` before inserting. |
+
 ---
 
 ## I. Guided Implementation

@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m00-proxmox-virtual-infra.md
-  source_hash: bd6293e6adac
+  source_hash: ccda928a573b
   status: translated
 ---
 
@@ -50,7 +50,7 @@ Membangun topologi jaringan perusahaan (firewall/VPN perimeter, email internal/D
 
 | Jembatan | Alias ​​/ Zona | Subnet (CIDR) | IP Host Proxmox | Peran & Titik Akhir Terlampir |
 | :--- | :--- | :--- | :--- | :--- |
-| `vmbr0` | Tautan Fisik | `192.168.100.0/24` | `192.168.100.22/24` (GW `192.168.100.1`) | Dijembatani ke NIC fisik `enp1s0`; Proxmox Web UI (`:8006`), host SSH, dan akses lab upstream |
+| `vmbr0` | Tautan Fisik | `192.168.100.0/24` | `192.168.100.22/24` atau format warisan `address 192.168.100.22` dengan `netmask 255.255.255.0` (GW `192.168.100.1`) | Dijembatani ke NIC fisik `enp1s0`; Proxmox Web UI (`:8006`), host SSH, dan akses lab upstream |
 | `vmbr1` | `INT-MGMT` | `172.20.0.0/24` | `172.20.0.1/24` | Manajemen VM out-of-band & bidang penilaian `TCP 9000`; VM `.11`–`.16` (`net0` / `ens18`) |
 | `vmbr2` | `NET-WAN` | `200.200.200.0/24` | `200.200.200.1/24` | Simulasi WAN eksternal (`fw` `.254`, `client` `.100`) |
 | `vmbr3` | `NET-INT` | `10.0.1.0/24` | **Tidak ada** (`inet manual`) | LAN internal perusahaan yang terisolasi (`fw` `.254`, `int-mail` `.10`) |
@@ -303,7 +303,7 @@ pvesh get /nodes/$(hostname)/qemu --output-format json-pretty
 pvesh get /nodes/$(hostname)/network --output-format json | grep -E '"iface"|"cidr"|"bridge_ports"'
 ```
 
-Diharapkan: Menampilkan `vmbr0` (`192.168.100.22/24`), `vmbr1` (`172.20.0.1/24`), `vmbr2` (`200.200.200.1/24`), `vmbr3`, dan `vmbr4`.
+Diharapkan: Menampilkan `vmbr0` (`192.168.100.22/24` atau format warisan `address 192.168.100.22` dengan `netmask 255.255.255.0`), `vmbr1` (`172.20.0.1/24`), `vmbr2` (`200.200.200.1/24`), `vmbr3`, dan `vmbr4`.
 
 #### H. Variasi & Contoh Kontra
 - **Jelajahi pohon API**: `pvesh ls /nodes/$(hostname)` mencantumkan titik akhir anak yang tersedia.
@@ -460,7 +460,7 @@ iface vmbr4 inet manual
 | :--- | :--- | :--- |
 | `#` | Komentar | Harus muncul di awal baris (atau setelah spasi); semuanya ke `\n` diabaikan. |
 | Spasi terdepan (4 spasi atau `\t`) | Kelanjutan Stanza | Baris yang menjorok ke dalam adalah milik bait `iface` tepat sebelum itu. Menghapus indentasi akan merusak penguraian! |
-| `/` di `192.168.100.22/24` | Pembatas CIDR | Memisahkan alamat IPv4 32-bit dari panjang awalan (`24`). |
+| `/` di `192.168.100.22/24` atau format warisan `address 192.168.100.22` dengan `netmask 255.255.255.0` | Pembatas CIDR | Memisahkan alamat IPv4 32-bit dari panjang awalan (`24`). |
 | `-` di `bridge-ports` | Tanda Hubung Kunci | `ifupdown2` menormalkan `bridge-ports` dan `bridge_ports` secara identik, tetapi `bridge-*` yang diberi tanda penghubung adalah standar Proxmox VE. |
 | Tidak ada `;` atau `{}` | Tata Bahasa Berorientasi Garis | Tidak seperti BIND9 atau `nftables`, `interfaces(5)` menggunakan baris baru dan indentasi—menambahkan `;` menyebabkan kesalahan sintaksis. |
 
@@ -470,6 +470,67 @@ iface vmbr4 inet manual
 - **`static` vs. `manual`**: `static` menetapkan IP Lapisan 3 (`vmbr0`, `vmbr1`, `vmbr2`); `manual` menghadirkan antarmuka jembatan Layer 2 `UP` dengan **zero** Layer 3 IP pada host Proxmox (`vmbr3`, `vmbr4`).
 - **Validasi & Efek Runtime**: Selalu jalankan `ifreload -a --dry-run` sebelum `ifreload -a`. Tidak seperti `systemctl restart networking`, `ifreload -a` menghitung perbedaan dan hanya menerapkan stanza yang diubah tanpa menghapus sesi SSH aktif di `vmbr0`.
 - **Keamanan**: Menjaga `vmbr3` (`NET-INT`) dan `vmbr4` (`NET-DMZ`) IP-less mencegah hypervisor menjadi router yang tidak diinginkan antar zona internal.
+
+##### Bedah Rekayasa Petunjuk demi Petunjuk (`/etc/network/interfaces`)
+
+1. **`auto <interface>`**
+   - **Apa yang dikontrol:** Menandai antarmuka jaringan agar diaktifkan secara otomatis saat boot sistem atau saat perintah `ifup -a` / `ifreload -a` dijalankan.
+   - **Nilai yang diterima:** Nama antarmuka (misal `lo`, `vmbr0`, `vmbr1`).
+   - **Perilaku bawaan:** Antarmuka tanpa `auto` atau `allow-hotplug` akan tetap mati kecuali diaktifkan secara eksplisit (`ifup vmbr1`).
+   - **Mengapa ini penting:** Di Proxmox, semua jembatan virtual (`vmbr0` hingga `vmbr4`) wajib memiliki `auto vmbrX`. Jika terlewat, mesin virtual yang tersambung ke jembatan tersebut akan menyala di dalam switch virtual yang terputus tanpa konektivitas link fisik!
+
+2. **`iface <interface> inet <method>`**
+   - **Apa yang dikontrol:** Mendeklarasikan keluarga alamat (`inet` untuk IPv4, `inet6` untuk IPv6) dan metode konfigurasinya.
+   - **Metode yang diterima:** `static` (penetapan IP manual), `manual` (menaikkan link Layer 2 tanpa menetapkan IP Layer 3), `dhcp` (meminta IP dari server DHCP), `loopback`.
+   - **Mengapa `manual` pada `vmbr3` dan `vmbr4`:** `vmbr3` (`NET-INT` `10.0.1.0/24`) dan `vmbr4` (`NET-DMZ` `10.0.2.0/24`) adalah broadcast domain internal. Host hypervisor Proxmox **tidak boleh menjadi host IP** di zona-zona ini. Dengan `inet manual`, kernel Linux membuat switch bridge Layer 2 yang aktif (`UP`), memungkinkan perangkat tap VM saling berbicara, sementara OS host tidak memiliki alamat IP di subnet tersebut.
+   - **Bahaya Kebocoran Routing:** Jika Anda tidak sengaja memberi IP host `10.0.1.1` pada `vmbr3` dan `10.0.2.1` pada `vmbr4`, kernel hypervisor akan merutekan paket langsung antara INT dan DMZ, sepenuhnya melewati firewall `fw.nusantara.id`! `manual` mencegah kebocoran berbahaya ini.
+
+3. **`address <ip>/<cidr>`**
+   - **Apa yang dikontrol:** Menetapkan alamat IPv4 utama dan subnet mask ke antarmuka.
+   - **Nilai yang diterima:** Notasi CIDR (misal `192.168.100.22/24` atau format warisan `address 192.168.100.22` dengan `netmask 255.255.255.0`).
+   - **Mengapa alamat-alamat ini:**
+     - `vmbr0`: `192.168.100.22/24` atau format warisan `address 192.168.100.22` dengan `netmask 255.255.255.0` — Uplink manajemen lab fisik.
+     - `vmbr1`: `172.20.0.1/24` — Jangkar host untuk manajemen out-of-band VM dan penilaian otomatis pada TCP 9000.
+     - `vmbr2`: `200.200.200.1/24` — Jangkar host pada WAN simulasi, memungkinkan skrip penilaian menjangkau `fw` (`200.200.200.254`) dan `client` (`200.200.200.100`).
+
+4. **`gateway <ip>`**
+   - **Apa yang dikontrol:** Memasang default gateway (`0.0.0.0/0 via <ip>`) di tabel routing `main` milik kernel host.
+   - **Nilai yang diterima:** Alamat IPv4 sah yang dapat dijangkau langsung di dalam subnet antarmuka tersebut.
+   - **JEBAKAN FATAL DUAL-GATEWAY:** Tabel routing Linux hanya mendukung **satu default gateway aktif**. Jika Anda menulis `gateway` di `vmbr0` (`192.168.100.1`) dan juga di `vmbr1` (`172.20.0.1`), kernel akan menimpa rute default atau menyebabkan konflik, memutus akses SSH dan Web UI dari jaringan fisik! Pada topologi kita, **hanya `vmbr0` yang memiliki `gateway`**.
+
+5. **`bridge-ports <physical-nic | none>`**
+   - **Apa yang dikontrol:** Menjadikan kartu jaringan fisik sebagai slave di dalam software bridge.
+   - **Nilai yang diterima:** Nama interface fisik (`enp1s0`), daftar interface, atau `none`.
+   - **Mekanisme:** Saat diatur ke `enp1s0`, frame Ethernet fisik dialihkan langsung ke `vmbr0`. Saat diatur ke `none`, bridge bertindak sebagai switch internal virtual murni di dalam memori host.
+
+6. **`bridge-stp off` dan `bridge-fd 0`**
+   - **Apa yang dikontrol:** Spanning Tree Protocol (STP) dan Forward Delay.
+   - **Nilai yang diterima:** `stp on|off`, `fd <seconds>` (atau `fd <detik>`).
+   - **Alasan setelan ini:** Pada hypervisor tunggal dengan bridge virtual terisolasi, perulangan fisik Layer 2 tidak mungkin terjadi. Mematikan STP (`stp off`) menghentikan pembuatan paket BPDU yang tidak perlu. Menyetel `bridge-fd 0` mematikan penundaan 15 detik, memungkinkan antarmuka VM langsung melewatkan paket begitu dinyalakan.
+
+---
+
+#### Variasi Konfigurasi yang Bermakna & Dampak Operasionalnya
+
+1. **Variasi A: Menambahkan bridge pengujian terisolasi (`vmbr5`)**
+   - **Konfigurasi:** Tambahkan bait `auto vmbr5` dengan `iface vmbr5 inet manual` dan `bridge-ports none`. Jalankan `ifreload -a`.
+   - **Pengujian operasional:** Jalankan `ip link show vmbr5` dan `brctl show vmbr5`.
+   - **Hasil:** Switch Layer 2 terisolasi baru dibuat seketika tanpa perlu merestart host atau mengganggu VM yang sedang berjalan.
+
+2. **Variasi B: Menghubungkan NIC fisik kedua ke DMZ**
+   - **Konfigurasi:** Ubah `bridge-ports none` pada `vmbr4` menjadi `bridge-ports enp2s0`.
+   - **Hasil:** Server fisik atau perangkat keras yang dicolokkan ke port `enp2s0` kini dapat berkomunikasi langsung dengan VM DMZ (`web-lb`, `web-01`, `web-02`) secepat kabel.
+
+---
+
+#### Kesalahan Konfigurasi Representatif dan Diagnosis Runtime
+
+| Cuplikan Konfigurasi Rusak | Jenis Kegagalan Persis | Gejala Diagnostik / Pesan Galat yang Teramati | Akar Masalah & Perbaikan Tepat |
+| :--- | :--- | :--- | :--- |
+| `gateway 172.20.0.1` di dalam `iface vmbr1` | Tabrakan Routing | Host kehilangan akses internet fisik; `ip route` menampilkan rute `default` bertabrakan via `172.20.0.1`. | Terdapat banyak default gateway di Linux. Solusi: Hapus `gateway` dari `vmbr1`; sisakan hanya satu gateway di uplink `vmbr0`. |
+| `bridge-ports enp1s0` hilang pada `vmbr0` | Isolasi Jaringan Total | Web UI Proxmox (`:8006`) dan SSH tidak dapat dijangkau dari jaringan fisik. | Bridge tidak memiliki slave perangkat fisik. Solusi: Tambahkan `bridge-ports enp1s0` di bawah `vmbr0`. |
+| `address 10.0.1.1/24` pada `vmbr3` | Kebocoran Keamanan & Bypass Routing | Kernel hypervisor merutekan paket langsung antara INT dan DMZ, melewati `fw.nusantara.id`. | Host diberi IP di zona yang seharusnya terisolasi. Solusi: Ubah `iface vmbr3 inet static` menjadi `inet manual` dan hapus baris `address`. |
+| Indentasi hilang sebelum `address` | Galat Sintaks / Parser | `ifreload -a` melaporkan `syntax error: address outside stanza`. | `ifupdown2` mewajibkan indentasi (4 spasi) untuk opsi milik suatu `iface`. Solusi: Beri indentasi pada seluruh arahan bait. |
 
 ### 2. Konfigurasi Perangkat Keras VM: `/etc/pve/qemu-server/100.conf`
 
@@ -529,7 +590,7 @@ snaptime: 1732870000
 
 ### Pelajaran 2: Konfigurasikan Linux Bridge (`vmbr0`–`vmbr4`)
 
-1. **Memahami**: `vmbr0` menjembatani `enp1s0` fisik (`192.168.100.22/24`, GW `192.168.100.1`), `vmbr1` (`INT-MGMT`, `172.20.0.1/24`) dan `vmbr2` (`NET-WAN`, `200.200.200.1/24`) menyediakan manajemen yang dapat dijangkau host/jangkar WAN, sementara `vmbr3` (`NET-INT`) dan `vmbr4` (`NET-DMZ`) tetap menjadi switch Layer 2 tanpa IP.
+1. **Memahami**: `vmbr0` menjembatani `enp1s0` fisik (`192.168.100.22/24` atau format warisan `address 192.168.100.22` dengan `netmask 255.255.255.0`, GW `192.168.100.1`), `vmbr1` (`INT-MGMT`, `172.20.0.1/24`) dan `vmbr2` (`NET-WAN`, `200.200.200.1/24`) menyediakan manajemen yang dapat dijangkau host/jangkar WAN, sementara `vmbr3` (`NET-INT`) dan `vmbr4` (`NET-DMZ`) tetap menjadi switch Layer 2 tanpa IP.
 2. **Implementasikan**: Cadangkan `/etc/network/interfaces` (`cp /etc/network/interfaces /etc/network/interfaces.bak`), tulis konfigurasi dari Bagian H.1, dan uji sebelum menerapkan:
    ```bash
    ifreload -a --dry-run
@@ -541,7 +602,7 @@ snaptime: 1732870000
    ip -br addr show type bridge
    ```
    Konfirmasikan:
-   -`vmbr0`: `192.168.100.22/24` (`UP`)
+   -`vmbr0`: `192.168.100.22/24` atau format warisan `address 192.168.100.22` dengan `netmask 255.255.255.0` (`UP`)
    -`vmbr1`: `172.20.0.1/24` (`UP`)
    -`vmbr2`: `200.200.200.1/24` (`UP`)
    - `vmbr3` dan `vmbr4`: `UP` dengan alamat IPv4 **tanpa**.
@@ -607,7 +668,7 @@ for id in 100 101 102 103 104 105; do echo "=== VM $id ==="; qm listsnapshot "$i
 
 **Diharapkan**:
 - Semua 6 VM (`100`–`105`) menunjukkan status `running`.
-- `vmbr0` (`192.168.100.22/24`), `vmbr1` (`172.20.0.1/24`), `vmbr2` (`200.200.200.1/24`), `vmbr3` (tanpa IP), `vmbr4` (tanpa IP) semuanya `UP`.
+- `vmbr0` (`192.168.100.22/24` atau format warisan `address 192.168.100.22` dengan `netmask 255.255.255.0`), `vmbr1` (`172.20.0.1/24`), `vmbr2` (`200.200.200.1/24`), `vmbr3` (tanpa IP), `vmbr4` (tanpa IP) semuanya `UP`.
 - `bridge link show` mengonfirmasi:
   - `tap100i0`..`tap105i0` -> `master vmbr1` (`INT-MGMT`)
   - `tap100i1`, `tap101i1` -> `master vmbr3` (`NET-INT`)
@@ -666,7 +727,7 @@ Tanpa menggunakan UI Web Proxmox:
 
 ## O. Kriteria Penerimaan
 
-- [ ] Host Proxmox memiliki `vmbr0` (`192.168.100.22/24` di `enp1s0`), `vmbr1` (`172.20.0.1/24`), `vmbr2` (`200.200.200.1/24`), `vmbr3` (tanpa IP), dan `vmbr4` (tanpa IP) dikonfigurasi dan `UP` di `/etc/network/interfaces`.
+- [ ] Host Proxmox memiliki `vmbr0` (`192.168.100.22/24` atau format warisan `address 192.168.100.22` dengan `netmask 255.255.255.0` di `enp1s0`), `vmbr1` (`172.20.0.1/24`), `vmbr2` (`200.200.200.1/24`), `vmbr3` (tanpa IP), dan `vmbr4` (tanpa IP) dikonfigurasi dan `UP` di `/etc/network/interfaces`.
 - [ ] `vmbr3` (`NET-INT`) dan `vmbr4` (`NET-DMZ`) memiliki **tidak** alamat IPv4 yang ditetapkan pada host Proxmox.
 - [ ] Semua 6 VM (`100`–`105`: `fw`, `int-mail`, `web-lb`, `web-01`, `web-02`, `client`) diinstal dengan Debian 12 Bookworm, CD-ROM dikeluarkan, dan dilekatkan pada jembatan yang telah ditentukan.
 - [ ] Setiap VM memiliki snapshot `baseline-clean` yang terverifikasi.

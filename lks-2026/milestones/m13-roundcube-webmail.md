@@ -250,6 +250,51 @@ This milestone combines two distinct configuration languages: **PHP** (`/etc/rou
 | `$config['des_key']` | String (24 bytes) | Random 24-char secret | Encrypts IMAP password inside the user session |
 | `$config['username_domain']` | String | `'nusantara.id'` | Normalizes `boaz` $\rightarrow$ `boaz@nusantara.id` if needed |
 
+##### Directive-by-Directive Engineering Breakdown (`config.inc.php` & `roundcube.conf`)
+
+1. **`$config['imap_host'] = 'ssl://int-mail.nusantara.id:993';`**
+   - **What it controls:** Sets the upstream Dovecot IMAP storage endpoint.
+   - **Protocol mechanics:** The `ssl://` prefix instructs PHP stream wrappers to initiate an immediate TLS handshake upon TCP socket connection to port 993 (IMAPS).
+   - **Host Validation Rule:** Using the hostname `int-mail.nusantara.id` (instead of `localhost` or `127.0.0.1`) ensures that PHP's OpenSSL SNI and certificate verification matches the Subject Alternative Name (SAN) inside `/etc/ssl/mail/mail.pem`.
+   - **Roundcube 1.6 Change:** Renamed from legacy `$config['default_host']`.
+
+2. **`$config['smtp_host'] = 'tls://int-mail.nusantara.id:587';`**
+   - **What it controls:** Specifies the outgoing mail submission gateway.
+   - **Protocol mechanics:** The `tls://` prefix instructs Roundcube to connect on port 587, issue the `EHLO` banner, and send the `STARTTLS` command to upgrade the cleartext connection to TLS before transmitting credentials.
+   - **Roundcube 1.6 Change:** Renamed from legacy `$config['smtp_server']`.
+
+3. **`$config['smtp_user'] = '%u';` & `$config['smtp_pass'] = '%p';`**
+   - **What it controls:** Automated credential pass-through for outgoing SMTP authentication.
+   - **Operational meaning:** Roundcube substitutes `%u` with the authenticated IMAP username and `%p` with the session's decrypted password, ensuring that all outgoing emails are submitted under the user's authentic SASL identity.
+
+4. **`$config['des_key'] = 'rcmail-Lks2026!SecretKey';`**
+   - **What it controls:** Symmetric encryption key (must be exactly 24 bytes).
+   - **Cryptographic role:** Webmail clients must retain the user's IMAP password across HTTP page loads to perform folder polling and message fetches. Roundcube encrypts the password with 3DES/AES using `des_key` before persisting it in `$_SESSION`.
+   - **Security requirement:** Must be a cryptographically random secret string. Exposing this key allows an attacker with session database access to decrypt all stored user passwords!
+
+5. **Nginx FastCGI Integration: `fastcgi_pass unix:/run/php/php8.2-fpm.sock;`**
+   - **What it controls:** Passes incoming HTTP requests for `.php` scripts to the PHP-FPM UNIX domain socket.
+   - **Privilege model:** The socket is owned by `www-data:www-data`, matching the unprivileged worker process identity of Nginx.
+
+6. **Nginx Directory Protection: `location ~ ^/(config|temp|logs)/ { deny all; }`**
+   - **What it controls:** Restricts direct web browser access to sensitive application directories.
+   - **Defense mechanism:** Prevents malicious visitors from downloading configuration backups or reading application log traces via direct HTTP `GET /config/config.inc.php` requests.
+
+---
+
+#### Meaningful Variations & Troubleshooting
+
+- **Enabling Core Plugins:** To enable attachment zip downloads and folder archiving, add `$config['plugins'] = ['archive', 'zipdownload'];` in `config.inc.php`.
+- **Pre-flight PHP Syntax Check:** Always check configuration syntax before restarting daemons:
+  `sudo php -l /etc/roundcube/config.inc.php`
+
+| Misconfiguration Pattern | Failure Type | Observable Error / Diagnostic Symptom | Root Cause & Exact Fix |
+| :--- | :--- | :--- | :--- |
+| Using deprecated `default_host` | Connection Failure | Roundcube login page displays empty server input; logs report IMAP connect error. | Roundcube 1.6 ignores legacy 1.4 config parameters. Fix: Use `$config['imap_host']`. |
+| Hostname mismatch in `imap_host` | TLS Validation Failure | Webmail error: `Connection to storage server failed`; PHP log: `peer certificate CN does not match`. | Connected via `localhost` instead of FQDN. Fix: Set `$config['imap_host'] = 'ssl://int-mail.nusantara.id:993'`. |
+| PHP-FPM socket path incorrect | 502 Bad Gateway | Browser returns `502 Bad Gateway`; Nginx error log: `connect() to unix:/... failed (2: No such file or directory)`. | Mismatched PHP version in `fastcgi_pass`. Fix: Verify exact socket path: `ls -la /run/php/php*-fpm.sock`. |
+| Syntax error (missing `;`) in `config.inc.php` | 500 Internal Server Error | Blank page or HTTP 500; PHP error log: `Parse error: syntax error, unexpected ...`. | PHP parser syntax violation. Fix: Run `php -l /etc/roundcube/config.inc.php` and add missing semicolon. |
+
 ---
 
 ## I. Guided Implementation

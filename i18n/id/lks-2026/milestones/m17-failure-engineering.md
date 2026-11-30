@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m17-failure-engineering.md
-  source_hash: a6814f688b7b
+  source_hash: a6914373c057
   status: translated
 ---
 
@@ -570,6 +570,33 @@ net.ipv4.ip_forward = 1
 
 - **Urutan Leksikal:** `systemd-sysctl` membaca `/etc/sysctl.d/*.conf` dalam urutan leksikografis ASCII; `99-` memastikannya mengesampingkan file distro sebelumnya.
 - **Validasi & Penerapan:** `sudo sysctl --system` memuat semua drop-in; `sysctl net.ipv4.ip_forward` memverifikasi kernel `/proc/sys/net/ipv4/ip_forward` sama dengan `1`.
+
+##### Bedah Rekayasa Direktif Demi Direktif (Rekayasa Kegagalan & Pemulihan)
+
+1. **`flush ruleset` (Atomisitas Transaksi Netfilter)**
+   - **Apa yang dikontrol:** Menghapus semua tabel dan rantai netfilter kernel sebelum menerapkan ruleset baru.
+   - **Mekanisme pemulihan kesalahan:** Saat memulihkan diri dari kesalahan konfigurasi firewall yang mengunci lalu lintas, mengeksekusi `nft -f /etc/nftables.conf` memastikan bahwa aturan yang rusak atau tumpang tindih dihapus dalam operasi Netlink atomik yang sama yang memulihkan pemfilteran yang valid. Jika file pengganti memiliki kesalahan sintaksis, kernel membatalkan transaksi secara utuh, mencegah pemutusan total layanan.
+
+2. **`ct state established,related accept` (Pengawal Jalur Balik Stateful)**
+   - **Apa yang dikontrol:** Pelacakan koneksi dua arah melalui tabel `nf_conntrack`.
+   - **Perangkap Jalur Balik Asimetris:** Jika administrator menambahkan aturan forward yang mengizinkan koneksi keluar dari `tun0` ke `INT`, tetapi lupa menyertakan `ct state established,related accept`, paket SYN keluar mencapai server, tetapi paket balasan SYN-ACK dari server dibuang oleh firewall! Klien akan hang selamanya menunggu jabat tangan TCP.
+
+3. **`net.ipv4.ip_forward = 1` (Mesin Forwarding FIB Kernel)**
+   - **Apa yang dikontrol:** Mengaktifkan kernel Linux untuk merutekan paket IPv4 antar antarmuka jaringan yang berbeda.
+   - **Pembuang Senyap:** Ketika `net.ipv4.ip_forward = 0`, stack IP Layer 3 kernel membuang setiap paket transit masuk yang IP tujuannya tidak cocok dengan alamat IP antarmuka yang ditetapkan secara lokal. Tidak ada error ICMP atau log firewall yang dihasilkan; lalu lintas lenyap begitu saja tanpa jejak!
+
+---
+
+#### Variasi Bermakna & Pemecahan Masalah
+
+- **Melacak Paket yang Dibuang Secara Real-Time:** Untuk menentukan dengan tepat aturan nftables mana yang membuang paket selama triase kegagalan:
+  `sudo nft add rule inet filter forward ip daddr 10.0.1.10 meta nftrace set 1 && sudo nft monitor trace`
+
+| Pola Kesalahan Konfigurasi | Jenis Kegagalan | Error / Gejala Diagnostik yang Teramati | Akar Masalah & Perbaikan Tepat |
+| :--- | :--- | :--- | :--- |
+| `ip_forward` disetel ke 0 | Blackout Perutean Total | Semua lalu lintas antar-VLAN dan klien VPN terhenti; ping ke firewall berhasil, ping melewati firewall gagal. | Penerusan kernel FIB dinonaktifkan. Perbaikan: `echo 1 > /proc/sys/net/ipv4/ip_forward` dan verifikasi `/etc/sysctl.d/99-router.conf`. |
+| `ct state` dihilangkan di forward chain | Jabat Tangan Hang | Klien mengirim TCP SYN, server menerimanya, tetapi klien tidak pernah menerima SYN-ACK. | Paket kembali dibuang oleh kebijakan drop forward default. Perbaikan: Tambahkan `ct state established,related accept` di bagian atas `chain forward`. |
+| Ketidaksesuaian nama antarmuka (`ens4` vs `eth1`) | Ketidakcocokan Aturan Antarmuka | Lalu lintas melalui antarmuka baru dibuang; aturan `nftables` tidak pernah menambah penghitung paket. | Penamaan antarmuka yang tidak konsisten di seluruh kernel Debian. Perbaikan: Periksa nama sebenarnya dengan `ip -br link` dan perbarui `/etc/nftables.conf`. |
 
 ---
 

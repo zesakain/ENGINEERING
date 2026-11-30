@@ -367,6 +367,59 @@ table ip nat {
 3. **Validation & Reload**: Validate with `sudo nft -c -f /etc/nftables.conf`; apply atomically with `sudo nft -f /etc/nftables.conf` (existing `conntrack` sessions stay alive).
 4. **Security**: `policy drop` on `input` and `forward`; `ct state invalid drop` before `established,related`; `iifname` for dynamic `tun0`; explicit MGMT `9000` preservation.
 
+##### Directive-by-Directive Engineering Breakdown (`/etc/nftables.conf`)
+
+1. **`flush ruleset`**
+   - **What it controls:** Clears all existing tables, chains, and rules across all address families in kernel memory.
+   - **Atomic Netlink Transaction:** In `nftables`, the entire script is validated in user space and delivered to the kernel as a single atomic batch. If a syntax error exists on line 40, the entire transaction is rejected, leaving previous running firewall rules intact without dropping active sessions.
+
+2. **`table inet filter` vs `table ip nat`**
+   - **Address family roles:**
+     - `inet`: Dual-stack family inspecting both IPv4 and IPv6 packets within unified filter chains.
+     - `ip`: Strictly IPv4 address family, dedicated to NAT transformations (`prerouting` DNAT, `postrouting` masquerade).
+   - **Container architecture:** Tables in `nf_tables` hold no built-in filtering logic; they act strictly as namespaces organizing chains and sets.
+
+3. **`type filter hook input priority filter; policy drop;`**
+   - **Parameters:**
+     - `type filter`: Standard packet filtering chain supported by the Netfilter core.
+     - `hook input`: Hooks into the packet path after routing evaluation for packets addressed to the local machine (`fw.nusantara.id`).
+     - `priority filter` (`0`): Evaluates at standard filtering priority, after DNAT decisions are settled.
+     - `policy drop`: Fail-closed default. Any packet that does not match an explicit `accept` rule is discarded by the kernel.
+
+4. **`ct state established,related accept` & `ct state invalid drop`**
+   - **What it controls:** Stateful connection tracking (`nf_conntrack`).
+   - **Operational mechanism:** Once a TCP handshake is established or an ICMP error packet matches an existing flow, subsequent packets are matched in $O(1)$ time and accepted without traversing subsequent rule checks. `invalid drop` discards malformed packets and out-of-window TCP segments before they consume firewall resources.
+
+5. **`tcp flags syn tcp option maxseg size set rt mtu`**
+   - **What it controls:** TCP Maximum Segment Size (MSS) Clamping.
+   - **Kernel mechanism:** Clamps the MSS option field in TCP SYN packets traversing the router so it matches the Path MTU minus IP and TCP header overheads.
+   - **The VPN MTU Trap:** OpenVPN encapsulates IP packets within UDP and adds crypto headers, reducing the usable MTU to ~1400 bytes. Without MSS clamping, clients attempt to send 1500-byte packets; intermediate routers drop them, creating an "MTU black hole" where SSH works but large HTTPS web pages hang indefinitely!
+
+6. **`iifname $IF_WAN tcp dport { 80, 443 } dnat to 10.0.2.10`**
+   - **What it controls:** Destination Network Address Translation (Port Forwarding).
+   - **Execution Hook:** Runs in `hook prerouting` with `priority dstnat` (`-100`), which executes **before** the kernel routing decision.
+   - **Header rewrite:** Changes the destination IP address from the public WAN IP (`200.200.200.254`) to the internal DMZ load balancer IP (`10.0.2.10`).
+   - **Routing & Filtering Interdependence:** Because DNAT alters the destination IP before routing, the subsequent `chain forward` sees `ip daddr 10.0.2.10`, NOT the external WAN IP!
+
+7. **`iifname { $IF_INT, $IF_DMZ } oifname $IF_WAN masquerade`**
+   - **What it controls:** Source NAT (SNAT) for outbound Internet access.
+   - **Execution Hook:** Runs in `hook postrouting` with `priority srcnat` (`100`), executing **after** routing decisions.
+   - **Dynamic source rewriting:** Automatically rewrites the source IP of packets exiting `IF_WAN` to match the current IP assigned to `eth0`.
+
+---
+
+#### Meaningful Variations & Troubleshooting
+
+- **`iif` (Index) vs `iifname` (String):** Use `iif` for static interfaces existing at boot. Always use `iifname` for dynamic virtual interfaces like `tun0` because `iif tun0` causes `nft -f` to fail if OpenVPN has not yet spawned the tunnel interface.
+- **Auditing Dropped Packets:** Add `log prefix "NFT_DROP: " limit rate 3/minute` before `drop` statements to inspect blocked flows via `dmesg`.
+
+| Misconfiguration Pattern | Failure Type | Observable Error / Diagnostic Symptom | Root Cause & Exact Fix |
+| :--- | :--- | :--- | :--- |
+| DNAT configured but forward chain filters on WAN IP | Forwarding Black Hole | `curl https://200.200.200.254` hangs; `conntrack` shows SYN sent but 0 replies. | `forward` rule matched on WAN IP instead of DMZ IP. Fix: Allow `oifname $IF_DMZ ip daddr 10.0.2.10 tcp dport { 80, 443 } accept`. |
+| Missing TCP MSS clamping rule | MTU Black Hole | Ping and DNS work over OpenVPN, but HTTPS web pages hang at TLS Client Hello. | Path MTU exceeded by VPN encapsulation. Fix: Add `tcp flags syn tcp option maxseg size set rt mtu` in `chain forward`. |
+| Interface matching with `iif "tun0"` | Boot Failure | `nftables.service: Main process exited, code=exited, status=1/FAILURE` | Interface `tun0` does not exist when firewall starts. Fix: Change `iif "tun0"` to `iifname "tun0"`. |
+| Missing `flush ruleset` at top | Rule Accumulation | Old rules linger after reload; conflicting NAT rules produce erratic routing. | Rules appended to existing chains instead of replacing them. Fix: Always place `flush ruleset` as the first line of `/etc/nftables.conf`. |
+
 ---
 
 ## I. Guided Implementation

@@ -275,6 +275,58 @@ server {                                    # '{' opens a block context
    - Workers run as unprivileged `www-data` (`user www-data;` in `nginx.conf`).
    - Removing `/etc/nginx/sites-enabled/default` ensures port `80` is not left accidentally open on backend nodes.
 
+##### Directive-by-Directive Engineering Breakdown (`nusantara-backend.conf`)
+
+1. **`listen 8080 default_server;` / `listen [::]:8080 default_server;`**
+   - **What it controls:** Binds Nginx worker sockets to TCP port 8080 on all IPv4 (`0.0.0.0`) and IPv6 (`::`) interfaces.
+   - **Operational meaning:** `default_server` designates this server block as the catch-all virtual host for any HTTP request arriving on port 8080 whose `Host` header does not match any other configured `server_name`.
+   - **Architecture context:** In LKS 2026, backend nodes (`web-01`, `web-02`) listen on `8080` so that port `80` remains unused, preventing direct external HTTP bypass and enforcing reverse-proxy routing through `web-lb`.
+   - **Failure effect:** If another process (or default Nginx site) is listening on port 8080, `nginx -t` passes but `systemctl start nginx` fails with `[emerg] bind() to 0.0.0.0:8080 failed (98: Address already in use)`.
+
+2. **`server_name web-01.nusantara.id _;`**
+   - **What it controls:** Defines the virtual host matching rules against the client's HTTP `Host:` request header.
+   - **Matching evaluation order:** Exact string match (`web-01.nusantara.id`) $\to$ Leading wildcard (`*.nusantara.id`) $\to$ Trailing wildcard $\to$ Regular expression $\to$ `default_server`.
+   - **The `_` dummy name:** The underscore is an invalid domain name according to RFC 1034, used as an intentional placeholder to guarantee this block catches arbitrary Host headers without conflicting with legitimate domains.
+
+3. **`root /var/www/nusantara/html;`**
+   - **What it controls:** The absolute base directory on the local filesystem where static assets are located.
+   - **Path resolution:** Nginx computes the target file by directly appending the normalized `$uri` to `root` (e.g., request `GET /index.html` resolves to `/var/www/nusantara/html/index.html`).
+   - **Syntax rule:** Trailing slashes should not be included on `root`.
+
+4. **`index index.html;`**
+   - **What it controls:** Specifies the file list checked by Nginx when a request URI ends in a slash (`/`).
+   - **Internal mechanism:** If `/var/www/nusantara/html/index.html` exists, Nginx performs an internal redirect to `/index.html`. If omitted and directory listing (`autoindex`) is off, requests to `/` trigger an HTTP `403 Forbidden`.
+
+5. **`access_log` & `error_log`**
+   - **What it controls:** Destination paths and logging severities for HTTP access and daemon diagnostic logs.
+   - **Operational significance:** Isolating backend logs to `/var/log/nginx/nusantara-access.log` ensures high-frequency health check requests and traffic logs don't pollute global system journals. Setting `error_log` to `warn` captures routing anomalies without disk overhead.
+
+6. **`location / { try_files $uri $uri/ =404; }`**
+   - **What it controls:** Prefix location routing and filesystem fallback behavior for all general URIs.
+   - **Execution flow:**
+     1. `$uri`: Checks if a file named `$uri` exists relative to `root`.
+     2. `$uri/`: Checks if a directory named `$uri/` exists (and triggers `index` resolution).
+     3. `=404`: If neither exists, terminates request processing immediately with HTTP `404 Not Found`.
+
+7. **`location = /healthz { ... return 200 "OK\n"; }`**
+   - **What it controls:** Dedicated endpoint for HAProxy Layer 7 health monitoring.
+   - **Performance optimization:** The exact match operator `=` stops search evaluation immediately at $O(1)$ complexity. `access_log off;` prevents 2-second interval health checks from filling disk partitions.
+   - **In-memory generation:** `return 200 "OK\n";` responds directly from Nginx worker memory without any filesystem I/O operations.
+
+---
+
+#### Meaningful Variations & Troubleshooting
+
+- **Binding strictly to DMZ interface:** To prevent listening on MGMT `172.20.0.0/24`, configure `listen 10.0.2.11:8080;` instead of `listen 8080;`.
+- **Custom error pages:** Adding `error_page 404 /404.html;` allows graceful branded error rendering.
+
+| Misconfiguration Pattern | Failure Type | Observable Error / Diagnostic Symptom | Root Cause & Exact Fix |
+| :--- | :--- | :--- | :--- |
+| Default site active on port 80 | Port Conflict / Bypass | `curl http://10.0.2.11/` returns Debian welcome page. | `/etc/nginx/sites-enabled/default` still linked. Fix: `rm /etc/nginx/sites-enabled/default && nginx -t && systemctl reload nginx`. |
+| Missing `;` on directive | Syntax Error | `nginx: [emerg] unexpected "}" in /etc/nginx/sites-available/...:18` | Semicolon omitted on preceding line. Fix: Add `;` at the end of every simple directive. |
+| Unquoted heredoc expanding `$uri` | Variable Wipeout | `try_files   =404;` in generated conf; every request returns 404. | `cat <<EOF` expanded `$uri` to empty string. Fix: Use `cat <<'EOF'` to disable shell expansion. |
+| Incorrect document root permissions | Permission Denied (403) | HTTP `403 Forbidden`, error log: `open() ... failed (13: Permission denied)` | `www-data` cannot traverse directory. Fix: `chmod 755 /var/www/nusantara/html` and `chown -R www-data:www-data /var/www/nusantara`. |
+
 ---
 
 ## I. Guided Implementation

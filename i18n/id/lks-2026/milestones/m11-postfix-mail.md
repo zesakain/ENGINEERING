@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m11-postfix-mail.md
-  source_hash: d0337efce139
+  source_hash: f8b137acbaeb
   status: translated
 ---
 
@@ -432,6 +432,60 @@ submission  inet  n        -       y       -       -        smtpd
 | `smtpd_sasl_type` | Jumlah | `dovecot` | Mendelegasikan verifikasi SASL ke Dovecot |
 | `smtpd_sasl_path` | Jalur Soket | `private/auth` | Relatif terhadap `/var/spool/postfix/` |
 | `smtpd_recipient_restrictions` | Daftar | `permit_sasl_authenticated, permit_mynetworks, reject_unauth_destination` | Mencegah relai terbuka |
+
+##### Bedah Rekayasa Direktif Demi Direktif (`main.cf` & `master.cf`)
+
+1. **`myhostname = int-mail.nusantara.id` & `mydomain = nusantara.id`**
+   - **Apa yang dikontrol:** Menetapkan nama domain yang sepenuhnya memenuhi syarat (FQDN) dan domain internet default dari server email.
+   - **Makna operasional:** `myhostname` menentukan identitas host yang diumumkan dalam banner pembuka SMTP (`220 int-mail.nusantara.id ESMTP Postfix`) dan perintah keluar `HELO`/`EHLO`. MTA jarak jauh memverifikasi nama ini terhadap rekaman DNS PTR (RFC 5321).
+   - **Perilaku bawaan:** Jika tidak disetel, defaultnya adalah `gethostname()`.
+
+2. **`mydestination` vs `virtual_mailbox_domains`**
+   - **Konflik Namespace Kritis Postfix:**
+     - `mydestination = localhost`: Mendefinisikan domain yang dikirimkan ke akun lokal UNIX `/etc/passwd` melalui agen pengiriman `local(8)`.
+     - `virtual_mailbox_domains = nusantara.id`: Mendefinisikan domain yang penggunanya dicari melalui tabel virtual (`virtual_mailbox_maps`) dan dikirimkan melalui `virtual_transport`.
+   - **PERANGKAP FATAL:** Jika `nusantara.id` secara tidak sengaja ditambahkan ke `mydestination`, Postfix akan melewati LDAP dan mencoba mencari pengguna Linux lokal bernama `boaz` di `/etc/passwd`. Ketika tidak ditemukan, Postfix segera menolak email dengan status `550 5.1.1 User unknown in local recipient table`!
+
+3. **`virtual_transport = lmtp:unix:private/dovecot-lmtp`**
+   - **Apa yang dikontrol:** Agen pengiriman yang didelegasikan untuk menyimpan email masuk ke dalam kotak surat pengguna.
+   - **Mengapa LMTP melalui soket UNIX:** Local Mail Transfer Protocol (RFC 2033) melalui domain socket lokal menghindari overhead forking proses yang berat dari program `deliver` warisan, memungkinkan Dovecot memperbarui cache indeks Maildir seketika, dan menyediakan kode status pengembalian per-penerima selama pengiriman multi-penerima.
+
+4. **`virtual_mailbox_maps = ldap:/etc/postfix/ldap-vmailbox.cf`**
+   - **Apa yang dikontrol:** Tabel pencarian validasi penerima.
+   - **Batasan operasional:** Postfix melakukan kueri ke OpenLDAP selama fase SMTP `RCPT TO`. Jika email penerima tidak ada di LDAP, Postfix langsung menolak transaksi (`550 5.1.1 User unknown in virtual mailbox table`), yang secara total mencegah spam backscatter.
+
+5. **`smtpd_sasl_type = dovecot` & `smtpd_sasl_path = private/auth`**
+   - **Apa yang dikontrol:** Backend autentikasi SASL.
+   - **Mekanika jalur soket:** Postfix secara default menjalankan daemon dalam lingkungan chroot di `/var/spool/postfix/`. Jalur relatif `private/auth` mengacu pada `/var/spool/postfix/private/auth`, yang terhubung langsung ke listener autentikasi Dovecot tanpa melintasi soket jaringan.
+
+6. **`smtpd_recipient_restrictions`**
+   - **Jalur evaluasi:** `permit_sasl_authenticated, permit_mynetworks, reject_unauth_destination`
+   - **Urutan operasi:**
+     1. `permit_sasl_authenticated`: Mengizinkan klien yang telah membuktikan identitasnya melalui SASL (misalnya webmail Roundcube).
+     2. `permit_mynetworks`: Mengizinkan subnet IP tepercaya (`127.0.0.0/8`, `10.0.1.0/24`).
+     3. `reject_unauth_destination`: Aturan pertahanan mutlak. Menolak email apa pun yang domain tujuannya tidak terdaftar di `virtual_mailbox_domains` atau `mydestination`.
+   - **KEBOCORAN RELAY FATAL:** Menghilangkan `reject_unauth_destination` mengubah server menjadi Open Relay, memungkinkan host eksternal mana pun merutekan spam ke seluruh Internet melalui server Anda!
+
+7. **`master.cf`: `submission inet n - y - - smtpd`**
+   - **Apa yang dikontrol:** Layanan penyerahan khusus port 587 untuk klien mail user agent.
+   - **Penggantian parameter:**
+     - `-o smtpd_tls_security_level=encrypt`: Mewajibkan enkripsi STARTTLS sebelum kredensial apa pun dapat dikirimkan.
+     - `-o smtpd_sasl_auth_enable=yes`: Mengharuskan pengguna mengautentikasi diri sebelum mengirimkan email.
+
+---
+
+#### Variasi Bermakna & Pemecahan Masalah
+
+- **Submission vs SMTPS:** Port 587 menggunakan STARTTLS (dimulai dengan teks biasa, ditingkatkan melalui jabat tangan TLS). Port 465 (SMTPS) langsung membangun TLS pada saat koneksi TCP terbentuk (`smtpd_tls_wrappermode=yes`).
+- **Memverifikasi Peta LDAP dari CLI:** Selalu verifikasi pencarian mailbox virtual menggunakan `postmap`:
+  `postmap -q "boaz.salossa@nusantara.id" ldap:/etc/postfix/ldap-vmailbox.cf`
+
+| Pola Kesalahan Konfigurasi | Jenis Kegagalan | Error / Gejala Diagnostik yang Teramati | Akar Masalah & Perbaikan Tepat |
+| :--- | :--- | :--- | :--- |
+| `nusantara.id` ada di `mydestination` | Penolakan Pengiriman | `550 5.1.1 <boaz.salossa@nusantara.id>: Recipient address rejected: User unknown in local recipient table` | Postfix merutekan penerima virtual ke pengiriman Unix lokal. Perbaikan: Atur `mydestination = localhost` dan cantumkan `nusantara.id` hanya di `virtual_mailbox_domains`. |
+| Soket `private/auth` tidak terjangkau | Kegagalan Autentikasi SASL | Klien mail: `535 5.7.8 Error: authentication failed`; Log Postfix: `warning: SASL: Connect to private/auth failed` | Soket auth Dovecot hilang atau izin akses salah. Perbaikan: Verifikasi bahwa `service auth` Dovecot membuat `/var/spool/postfix/private/auth` dengan mode `0660`. |
+| Kehilangan `reject_unauth_destination` | Kerentanan Open Relay | Server menerima dan merelai email yang ditujukan ke domain eksternal (`@gmail.com`) dari klien yang tidak berwenang. | Pembatasan penerima tidak lengkap. Perbaikan: Tambahkan `reject_unauth_destination` di akhir daftar `smtpd_recipient_restrictions`. |
+| Izin file `ldap-vmailbox.cf` tidak terlindungi | Kredensial Terekspos | Peringatan audit keamanan: Kata sandi akun layanan LDAP terbaca oleh pengguna lokal biasa. | File konfigurasi dapat dibaca semua pengguna. Perbaikan: `chmod 640 /etc/postfix/ldap-vmailbox.cf && chown root:postfix /etc/postfix/ldap-vmailbox.cf`. |
 
 ---
 

@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m06-pki-openssl.md
-  source_hash: 2181ac008405
+  source_hash: 7680b56de018
   status: translated
 ---
 
@@ -470,6 +470,60 @@ DNS.2 = www.int.nusantara.id
 3. **Validasi**: Selalu periksa artefak yang dihasilkan dengan `openssl req -text -noout` dan `openssl x509 -text -noout` untuk mengonfirmasi tanda SAN dan `critical` benar-benar masuk ke keluaran DER.
 4. **Muat Ulang/Mulai Ulang**: `openssl` CLI membaca konfigurasi satu kali per pemanggilan. Namun, **daemon** (`nginx`, `haproxy`, `slapd`, `dovecot`, `postfix`) menyimpan sertifikat cache di memori saat startup—setelah merotasi file `.pem`/`.key`, Anda harus **memuat ulang atau memulai ulang** daemon.
 5. **Keamanan**: Direktori kunci pribadi (`/opt/grading/ca/private`) harus berupa `chmod 700` dan kunci `chmod 600`. Sertifikat daun harus selalu memuat `basicConstraints = critical, CA:FALSE`.
+
+##### Bedah Rekayasa Direktif Demi Direktif (Profil `openssl.cnf`)
+
+1. **`default_bits = 4096` / `2048`**
+   - **Apa yang dikontrol:** Menetapkan panjang bit modulus RSA yang dihasilkan oleh `openssl req -newkey rsa:<bits>`.
+   - **Makna operasional:** 4096 bit adalah standar untuk Certificate Authority berumur panjang (root 10 tahun); 2048 bit adalah standar untuk layanan leaf guna menyeimbangkan ketahanan kriptografis dengan performa CPU selama TLS handshake.
+   - **Efek kegagalan:** Panjang modulus di bawah 2048 bit ditolak mentah-mentah oleh klien TLS modern (OpenSSL 3.0, browser modern) dengan error `EE_KEY_TOO_SMALL`.
+
+2. **`prompt = no`**
+   - **Apa yang dikontrol:** Menginstruksikan OpenSSL apakah perlu meminta input bidang DN secara interaktif di terminal.
+   - **Makna operasional:** Dengan `prompt = no`, OpenSSL secara ketat membaca nilai yang didefinisikan pada bagian `[ dn ]` yang dirujuk. Dalam alur otomasi dan lingkungan kompetisi LKS, ini mengeliminasi kesalahan ketik manual dan subshell yang hang.
+   - **Efek kegagalan:** Jika disetel ke `no` tanpa mendefinisikan atribut DN wajib di dalam `[ dn ]`, pembuatan sertifikat dibatalkan dengan pesan `error, no objects specified in config file`.
+
+3. **`default_md = sha256`**
+   - **Apa yang dikontrol:** Algoritma fungsi hash kriptografis yang digunakan untuk menghitung tanda tangan digital sertifikat.
+   - **Batasan operasional:** MD5 dan SHA-1 telah rusak secara kriptografis dan ditolak oleh daemon modern (`SEC_E_CERT_EXPIRED` atau kegagalan verifikasi tanda tangan). SHA-256 (`sha256`) adalah baseline wajib di seluruh sistem Debian 12.
+
+4. **`basicConstraints = critical, CA:TRUE` vs `CA:FALSE`**
+   - **Apa yang dikontrol:** Ekstensi mendasar X.509v3 yang menunjukkan apakah subjek sertifikat berhak menerbitkan sertifikat anak (child certificates).
+   - **Flag `critical`:** Memberi sinyal kepada mesin validasi TLS bahwa ekstensi ini bersifat mutlak. Jika klien tidak mengenali atau gagal menguraikan `basicConstraints`, klien harus segera memutuskan handshake.
+   - **Mekanisme keamanan:** Untuk Root CA, `CA:TRUE` mengizinkannya menandatangani sertifikat bawahan. Untuk semua sertifikat leaf (Nginx, HAProxy, Mail, LDAP), `CA:FALSE` adalah kewajiban mutlak.
+   - **PELANGGARAN KEAMANAN FATAL:** Jika sertifikat leaf server secara tidak sengaja diterbitkan dengan `CA:TRUE`, penyerang yang berhasil mendapatkan private key server tersebut dapat bertindak sebagai rogue CA dan memalsukan sertifikat tepercaya untuk domain apa pun di Internet!
+
+5. **`keyUsage = critical, digitalSignature, keyEncipherment`**
+   - **Apa yang dikontrol:** Pembatasan tujuan kriptografis untuk kunci publik.
+   - **Analisis klausa:**
+     - `digitalSignature`: Mengotorisasi kunci untuk penandatanganan pertukaran kunci efemeral ECDHE/DHE dan autentikasi klien.
+     - `keyEncipherment`: Mengotorisasi kunci publik untuk mendekripsi session key simetris secara langsung (handshake RSA klasik).
+     - `keyCertSign, cRLSign` (profil CA): Mengotorisasi penandatanganan sertifikat bawahan dan Certificate Revocation Lists. Tidak boleh **pernah** diberikan ke sertifikat leaf.
+
+6. **`extendedKeyUsage = serverAuth, clientAuth`**
+   - **Apa yang dikontrol:** Pembatasan peran tingkat aplikasi modern (RFC 5280).
+   - **Makna operasional:** `serverAuth` mengizinkan sertifikat untuk mengautentikasi server web/mail TLS. `clientAuth` mengizinkan kunci untuk mengautentikasi klien (digunakan pada mutual TLS dan OpenVPN).
+   - **Efek kegagalan:** Jika `extendedKeyUsage` hanya menentukan `clientAuth`, browser web yang terhubung ke Nginx atau HAProxy akan langsung membatalkan koneksi dengan error `ERR_CERT_COMMON_NAME_INVALID` atau `CERT_E_ROLE_NOT_AUTHORIZED`.
+
+7. **`subjectAltName = @alt_names`**
+   - **Apa yang dikontrol:** Menunjuk ke blok definisi SAN (RFC 6125).
+   - **Penghentian Common Name (CN):** Klien TLS dan browser modern sepenuhnya mengabaikan Subject `CN` lawas untuk verifikasi nama host. Verifikasi bergantung **secara eksklusif** pada entri `subjectAltName`.
+   - **Aturan kunci berindeks:** Parser INI menimpa kunci yang identik. Anda harus menuliskan `DNS.1 = ...`, `DNS.2 = ...`, dan `IP.1 = ...` dengan sufiks numerik berurutan yang berbeda.
+
+---
+
+#### Variasi Bermakna & Pemecahan Masalah
+
+- **Konfigurasi SAN multi-domain:** Satu sertifikat dapat mengamankan layanan publik dan internal sekaligus dengan mencantumkan `DNS.1 = www.nusantara.id`, `DNS.2 = mail.nusantara.id`, dan `IP.1 = 10.0.1.10`.
+- **Verifikasi Sertifikat Pra-Penerapan:** Selalu verifikasi sertifikat yang diterbitkan terhadap rantai CA sebelum diterapkan ke layanan:
+  `openssl verify -CAfile /opt/grading/ca/ca.pem /opt/grading/ca/certs/web-lb.cert.pem`
+
+| Pola Kesalahan Konfigurasi | Jenis Kegagalan | Error / Gejala yang Teramati | Akar Masalah & Perbaikan Tepat |
+| :--- | :--- | :--- | :--- |
+| Kehilangan `@alt_names` saat penandatanganan | Kehilangan SAN | Browser: `NET::ERR_CERT_COMMON_NAME_INVALID` | `openssl x509 -req` dijalankan tanpa `-extfile` dan `-extensions`. Perbaikan: Selalu berikan `-extfile openssl-ca.cnf -extensions v3_req`. |
+| Ketidakcocokan Modulus Private Key / Sertifikat | Kerusakan TLS Handshake | `error:0B080074:x509 certificate routines:X509_check_private_key:key values mismatch` | File `.crt` ditandatangani menggunakan file `.key` yang berbeda. Perbaikan: Verifikasi hash md5 yang cocok: `openssl rsa -noout -modulus -in server.key \| md5sum` vs `openssl x509 -noout -modulus -in server.crt \| md5sum`. |
+| Sertifikat self-signed pada posisi leaf | Authority Tidak Tepercaya | `Verify return code: 18 (self-signed certificate)` | Layanan menyajikan root CA atau cert uji yang dibuat sendiri. Perbaikan: Terbitkan cert leaf yang ditandatangani oleh `ca.key` dan percayai `ca.pem`. |
+| Root CA tidak ada di trust store sistem | Issuer Tidak Tepercaya | `Verify return code: 20 (unable to get local issuer certificate)` | Direktori `/usr/local/share/ca-certificates/` kehilangan `ca.pem`. Perbaikan: Salin `ca.pem` ke `/usr/local/share/ca-certificates/nusantara-ca.crt` dan jalankan `update-ca-certificates`. |
 
 ---
 

@@ -399,6 +399,60 @@ submission  inet  n        -       y       -       -        smtpd
 | `smtpd_sasl_path` | Socket Path | `private/auth` | Relative to `/var/spool/postfix/` |
 | `smtpd_recipient_restrictions` | List | `permit_sasl_authenticated, permit_mynetworks, reject_unauth_destination` | Prevents open relay |
 
+##### Directive-by-Directive Engineering Breakdown (`main.cf` & `master.cf`)
+
+1. **`myhostname = int-mail.nusantara.id` & `mydomain = nusantara.id`**
+   - **What it controls:** Sets the fully qualified domain name and default internet domain of the mail server.
+   - **Operational meaning:** `myhostname` determines the host identity announced in the SMTP greeting banner (`220 int-mail.nusantara.id ESMTP Postfix`) and outgoing `HELO`/`EHLO` commands. Remote MTAs verify this name against DNS PTR records (RFC 5321).
+   - **Default behavior:** If unset, defaults to `gethostname()`.
+
+2. **`mydestination` vs `virtual_mailbox_domains`**
+   - **The Critical Postfix Namespace Conflict:**
+     - `mydestination = localhost`: Defines domains delivered to local UNIX `/etc/passwd` accounts via the `local(8)` delivery agent.
+     - `virtual_mailbox_domains = nusantara.id`: Defines domains whose users are looked up via virtual tables (`virtual_mailbox_maps`) and delivered via `virtual_transport`.
+   - **THE FATAL TRAP:** If `nusantara.id` is mistakenly added to `mydestination`, Postfix will bypass LDAP and attempt to find a local Linux user named `boaz` in `/etc/passwd`. When not found, it immediately bounces the mail with `550 5.1.1 User unknown in local recipient table`!
+
+3. **`virtual_transport = lmtp:unix:private/dovecot-lmtp`**
+   - **What it controls:** Delivery agent delegated to store incoming email into user mailboxes.
+   - **Why LMTP over UNIX socket:** Local Mail Transfer Protocol (RFC 2033) over a local domain socket avoids the heavy process-forking overhead of legacy `deliver` programs, allows Dovecot to update Maildir index caches instantly, and provides per-recipient return status codes during multi-recipient deliveries.
+
+4. **`virtual_mailbox_maps = ldap:/etc/postfix/ldap-vmailbox.cf`**
+   - **What it controls:** Recipient validation lookup table.
+   - **Operational constraint:** Postfix queries OpenLDAP during the SMTP `RCPT TO` phase. If the recipient email does not exist in LDAP, Postfix rejects the transaction immediately (`550 5.1.1 User unknown in virtual mailbox table`), completely eliminating backscatter spam.
+
+5. **`smtpd_sasl_type = dovecot` & `smtpd_sasl_path = private/auth`**
+   - **What it controls:** SASL authentication backend.
+   - **Socket path mechanics:** Postfix chroots daemons to `/var/spool/postfix/` by default. The relative path `private/auth` refers to `/var/spool/postfix/private/auth`, connecting directly to Dovecot's authentication listener without crossing network sockets.
+
+6. **`smtpd_recipient_restrictions`**
+   - **Evaluation pipeline:** `permit_sasl_authenticated, permit_mynetworks, reject_unauth_destination`
+   - **Order of operations:**
+     1. `permit_sasl_authenticated`: Allows clients that proved their identity via SASL (e.g. Roundcube webmail).
+     2. `permit_mynetworks`: Allows trusted IP subnets (`127.0.0.0/8`, `10.0.1.0/24`).
+     3. `reject_unauth_destination`: Crucial defense rule. Rejects any mail whose destination domain is not listed in `virtual_mailbox_domains` or `mydestination`.
+   - **FATAL RELAY LEAK:** Omitting `reject_unauth_destination` turns the server into an Open Relay, allowing any external host to route spam across the Internet through your server!
+
+7. **`master.cf`: `submission inet n - y - - smtpd`**
+   - **What it controls:** Port 587 dedicated submission service for client mail user agents.
+   - **Parameter overrides:**
+     - `-o smtpd_tls_security_level=encrypt`: Enforces mandatory STARTTLS encryption before any credentials can be sent.
+     - `-o smtpd_sasl_auth_enable=yes`: Requires users to authenticate before sending mail.
+
+---
+
+#### Meaningful Variations & Troubleshooting
+
+- **Submission vs SMTPS:** Port 587 uses STARTTLS (starts cleartext, upgrades via TLS handshake). Port 465 (SMTPS) establishes TLS immediately upon TCP connection (`smtpd_tls_wrappermode=yes`).
+- **Verifying LDAP Maps from CLI:** Always verify virtual mailbox lookups using `postmap`:
+  `postmap -q "boaz.salossa@nusantara.id" ldap:/etc/postfix/ldap-vmailbox.cf`
+
+| Misconfiguration Pattern | Failure Type | Observable Error / Diagnostic Symptom | Root Cause & Exact Fix |
+| :--- | :--- | :--- | :--- |
+| `nusantara.id` present in `mydestination` | Delivery Bounce | `550 5.1.1 <boaz.salossa@nusantara.id>: Recipient address rejected: User unknown in local recipient table` | Postfix routed virtual recipient to local Unix delivery. Fix: Set `mydestination = localhost` and put `nusantara.id` only in `virtual_mailbox_domains`. |
+| `private/auth` socket unreachable | SASL Auth Failure | Mail client: `535 5.7.8 Error: authentication failed`; Postfix log: `warning: SASL: Connect to private/auth failed` | Dovecot auth socket missing or permissions incorrect. Fix: Verify Dovecot `service auth` creates `/var/spool/postfix/private/auth` with mode `0660`. |
+| Missing `reject_unauth_destination` | Open Relay Vulnerability | Server accepts and relays mail destined for external domains (`@gmail.com`) from unauthorized clients. | Incomplete recipient restrictions. Fix: Append `reject_unauth_destination` at the end of `smtpd_recipient_restrictions`. |
+| Unprotected `ldap-vmailbox.cf` permissions | Credential Exposure | Security audit flag: LDAP service password exposed to unprivileged users. | World-readable configuration file. Fix: `chmod 640 /etc/postfix/ldap-vmailbox.cf && chown root:postfix /etc/postfix/ldap-vmailbox.cf`. |
+
 ---
 
 ## I. Guided Implementation

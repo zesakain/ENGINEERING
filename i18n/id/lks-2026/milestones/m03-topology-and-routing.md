@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m03-topology-and-routing.md
-  source_hash: 425ffce8d83e
+  source_hash: e93945b88616
   status: translated
 ---
 
@@ -314,6 +314,34 @@ net.ipv4.conf.all.send_redirects = 0
 - **Parser Lifecycle**: `systemd-sysctl.service` berjalan lebih awal saat boot, memindai `/usr/lib/sysctl.d/*.conf`, `/run/sysctl.d/*.conf`, dan `/etc/sysctl.d/*.conf` (file selanjutnya menggantikan file sebelumnya untuk kunci yang sama—**kemenangan pertandingan terakhir**).
 - **Trade-off (`rp_filter=1` vs `rp_filter=2`)**: Mode ketat (`1`) menghapus paket apa pun yang IP sumbernya tidak dapat dijangkau kembali ke antarmuka masuk yang sebenarnya—ideal untuk topologi jalur tunggal kami (`INT`/`DMZ`/`WAN`). Mode longgar (`2`) hanya diperlukan dalam topologi BGP multi-ISP asimetris.
 - **Keamanan**: Menonaktifkan `accept_redirects` dan `send_redirects` mencegah penyerang di `NET-DMZ` atau `NET-WAN` memasukkan rute Pengalihan ICMP berbahaya ke FIB `fw`.
+
+##### Bedah Rekayasa Parameter demi Parameter (`99-lks-router.conf`)
+
+1. **`net.ipv4.ip_forward = 1`**
+   - **Apa yang dikontrol:** Memerintahkan kernel Linux untuk bertindak sebagai router (Forwarding Information Base / FIB router).
+   - **Mekanisme kernel:** Jika bernilai `0`, ketika kernel menerima paket IPv4 yang alamat IP tujuannya bukan milik interface lokal mana pun di mesin ini, kernel langsung membuang paket tersebut (`PREROUTING` $\to$ drop). Jika bernilai `1`, kernel memeriksa tabel routingnya dan meneruskan paket keluar interface yang tepat melalui hook netfilter `FORWARD`.
+   - **Mengapa ini wajib:** Di `fw.nusantara.id`, satu baris ini menentukan perbedaan antara firewall mati dan router yang berfungsi. Tanpanya, tidak ada satu pun paket yang dapat melintas dari `10.0.1.0/24` ke `10.0.2.0/24` atau `200.200.200.0/24`.
+
+2. **`net.ipv4.conf.all.rp_filter = 1` dan `default.rp_filter = 1`**
+   - **Apa yang dikontrol:** Reverse Path Forwarding ketat (RFC 3704).
+   - **Mekanisme kernel:** Saat paket tiba di sebuah antarmuka (misalnya `ens19` di INT), kernel melakukan pencarian rute balik untuk *IP sumber* paket tersebut. Jika rute terbaik kembali ke IP sumber itu TIDAK keluar lewat interface `ens19` yang sama, paket tersebut langsung dibuang sebagai paket IP spoofing palsu.
+   - **Mengapa mode ketat (`1`):** Pada topologi 6-VM kita, semua jalur subnet bersifat simetris. Mode ketat memastikan paket jahat yang mengaku berasal dari server internal `10.0.1.10` tetapi masuk lewat WAN `ens21` langsung dibunuh di tingkat kernel sebelum mencapai server mana pun.
+
+3. **`net.ipv4.conf.all.accept_redirects = 0` dan `send_redirects = 0`**
+   - **Apa yang dikontrol:** Pesan ICMP Redirect (RFC 792).
+   - **Risiko keamanan:** Penyerang di jaringan lokal dapat mengirim frame ICMP Redirect palsu yang memberi tahu router atau host bahwa IP tertentu harus dilewatkan melalui mesin penyerang, menjalankan serangan pembajakan Man-In-The-Middle (MITM). Mematikan redirect mencegah modifikasi tabel routing ilegal secara dinamis.
+
+---
+
+#### Variasi Bermakna & Pemecahan Masalah
+
+- **Pengujian sementara:** Jalankan `sudo sysctl -w net.ipv4.ip_forward=1` untuk menguji forwarding di memori tanpa reboot.
+- **Reload seketika:** Terapkan berkas konfigurasi dengan `sudo sysctl -p /etc/sysctl.d/99-lks-router.conf`.
+
+| Cuplikan Konfigurasi Rusak | Jenis Kegagalan Persis | Gejala Diagnostik / Pesan Galat yang Teramati | Akar Masalah & Perbaikan Tepat |
+| :--- | :--- | :--- | :--- |
+| `net.ipv4.ip_forward = 0` | Black Hole Routing | Host dapat melakukan ping ke `10.0.1.254`, tetapi tidak bisa ping ke `10.0.2.10` atau WAN. | Forwarding paket dinonaktifkan. Solusi: Ubah ke `1` di `99-lks-router.conf` dan jalankan `sysctl -p`. |
+| `rp_filter = 1` pada topologi asimetris | Paket Balasan Sah Dibuang | Paket sampai di tujuan tetapi balasan hilang (`martian source` dicatat di `dmesg`). | Pemeriksaan reverse path gagal. Solusi: Gunakan mode longgar (`rp_filter = 2`) hanya jika ada jalur asimetris sah. |
 
 ### 3. Rute Kembali di `client.nusantara.id` (`vmbr2` `NET-WAN`)
 

@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m05-ldap-identity.md
-  source_hash: a67a4cca0b64
+  source_hash: 6d40f4424560
   status: translated
 ---
 
@@ -449,8 +449,56 @@ dn: uid=budi,ou=users,dc=nusantara,dc=id
    - Validasi pohon konfigurasi offline: `sudo slaptest -u` (memeriksa sintaksis tanpa memulai daemon).
    - **Live Reload**: Perubahan yang diterapkan pada `cn=config` melalui `ldapmodify -Y EXTERNAL -H ldapi:///` akan berlaku **segera tanpa memulai ulang `slapd`**.
    - **Aturan Emas**: **Jangan pernah** mengedit file di dalam `/etc/ldap/slapd.d/` dengan `nano`/`vi` secara langsung; `slapd` mempertahankan checksum CRC32 dan status dalam memori.
-4.**Keamanan**:
+4. **Keamanan**:
    - Pastikan `olcAccess: {0}to attrs=userPassword by self write by anonymous auth by * none` ada sehingga hash `userPassword` tidak pernah dapat dibaca melalui `ldapsearch`, bahkan oleh pengguna yang diautentikasi.
+
+##### Bedah Rekayasa Direktif Demi Direktif (`cn=config` & Skema LDIF)
+
+1. **`olcSuffix: dc=nusantara,dc=id`**
+   - **Apa yang dikontrol:** Menetapkan Base DN root dari pohon direktori yang dilayani oleh instance database ini (`olcDatabase={1}mdb`).
+   - **Makna operasional:** Semua kueri klien yang menargetkan `dc=nusantara,dc=id` atau objek subordinat apa pun (seperti `ou=users,dc=nusantara,dc=id`) diarahkan langsung ke mesin database LMDB ini.
+   - **Efek kegagalan:** Jika klien melakukan kueri dengan `-b "dc=example,dc=com"`, `slapd` langsung mengembalikan kode `No such object (32)`.
+
+2. **`olcRootDN: cn=admin,dc=nusantara,dc=id`**
+   - **Apa yang dikontrol:** Distinguished Name "Superuser" (root) untuk database ini.
+   - **Signifikansi operasional:** Melewati semua pembatasan `olcAccess`. `RootDN` dapat membaca, memodifikasi, atau menghapus entri apa pun tanpa terpengaruh oleh ACL.
+   - **Persyaratan keamanan:** Kata sandi terkait dikonfigurasi melalui `olcRootPW`. Dalam lingkungan kompetisi dan produksi, ini harus selalu berupa salted hash (`{SSHA}`), jangan pernah menggunakan cleartext.
+
+3. **`olcAccess: {0}to attrs=userPassword by self write by anonymous auth by * none`**
+   - **Apa yang dikontrol:** Kontrol akses tingkat atribut untuk kata sandi pengguna.
+   - **Analisis klausa:**
+     - `to attrs=userPassword`: Menargetkan field kata sandi.
+     - `by self write`: Mengizinkan pengguna (misalnya `boaz`) mengubah kata sandinya sendiri.
+     - `by anonymous auth`: Mengizinkan klien yang belum terautentikasi mengirimkan kata sandi saat simple bind (`ldapwhoami -x -D ... -w ...`) untuk memverifikasi identitas, tanpa mengizinkan mereka membaca hash tersimpan.
+     - `by * none`: Memblokir semua entitas lain untuk melihat atau membaca hash kata sandi.
+   - **KEBOCORAN FATAL ACL:** Jika Anda menghilangkan `by * none` atau salah mengonfigurasi aturan ini, pengguna terautentikasi mana pun dapat menjalankan `ldapsearch -b "dc=nusantara,dc=id" userPassword` dan mengekspor seluruh hash kata sandi pengguna di seluruh organisasi!
+
+4. **`olcAccess: {1}to * by self write by dn="uid=svc-mail,ou=services,dc=nusantara,dc=id" read by * read`**
+   - **Apa yang dikontrol:** Izin pembacaan direktori umum dan akun layanan.
+   - **Peran di LKS 2026:** Mengizinkan akun layanan mail (`svc-mail`) dan layanan internal membaca alamat email (`mail`) dan keanggotaan grup (`member`) pengguna untuk mengautentikasi koneksi IMAP/SMTP.
+
+5. **`objectClass: inetOrgPerson` (RFC 2798)**
+   - **Apa yang dikontrol:** Skema structural object class yang mendefinisikan entri pengguna.
+   - **Rantai pewarisan:** `top` $\to$ `person` (`sn`, `cn`) $\to$ `organizationalPerson` $\to$ `inetOrgPerson` (`mail`, `userPassword`, `givenName`, `uid`).
+   - **Batasan operasional:** Satu entri hanya boleh memiliki **satu structural object class** (ditambah `top`). Anda tidak dapat menggabungkan `inetOrgPerson` dan `groupOfNames` pada entri yang sama!
+
+6. **`objectClass: groupOfNames` (RFC 4519)**
+   - **Apa yang dikontrol:** Structural class untuk grup direktori (seperti `cn=mail,ou=groups,dc=nusantara,dc=id`).
+   - **Atribut wajib:** Membutuhkan setidaknya satu atribut `member:` yang menunjuk ke DN valid. Jika Anda mencoba membuat entri `groupOfNames` tanpa baris `member:`, `slapd` menolaknya dengan error `schema violation: missing required attribute member`.
+
+---
+
+#### Variasi Bermakna & Pemecahan Masalah
+
+- **Menguji perubahan ACL dengan aman:** Selalu jalankan `slaptest -u` sebelum menguji kueri klien.
+- **Mengaudit izin secara live:** Jalankan `ldapwhoami -Y EXTERNAL -H ldapi:///` untuk memverifikasi administrasi root lokal.
+
+| Potongan LDIF yang Salah | Jenis Kegagalan yang Tepat | Gejala Diagnostik / Error yang Teramati | Akar Masalah & Perbaikan Tepat |
+| :--- | :--- | :--- | :--- |
+| Kehilangan baris kosong antar entri | Error Sintaksis LDIF | `ldapadd: invalid format (line N) entry: "ou=users..."` | LDIF membutuhkan baris kosong `\n\n` untuk memutus entri. Perbaikan: Tambahkan baris kosong di antara blok `dn:`. |
+| `objectClass: inetOrgPerson` + `objectClass: groupOfNames` | Pelanggaran Skema (65) | `ldap_add: Object class violation (65) - structural object class conflict` | Tidak dapat menggabungkan dua structural object class. Perbaikan: Pisahkan pengguna dan grup dalam entri berbeda. |
+| Spasi di akhir baris kosong (`   \n`) | Pembatalan Parsing | `ldapadd` memperlakukan baris berspasi sebagai kelanjutan dari atribut sebelumnya. | Aturan pelipatan baris terpicu. Perbaikan: Pastikan baris kosong berisi tepat 0 spasi. |
+| Kata sandi teks polos pada `olcRootPW` | Kerentanan Keamanan | Hash kata sandi terbaca dalam dump konfigurasi. | Menyimpan teks polos mentah. Perbaikan: Buat hash `{SSHA}` menggunakan `slappasswd` sebelum memasukkannya. |
 
 ---
 

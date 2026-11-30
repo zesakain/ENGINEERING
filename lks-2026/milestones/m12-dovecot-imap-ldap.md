@@ -310,6 +310,49 @@ Dovecot splits configuration across `/etc/dovecot/dovecot.conf`, `/etc/dovecot/c
 | `dovecot-ldap.conf.ext` | `auth_bind` | `yes` | Dovecot binds to LDAP as the user to verify password |
 | `dovecot-ldap.conf.ext` | `pass_filter` | `(&(objectClass=inetOrgPerson)(|(uid=%n)(mail=%u))(memberOf=cn=mail,ou=groups,dc=nusantara,dc=id))` | Allows `uid` or `mail` login, restricted to `mail` group |
 
+##### Directive-by-Directive Engineering Breakdown (Dovecot Stack)
+
+1. **`mail_location = maildir:/var/mail/vhosts/%d/%n/Maildir`**
+   - **What it controls:** Sets the storage engine format and path template for virtual mailboxes.
+   - **Format mechanics:** `maildir:` creates an RFC-compliant directory structure containing `cur/`, `new/`, and `tmp/` subdirectories. Unlike legacy monolithic `mbox` files where concurrent reads/writes risk file corruption and lock contention, Maildir stores each message as an independent immutable file.
+   - **Template parameters:** `%d` expands dynamically to the domain (`nusantara.id`) and `%n` expands to the user local-part (`boaz`).
+
+2. **`mail_uid = 5000` & `mail_gid = 5000` & `first_valid_uid = 5000`**
+   - **What it controls:** Enforces static OS user and group identities for virtual mailbox file creation.
+   - **Security mechanism:** Maps all virtual mail storage I/O to the unprivileged `vmail:vmail` (UID/GID 5000) system account.
+   - **Safety threshold:** Dovecot refuses to run mail storage operations under system UIDs lower than `first_valid_uid` (default `1000`), preventing compromised mail processes from writing to system files.
+
+3. **`ssl = required` & `ssl_cert = </etc/ssl/mail/mail.pem`**
+   - **What it controls:** Mandatory TLS enforcement and certificate loading.
+   - **The `<` Operator Trap:** Dovecot distinguishes between inline PEM strings and filesystem paths using the `<` prefix. If `<` is accidentally omitted (`ssl_cert = /etc/ssl/...`), Dovecot attempts to parse the path string itself as base64-encoded ASN.1 data and crashes with `Can't parse certificate`.
+
+4. **`auth_bind = yes` (in `dovecot-ldap.conf.ext`)**
+   - **What it controls:** Direct bind authentication strategy against OpenLDAP.
+   - **Operational advantage:** Dovecot authenticates users by attempting a direct simple bind (`ldap_bind`) using the DN found by `pass_filter` and the password provided by the client. OpenLDAP verifies the password against its salted hash (`{SSHA}`) internally. Dovecot never needs administrative read permissions to view user password hashes.
+
+5. **`pass_filter` & `user_attrs`**
+   - **Group Membership Gate:** The LDAP filter `(&(objectClass=inetOrgPerson)(|(uid=%n)(mail=%u))(memberOf=cn=mail,ou=groups,dc=nusantara,dc=id))` ensures only users assigned to the `mail` group can authenticate.
+   - **Literal Mapping:** In `user_attrs`, the leading `=` (`=home=/var/mail/vhosts/%d/%n`) assigns static paths without querying LDAP attributes.
+
+6. **`service auth` & `service lmtp` UNIX Domain Listeners**
+   - **What it controls:** Local inter-process communication sockets for Postfix.
+   - **Postfix SASL Integration:** `unix_listener /var/spool/postfix/private/auth { mode = 0660; user = postfix; group = postfix; }` provides SMTP submission authentication.
+   - **Postfix LMTP Delivery:** `unix_listener /var/spool/postfix/private/dovecot-lmtp { mode = 0600; user = postfix; group = postfix; }` receives mail directly from Postfix's virtual delivery queue.
+
+---
+
+#### Meaningful Variations & Troubleshooting
+
+- **Disabling System Auth:** Ensure `!include auth-system.conf.ext` is commented out in `10-auth.conf`; otherwise, Dovecot falls back to PAM and fails when LDAP virtual users attempt to authenticate.
+- **Validating Combined Config:** Always inspect Dovecot's effective configuration with `doveconf -n` (displays non-default settings) or `doveconf -a` (displays all settings).
+
+| Misconfiguration Pattern | Failure Type | Observable Error / Diagnostic Symptom | Root Cause & Exact Fix |
+| :--- | :--- | :--- | :--- |
+| Omitted `<` on `ssl_cert` | Daemon Crash | `dovecot: fatal: Can't parse certificate: ...` | File-read `<` operator omitted. Fix: Write `ssl_cert = </etc/ssl/mail/mail.pem`. |
+| `auth-system.conf.ext` remains enabled | PAM Fallback Error | `dovecot: auth: passwd-file(boaz): unknown user` | Dovecot trying PAM/system auth for virtual users. Fix: Comment out `#!include auth-system.conf.ext` in `10-auth.conf`. |
+| `first_valid_uid` higher than `5000` | Permission Abort | `Mail access for user boaz denied: user UID 5000 is lower than first_valid_uid 10000` | UID safety threshold blocking mailbox creation. Fix: Set `first_valid_uid = 5000` in `10-mail.conf`. |
+| Missing permissions on `/var/mail/vhosts` | LMTP Delivery Drop | Postfix log: `status=deferred (temporary failure. Command output: lmtp(...): Maildir ... Permission denied)` | Directory owned by root instead of vmail. Fix: `chown -R vmail:vmail /var/mail/vhosts && chmod 770 /var/mail/vhosts`. |
+
 ---
 
 ## I. Guided Implementation

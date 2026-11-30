@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m08-haproxy-load-balancer.md
-  source_hash: ddfe5e4b6a19
+  source_hash: 3a23a941d042
   status: translated
 ---
 
@@ -267,10 +267,71 @@ backend bk_web
 3. **Validasi & Muat Ulang/Mulai Ulang**:
    - Validasi dengan `sudo haproxy -c -f /etc/haproxy/haproxy.cfg`.
    - Muat ulang dengan `sudo systemctl reload haproxy` (`-Ws` + `-x /run/haproxy/admin.sock` `expose-fd listeners`) untuk handoff FD tanpa waktu henti.
-4.**Keamanan**:
+4. **Keamanan**:
    - `chroot /var/lib/haproxy` + `user haproxy` membatasi proses pekerja.
    - `/etc/haproxy/certs/web.pem` harus `0640 root:haproxy` (jangan pernah `0644`).
    - `ssl-min-ver TLSv1.2 no-tls-tickets` menonaktifkan SSLv3/TLS 1.0/1.1 lama dan kunci tiket sesi statis.
+
+##### Bedah Rekayasa Direktif Demi Direktif (`haproxy.cfg`)
+
+1. **`stats socket /run/haproxy/admin.sock mode 660 level admin expose-fd listeners`**
+   - **Apa yang dikontrol:** Membuat socket domain UNIX lokal untuk HAProxy Runtime API.
+   - **Rincian parameter:**
+     - `mode 660`: Menetapkan izin socket sehingga grup `haproxy` dapat berinteraksi dengannya tanpa akses root penuh.
+     - `level admin`: Memberikan kontrol administratif penuh (mengaktifkan/menonaktifkan server backend, mengosongkan tabel state).
+     - `expose-fd listeners`: Memungkinkan muat ulang tanpa waktu henti (zero-downtime reload via `systemctl reload haproxy`) dengan meneruskan file descriptor listening yang terbuka dari worker lama ke proses baru tanpa menjatuhkan paket TCP SYN klien.
+
+2. **`mode http` (vs `mode tcp`)**
+   - **Apa yang dikontrol:** Menentukan apakah HAProxy beroperasi sebagai proxy stream Layer 4 TCP atau reverse proxy Layer 7 HTTP.
+   - **Makna operasional:** Dalam `mode http`, HAProxy melakukan buffering dan mem-parsing baris permintaan serta header HTTP. Ini memungkinkan perutean URL Layer 7, manipulasi header (`X-Forwarded-For`), pemeriksaan kesehatan HTTP, dan terminasi TLS.
+   - **Efek kegagalan:** Jika disetel ke `mode tcp`, direktif seperti `http-request`, `http-response`, dan `httpchk` memicu error sintaksis fatal saat validasi konfigurasi.
+
+3. **`timeout connect 5s`, `timeout client 50s`, `timeout server 50s`**
+   - **Apa yang dikontrol:** Waktu tunggu batas siklus hidup koneksi.
+   - **Makna operasional:**
+     - `timeout connect 5s`: Durasi maksimum yang diizinkan untuk membangun 3-way handshake TCP dengan node backend (`web-01`, `web-02`).
+     - `timeout client 50s`: Batas waktu ketidakaktifan saat menunggu transmisi data dari klien.
+     - `timeout server 50s`: Batas waktu ketidakaktifan saat menunggu byte respons dari server backend.
+   - **Efek kegagalan:** Menghilangkan timeout menghasilkan error validasi fatal pada HAProxy modern: `parsing [/etc/haproxy/haproxy.cfg:...]: 'timeout connect' missing in defaults/proxy`.
+
+4. **`http-request redirect scheme https code 301 unless { ssl_fc }`**
+   - **Apa yang dikontrol:** Aturan peningkatan HTTPS otomatis pada frontend port 80.
+   - **Mekanisme:** Memeriksa sampel fetch `ssl_fc` (koneksi depan menggunakan SSL). Jika bernilai salah, HAProxy segera mengembalikan respons HTTP `301 Moved Permanently` yang mengarahkan klien ke skema URI `https://`.
+
+5. **`bind *:443 ssl crt /etc/haproxy/certs/web.pem`**
+   - **Apa yang dikontrol:** Socket listening TLS pada port 443 di seluruh antarmuka IPv4.
+   - **Persyaratan bundel PEM:** HAProxy mengharuskan sertifikat server, intermediate chain, dan private key digabungkan menjadi satu file `.pem` (`cat server.crt intermediate.crt server.key > web.pem`).
+   - **Perangkap izin:** Izin file harus mengizinkan pengguna non-privilege `haproxy` untuk membaca bundel tersebut (`0640 root:haproxy`).
+
+6. **`balance roundrobin`**
+   - **Apa yang dikontrol:** Algoritma distribusi beban lalu lintas di seluruh server backend.
+   - **Mekanisme operasional:** Mendistribusikan permintaan HTTP masuk secara berurutan ke seluruh server UP yang tersedia sebanding dengan nilainya `weight` (default `1`). State bersifat dinamis dan mendukung penyesuaian bobot secara real-time tanpa perlu me-restart proses.
+
+7. **`option httpchk GET /healthz HTTP/1.1\r\nHost:\ web-lb.nusantara.id`**
+   - **Apa yang dikontrol:** Pemantauan kesehatan aktif Layer 7.
+   - **Batasan operasional:** Mengirimkan baris permintaan eksplisit HTTP/1.1 dan header `Host:` yang diakhiri dengan CRLF (`\r\n`). Perhatikan spasi literal yang lolos (`\ `) antara `Host:` dan nama host—tanpa karakter escape ini, parser baris HAProxy memecah argumen dan gagal.
+
+8. **`server web-01 10.0.2.11:8080 check inter 3s fall 3 rise 2`**
+   - **Apa yang dikontrol:** Pendaftaran anggota pool server backend dan parameter pemeriksaan kesehatan.
+   - **Rincian parameter:**
+     - `check`: Mengaktifkan pemeriksaan kesehatan aktif menggunakan `option httpchk`.
+     - `inter 3s`: Mengirim pemeriksaan kesehatan setiap 3 detik.
+     - `fall 3`: Menandai server DOWN hanya setelah 3 kegagalan berturut-turut (9 detik), menghindari failover prematur saat gangguan sesaat.
+     - `rise 2`: Membutuhkan 2 respons sukses berturut-turut sebelum mengembalikan server yang pulih ke rotasi aktif.
+
+---
+
+#### Variasi Bermakna & Pemecahan Masalah
+
+- **Session Stickiness:** Untuk mengunci sesi klien ke server backend yang sama, tambahkan `cookie SERVERID insert indirect nocache` pada backend dan `cookie web-01` pada setiap baris server.
+- **Failover / Server Cadangan:** Menambahkan `backup` ke `server web-02 ... backup` menetapkannya sebagai server siaga yang hanya menerima lalu lintas jika `web-01` berstatus DOWN.
+
+| Pola Kesalahan Konfigurasi | Jenis Kegagalan | Error / Gejala Diagnostik yang Teramati | Akar Masalah & Perbaikan Tepat |
+| :--- | :--- | :--- | :--- |
+| Tanda titik koma di akhir baris (`bind *:80;`) | Error Sintaksis | `[ALERT] ...: error detected while parsing : unknown keyword 'bind *:80;'` | Kebiasaan sintaksis titik koma Nginx. Perbaikan: Hapus semua tanda `;` di akhir baris pada konfigurasi HAProxy. |
+| Private key hilang dalam bundel `.pem` | Kegagalan Pemuatan TLS | `cannot load certificate ... unable to load SSL private key` | Hanya sertifikat yang disalin ke `web.pem`. Perbaikan: Tambahkan private key: `cat server.key >> /etc/haproxy/certs/web.pem`. |
+| Spasi tanpa escape dalam `option httpchk` | Kegagalan Probe (400) | Backend ditandai DOWN (`Layer7 wrong status: 400`); log error menunjukkan permintaan HTTP tidak valid. | Parser baris memecah argumen `Host:`. Perbaikan: Gunakan spasi ber-escape: `Host:\ web-lb.nusantara.id`. |
+| `frontend` ditempatkan sebelum `defaults` | Kehilangan Nilai Default | Warning: `no timeout set in frontend/backend; connections will never expire` | Hierarki parsing satu arah atas ke bawah. Perbaikan: Pindahkan blok `defaults` di atas semua blok `frontend` dan `backend`. |
 
 ---
 

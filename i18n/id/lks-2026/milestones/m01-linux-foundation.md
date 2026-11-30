@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m01-linux-foundation.md
-  source_hash: 7ace971f3fc9
+  source_hash: 0fada5dcfb96
   status: translated
 ---
 
@@ -373,6 +373,48 @@ MaxAuthTries 3
 - **Validasi**: `sudo sshd -t` mem-parsing seluruh pohon konfigurasi tanpa memulai daemon (keluar dari `0` = valid; bukan nol dengan nama file/baris yang tepat jika ada kesalahan). `sudo sshd -T` membuang konfigurasi yang diselesaikan **efektif** setelah penggabungan kemenangan pertandingan pertama.
 - **Runtime Effect**: `systemctl reload ssh.service` mengirimkan `SIGHUP` ke PID pendengar utama sehingga koneksi baru menggunakan aturan yang diperkeras sementara sesi SSH admin yang ada tetap aktif.
 - **Keamanan**: Menonaktifkan `PermitRootLogin` dan `PasswordAuthentication` menghilangkan pemaksaan kata sandi dan memaksa jejak audit `lksadmin` -> `sudo` yang bertanggung jawab.
+
+##### Bedah Rekayasa Petunjuk demi Petunjuk (`10-lks-hardening.conf`)
+
+1. **`PermitRootLogin no`**
+   - **Apa yang dikontrol:** Mencegah pengguna masuk langsung sebagai akun administrator `root` melalui SSH.
+   - **Nilai yang diterima:** `yes`, `prohibit-password` (atau `without-password`), `forced-commands-only`, `no`.
+   - **Mengapa nilai `no` wajib:** Login root langsung menghancurkan akuntabilitas—Anda tidak bisa mengetahui siapa yang menjalankan suatu perintah karena nama penggunanya selalu `root`. Mematikan login root memaksa insinyur masuk menggunakan akun pribadi atau akun admin khusus (`lksadmin`), mencatat jejak audit di `/var/log/auth.log` sebelum menaikkan hak akses lewat `sudo`.
+
+2. **`PasswordAuthentication no`**
+   - **Apa yang dikontrol:** Menonaktifkan verifikasi kata sandi teks polos melalui protokol SSH.
+   - **Nilai yang diterima:** `yes` atau `no`.
+   - **Perilaku bawaan:** `yes` pada instalasi Debian standar.
+   - **PERINGATAN TERKUNCI KRITIS:** Jangan pernah menyetel `PasswordAuthentication no` sebelum memverifikasi bahwa kunci publik Anda (`~/.ssh/authorized_keys`) sudah terpasang dan berfungsi! Jika Anda mereload `sshd` tanpa kunci SSH yang siap, Anda akan terkunci permanen dari jaringan dan terpaksa memulihkannya lewat konsol fisik hypervisor.
+
+3. **`PubkeyAuthentication yes`**
+   - **Apa yang dikontrol:** Mengaktifkan autentikasi kunci kriptografi asimetris (RSA, ECDSA, Ed25519).
+   - **Nilai yang diterima:** `yes` atau `no`.
+   - **Perilaku bawaan:** `yes`.
+   - **Mekanisme keamanan:** Klien menandatangani tantangan sesi menggunakan kunci privat; server memvalidasi tanda tangan tersebut terhadap kunci publik di `~/.ssh/authorized_keys`. Kunci privat tidak pernah dikirimkan melalui kabel jaringan.
+
+4. **`AllowGroups adm sudo`**
+   - **Apa yang dikontrol:** Menegakkan daftar putih grup UNIX yang diizinkan memulai sesi SSH.
+   - **Nilai yang diterima:** Daftar nama grup yang dipisahkan spasi.
+   - **Dampak operasional:** Pengguna mana pun yang daftar grupnya tidak memuat `adm` atau `sudo` akan langsung ditolak saat jabat tangan protokol, bahkan jika mereka memiliki kunci atau kata sandi yang sah.
+
+5. **`MaxAuthTries 3`**
+   - **Apa yang dikontrol:** Jumlah maksimum percobaan autentikasi yang gagal per koneksi SSH sebelum `sshd` memutus soket TCP secara paksa.
+   - **Nilai yang diterima:** Bilangan bulat (bawaan adalah `6`).
+   - **Manfaat keamanan:** Menggagalkan pemindai kamus otomatis dengan memutus serangan brute-force setelah 3 kali salah.
+
+---
+
+#### Variasi Bermakna & Pemecahan Masalah
+
+- **Audit Konfigurasi Efektif:** Jalankan `sudo sshd -T | grep -E '(permitrootlogin|passwordauthentication|pubkeyauthentication)'` untuk melihat nilai sebenarnya yang diterapkan `sshd` setelah memproses seluruh berkas konfigurasi.
+- **Validasi Sintaks:** Selalu uji dengan `sudo sshd -t` sebelum merestart `sshd`.
+
+| Cuplikan Konfigurasi Rusak | Jenis Kegagalan Persis | Gejala Diagnostik / Pesan Galat yang Teramati | Akar Masalah & Perbaikan Tepat |
+| :--- | :--- | :--- | :--- |
+| `PasswordAuthentication no` sebelum menyalin kunci | Terkunci Total dari Jaringan | Muncul pesan `Permission denied (publickey)` saat mencoba login SSH. | Kunci publik belum disalin. Solusi: Masuk via konsol Proxmox (`qm terminal <vmid>`), pasang kunci dengan `ssh-copy-id`, baru aktifkan aturan. |
+| `AllowGroups sudo` tanpa memasukkan `lksadmin` ke grup | Akses Ditolak | `Permission denied` meskipun kunci SSH valid. | Pengguna bukan anggota grup `sudo`. Solusi: Jalankan `usermod -aG sudo lksadmin`. |
+| Menaruh konfigurasi di baris terbawah `/etc/ssh/sshd_config` | Arahan Diabaikan Diam-diam | Perubahan konfigurasi tampak tidak berpengaruh apa pun. | Aturan `sshd_config` menganut **First-Match-Wins**. Solusi: Letakkan berkas drop-in di `/etc/ssh/sshd_config.d/10-*.conf`. |
 
 ### 2. Sumber Paket APT: `/etc/apt/sources.list`
 

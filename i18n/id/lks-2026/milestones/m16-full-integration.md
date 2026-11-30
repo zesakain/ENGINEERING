@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m16-full-integration.md
-  source_hash: 2a4ac85870a8
+  source_hash: 0f25dc81c13b
   status: translated
 ---
 
@@ -553,6 +553,37 @@ Sebelum memuat ulang layanan apa pun selama integrasi:
 - **`/etc/haproxy/haproxy.cfg` (`web-lb.nusantara.id`):** `sudo haproxy -c -f /etc/haproxy/haproxy.cfg` (memvalidasi jalur ACL dan TLS PEM `frontend`/`backend`).
 - **`/etc/bind/named.conf.local` (`int-mail.nusantara.id`):** `sudo named-checkconf -z` (mengurai `named.conf` *dan* memuat setiap file zona yang dideklarasikan).
 - **`/etc/postfix/main.cf` & `/etc/dovecot/conf.d/` (`int-mail.nusantara.id`):** `sudo postconf -n` dan `sudo doveconf -n` (mencetak parameter non-default yang aktif dan menandai kesalahan sintaksis).
+
+##### Bedah Rekayasa Direktif Demi Direktif (Arsitektur Integrasi Penuh)
+
+1. **`set -euo pipefail` (Pengawal Verifikasi Bash)**
+   - **Apa yang dikontrol:** Semantik eksekusi yang ketat untuk skrip uji integrasi.
+   - **Analisis klausa:**
+     - `-e` (`errexit`): Segera membatalkan eksekusi skrip jika ada perintah yang mengembalikan status keluar bukan nol, kecuali jika bagian dari kondisi pengujian eksplisit seperti `if "$@"`.
+     - `-u` (`nounset`): Memperlakukan setiap referensi ke variabel lingkungan yang tidak disetel sebagai kesalahan, menghentikan eksekusi segera untuk mencegah kegagalan beruntun yang tidak terdeteksi.
+     - `-o pipefail`: Memaksa pipeline untuk mengembalikan kode keluar dari *perintah paling kanan yang gagal*. Dalam `dig ... | grep -q ...`, jika `dig` mengalami timeout (kode keluar 9), pipeline mengembalikan 9 dan bukan 0!
+
+2. **`check() { local name="$1"; shift; if "$@" ... }`**
+   - **Apa yang dikontrol:** Rangkaian uji integrasi non-destruktif.
+   - **Mekanisme:** Menangkap label pengujian di `$1`, menggeser array argumen ke kiri (`shift`), dan mengeksekusi sisa vektor argumen `"$@"`.
+   - **Pelestarian spasi:** Mengapit `"$@"` dengan tanda kutip ganda mempertahankan parameter dan flag multi-token, memungkinkan perintah kompleks seperti `curl -fsS -I https://www.nusantara.id` diteruskan tanpa pemisahan kata oleh shell.
+
+3. **`[ "$FAIL" -eq 0 ]`**
+   - **Apa yang dikontrol:** Kontrak keluar penilaian kompetisi dan CI/CD otomatis.
+   - **Makna operasional:** Mengeluarkan kode pengembalian `0` jika semua 25 pemeriksaan integrasi berhasil, dan kode pengembalian `1` jika ada pengujian yang gagal, memungkinkan integrasi ke dalam pipeline evaluasi otomatis.
+
+---
+
+#### Variasi Bermakna & Pemecahan Masalah
+
+- **Pemeriksaan Kegagalan Verbose:** Untuk men-debug pemeriksaan yang gagal tanpa menekan `stderr`, jalankan perintah pengujian secara langsung:
+  `curl -vI https://www.int.nusantara.id`
+
+| Pola Kesalahan Konfigurasi | Jenis Kegagalan | Error / Gejala Diagnostik yang Teramati | Akar Masalah & Perbaikan Tepat |
+| :--- | :--- | :--- | :--- |
+| `grep -q` diletakkan langsung di bawah `set -e` | Pembatalan Skrip Prematur | Skrip keluar tiba-tiba dengan kode 1 sebelum melaporkan ringkasan. | `grep -q` mengembalikan 1 jika tidak cocok, memicu `errexit`. Perbaikan: Selalu enkapsulasi `grep -q` di dalam kondisi `if`. |
+| Tanda kutip hilang di sekitar `"$@"` pada wrapper | Pemisahan Argumen | `curl: (3) URL using bad/illegal format or missing URL` | `$@` tanpa tanda kutip memecah URL atau string header yang berisi spasi. Perbaikan: Selalu gunakan `"$@"`. |
+| Menguji status dengan `systemctl status` | Positif Palsu | Skrip melaporkan PASS bahkan ketika layanan berada dalam loop restart yang gagal. | Pemformatan output `systemctl status` diurai secara tidak tepat. Perbaikan: Gunakan `systemctl is-active --quiet <service>` atau kueri soket jaringan sebenarnya dengan `ss -tlnp`. |
 
 ---
 

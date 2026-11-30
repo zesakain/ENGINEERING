@@ -256,6 +256,67 @@ backend bk_web
    - `/etc/haproxy/certs/web.pem` must be `0640 root:haproxy` (never `0644`).
    - `ssl-min-ver TLSv1.2 no-tls-tickets` disables legacy SSLv3/TLS 1.0/1.1 and static session-ticket keys.
 
+##### Directive-by-Directive Engineering Breakdown (`haproxy.cfg`)
+
+1. **`stats socket /run/haproxy/admin.sock mode 660 level admin expose-fd listeners`**
+   - **What it controls:** Creates a local UNIX domain socket for the HAProxy Runtime API.
+   - **Parameter breakdown:**
+     - `mode 660`: Sets socket permissions so the `haproxy` group can interact with it without root.
+     - `level admin`: Grants administrative control (enabling/disabling backend servers, clearing tables).
+     - `expose-fd listeners`: Enables seamless zero-downtime reloads (`systemctl reload haproxy`) by passing open listening file descriptors from the old worker to the new process without dropping TCP SYN packets.
+
+2. **`mode http` (vs `mode tcp`)**
+   - **What it controls:** Determines whether HAProxy operates as a Layer 4 TCP stream proxy or a Layer 7 HTTP reverse proxy.
+   - **Operational meaning:** In `mode http`, HAProxy buffers and parses HTTP request lines and headers. This enables Layer 7 URL routing, header manipulation (`X-Forwarded-For`), HTTP health checks, and TLS termination.
+   - **Failure effect:** If set to `mode tcp`, directives like `http-request`, `http-response`, and `httpchk` trigger fatal syntax errors during validation.
+
+3. **`timeout connect 5s`, `timeout client 50s`, `timeout server 50s`**
+   - **What it controls:** Connection lifecycle timeouts.
+   - **Operational meaning:**
+     - `timeout connect 5s`: Maximum duration allowed to establish a TCP 3-way handshake with backend nodes (`web-01`, `web-02`).
+     - `timeout client 50s`: Inactivity timeout while waiting for client data.
+     - `timeout server 50s`: Inactivity timeout while waiting for backend response bytes.
+   - **Failure effect:** Omitting timeouts produces a fatal validation error in modern HAProxy: `parsing [/etc/haproxy/haproxy.cfg:...]: 'timeout connect' missing in defaults/proxy`.
+
+4. **`http-request redirect scheme https code 301 unless { ssl_fc }`**
+   - **What it controls:** Automatic HTTPS upgrade rule on frontend port 80.
+   - **Mechanism:** Inspects the fetch sample `ssl_fc` (front connection SSL). If false, HAProxy immediately returns an HTTP `301 Moved Permanently` response redirecting the client to the `https://` URI scheme.
+
+5. **`bind *:443 ssl crt /etc/haproxy/certs/web.pem`**
+   - **What it controls:** TLS listening socket on port 443 across all IPv4 interfaces.
+   - **PEM bundle requirement:** HAProxy requires the server certificate, intermediate chain, and private key to be concatenated into a single `.pem` file (`cat server.crt intermediate.crt server.key > web.pem`).
+   - **Permission trap:** File permissions must allow the unprivileged `haproxy` user to read the bundle (`0640 root:haproxy`).
+
+6. **`balance roundrobin`**
+   - **What it controls:** The load balancing distribution algorithm across backend servers.
+   - **Operational mechanism:** Distributes incoming HTTP requests sequentially across available UP servers in proportion to their `weight` (default `1`). State is dynamic and supports real-time weight adjustments without process restarts.
+
+7. **`option httpchk GET /healthz HTTP/1.1\r\nHost:\ web-lb.nusantara.id`**
+   - **What it controls:** Active Layer 7 health monitoring.
+   - **Operational constraint:** Sends an explicit HTTP/1.1 request line and `Host:` header terminated by CRLF (`\r\n`). Notice the escaped literal space (`\ `) between `Host:` and the hostname—without it, the HAProxy line parser splits the argument and fails.
+
+8. **`server web-01 10.0.2.11:8080 check inter 3s fall 3 rise 2`**
+   - **What it controls:** Backend server pool member registration and health probing parameters.
+   - **Parameter breakdown:**
+     - `check`: Enables active health checking using `option httpchk`.
+     - `inter 3s`: Sends health probe every 3 seconds.
+     - `fall 3`: Marks the server DOWN only after 3 consecutive probe failures (9 seconds), avoiding premature failover during transient blips.
+     - `rise 2`: Requires 2 consecutive successful probes before returning a recovered server to the active rotation.
+
+---
+
+#### Meaningful Variations & Troubleshooting
+
+- **Session Stickiness:** To pin a client session to the same backend server, add `cookie SERVERID insert indirect nocache` in the backend and `cookie web-01` on each server line.
+- **Failover / Backup Server:** Appending `backup` to `server web-02 ... backup` designates it as a standby server that receives traffic only if `web-01` goes DOWN.
+
+| Misconfiguration Pattern | Failure Type | Observable Error / Diagnostic Symptom | Root Cause & Exact Fix |
+| :--- | :--- | :--- | :--- |
+| Semicolon at end of line (`bind *:80;`) | Syntax Error | `[ALERT] ...: error detected while parsing : unknown keyword 'bind *:80;'` | Nginx semicolon syntax habit. Fix: Remove all trailing `;` in HAProxy config. |
+| Missing private key in `.pem` bundle | TLS Load Failure | `cannot load certificate ... unable to load SSL private key` | Only certificate was copied to `web.pem`. Fix: Append private key: `cat server.key >> /etc/haproxy/certs/web.pem`. |
+| Unescaped space in `option httpchk` | Probe Failure (400) | Backend marked DOWN (`Layer7 wrong status: 400`); error log shows invalid HTTP request. | Line parser split `Host:` argument. Fix: Use escaped space: `Host:\ web-lb.nusantara.id`. |
+| `frontend` placed above `defaults` | Missing Defaults | Warning: `no timeout set in frontend/backend; connections will never expire` | Top-to-bottom parser hierarchy. Fix: Move `defaults` block above all `frontend` and `backend` blocks. |
+
 ---
 
 ## I. Guided Implementation

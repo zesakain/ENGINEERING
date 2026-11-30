@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m15-client-integration.md
-  source_hash: 17f7aabab214
+  source_hash: 5d06db6b8958
   status: translated
 ---
 
@@ -612,6 +612,53 @@ Skill39!\n
 
 #### Anatomi Tingkat Semantik
 - **Izin:** `0600` (`-rw-------`), dimiliki oleh `root:root`, di dalam `/etc/openvpn/auth` (`0750`). OpenVPN memperingatkan atau menolak file autentikasi yang dapat dibaca dunia.
+
+##### Bedah Rekayasa Direktif Demi Direktif (`client.ovpn` & `/etc/sudoers.d/boaz`)
+
+1. **`boaz ALL=(ALL) NOPASSWD: ALL` (dalam `/etc/sudoers.d/boaz`)**
+   - **Apa yang dikontrol:** Delegasi hak istimewa administratif untuk akun pengguna klien.
+   - **Rincian tata bahasa:**
+     - `boaz`: Akun pengguna Linux lokal yang diberikan otoritas sudo.
+     - `ALL`: Nama host yang diizinkan di mana aturan ini berlaku (semua host).
+     - `(ALL)`: Identitas pengguna target yang dapat ditiru oleh `boaz`.
+     - `NOPASSWD:`: Menonaktifkan verifikasi kata sandi sudo interaktif untuk aturan ini.
+     - `ALL`: Daftar perintah yang diizinkan (akses tak terbatas ke semua file eksekusi biner).
+   - **Aturan Parser Ketat:** File harus diakhiri dengan baris baru Unix LF tunggal (`\n`), tidak boleh mengandung tanda titik (`.`) pada nama filenya (`boaz`, jangan pernah `boaz.conf`), dan harus memiliki mode file `0440` yang dimiliki oleh `root:root`.
+
+2. **`client` & `dev tun` & `proto udp` (dalam `client.ovpn`)**
+   - **Apa yang dikontrol:** Peran tunnel, driver antarmuka, dan protokol transport.
+   - **Makro `client`:** Memperluas ke `tls-client` dan `pull`, menandakan bahwa node ini beroperasi sebagai klien dan akan meminta opsi perutean dan DNS yang didorong dari gateway.
+   - **`proto udp`:** UDP menghilangkan spiral kematian transmisi ulang TCP bertingkat (TCP-over-TCP meltdown) ketika membuat tunnel aplikasi TCP melalui VPN.
+
+3. **`remote 200.200.200.254 1194`**
+   - **Apa yang dikontrol:** Alamat IP target dan port dari gateway VPN Nusantara (`fw.nusantara.id`).
+   - **Persyaratan perutean:** Klien harus mencapai `200.200.200.254` melalui antarmuka fisik WAN (`vmbr2`), BUKAN melalui tunnel itu sendiri.
+
+4. **`ca /usr/local/share/ca-certificates/nusantara-ca.crt` & `remote-cert-tls server`**
+   - **Apa yang dikontrol:** Autentikasi kriptografis gateway.
+   - **Pertahanan MITM:** `remote-cert-tls server` secara ketat memberlakukan penggunaan kunci lanjutan TLS Web Server Authentication RFC 3280 (`serverAuth`) pada sertifikat jarak jauh. Jika klien lain mencoba melakukan serangan man-in-the-middle menggunakan sertifikat klien valid mereka, jabat tangan akan langsung ditolak!
+
+5. **`auth-user-pass /etc/openvpn/auth/user.txt` & `auth-nocache`**
+   - **Apa yang dikontrol:** Kredensial otomatis untuk autentikasi direktori PAM/LDAP.
+   - **Mekanisme keamanan:** OpenVPN membaca nama pengguna dan kata sandi saat startup. `auth-nocache` segera menghapus kata sandi teks biasa dari memori setelah autentikasi selesai.
+
+6. **`script-security 2` & `up /etc/openvpn/update-resolv-conf`**
+   - **Apa yang dikontrol:** Injeksi server nama DNS internal otomatis.
+   - **Mekanika operasional:** Ketika tunnel berstatus UP, OpenVPN menjalankan skrip untuk mengurai `dhcp-option DNS 10.0.1.10` dan `dhcp-option DOMAIN nusantara.id` yang didorong, menambahkannya ke awal `/etc/resolv.conf`. Ketika tunnel berstatus DOWN, skrip memulihkan server nama semula.
+
+---
+
+#### Variasi Bermakna & Pemecahan Masalah
+
+- **Menguji Autentikasi Interaktif:** Jika `user.txt` gagal, jalankan OpenVPN hanya dengan `auth-user-pass` untuk meminta input secara interaktif pada stdin.
+- **Memvalidasi Sintaksis Sudoers:** Selalu uji dengan `visudo -c -f /etc/sudoers.d/boaz`.
+
+| Pola Kesalahan Konfigurasi | Jenis Kegagalan | Error / Gejala Diagnostik yang Teramati | Akar Masalah & Perbaikan Tepat |
+| :--- | :--- | :--- | :--- |
+| File Sudoers mengandung titik (`boaz.conf`) | Aturan Diabaikan | `boaz is not in the sudoers file. This incident will be reported.` | Sudo mengabaikan nama file yang mengandung titik di `/etc/sudoers.d/`. Perbaikan: Ganti nama menjadi `/etc/sudoers.d/boaz`. |
+| Izin file sudoers dapat ditulis (`0644`) | Penguncian Sudo | `sudo: /etc/sudoers.d/boaz is world writable; no valid sudoers sources found` | Izin yang tidak aman menyebabkan sudo gagal menutup (fail closed). Perbaikan: `chmod 0440 /etc/sudoers.d/boaz`. |
+| Windows CRLF dalam `user.txt` | Kegagalan Autentikasi | `AUTH_FAILED` di log klien meskipun kata sandi yang diketik benar. | Karakter tersembunyi `\r` (carriage return) diurai sebagai bagian dari nama pengguna/kata sandi. Perbaikan: `dos2unix /etc/openvpn/auth/user.txt`. |
+| Sertifikat gateway kehilangan `serverAuth` | Kegagalan Verifikasi TLS | `Certificate does not have key usage extension required for serverAuth` | Sertifikat leaf dibuat tanpa profil server. Perbaikan: Terbitkan ulang sertifikat gateway dengan `extendedKeyUsage = serverAuth`. |
 
 ---
 

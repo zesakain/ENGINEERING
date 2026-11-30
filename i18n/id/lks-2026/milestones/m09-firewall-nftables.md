@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m09-firewall-nftables.md
-  source_hash: 014f6ca65c49
+  source_hash: e8eb89c38f52
   status: translated
 ---
 
@@ -393,6 +393,59 @@ table ip nat {
    - **Rantai `policy`**: Hanya diterapkan jika paket mencapai akhir rantai tanpa mencapai keputusan terminal.
 3. **Validasi & Muat Ulang**: Validasi dengan `sudo nft -c -f /etc/nftables.conf`; terapkan secara atomik dengan `sudo nft -f /etc/nftables.conf` (sesi `conntrack` yang ada tetap hidup).
 4. **Keamanan**: `policy drop` pada `input` dan `forward`; `ct state invalid drop` sebelum `established,related`; `iifname` untuk `tun0` dinamis; pelestarian MGMT `9000` secara eksplisit.
+
+##### Bedah Rekayasa Direktif Demi Direktif (`/etc/nftables.conf`)
+
+1. **`flush ruleset`**
+   - **Apa yang dikontrol:** Menghapus seluruh tabel, rantai, dan aturan yang ada di semua famili alamat di memori kernel.
+   - **Transaksi Netlink Atomik:** Pada `nftables`, seluruh skrip divalidasi di ruang pengguna dan dikirimkan ke kernel sebagai satu batch atomik tunggal. Jika ada kesalahan sintaksis pada baris 40, seluruh transaksi ditolak, membiarkan aturan firewall sebelumnya tetap berjalan tanpa memutuskan sesi yang aktif.
+
+2. **`table inet filter` vs `table ip nat`**
+   - **Peran famili alamat:**
+     - `inet`: Famili dual-stack yang memeriksa paket IPv4 dan IPv6 secara bersamaan dalam rantai filter terpadu.
+     - `ip`: Famili alamat khusus IPv4, didedikasikan untuk transformasi NAT (`prerouting` DNAT, `postrouting` masquerade).
+   - **Arsitektur wadah:** Tabel di `nf_tables` tidak memiliki logika pemfilteran bawaan; tabel bertindak murni sebagai ruang nama (namespace) yang mengorganisasi rantai dan set.
+
+3. **`type filter hook input priority filter; policy drop;`**
+   - **Parameter:**
+     - `type filter`: Rantai pemfilteran paket standar yang didukung oleh inti Netfilter.
+     - `hook input`: Menangkap paket setelah evaluasi perutean yang ditujukan untuk mesin lokal (`fw.nusantara.id`).
+     - `priority filter` (`0`): Dievaluasi pada prioritas filter standar, setelah keputusan DNAT selesai.
+     - `policy drop`: Kebijakan default fail-closed. Setiap paket yang tidak cocok dengan aturan `accept` eksplisit akan dibuang oleh kernel.
+
+4. **`ct state established,related accept` & `ct state invalid drop`**
+   - **Apa yang dikontrol:** Pelacakan status koneksi (`nf_conntrack`).
+   - **Mekanisme operasional:** Begitu handshake TCP terbentuk atau paket pesan ICMP cocok dengan aliran yang ada, paket-paket berikutnya dicocokkan dalam waktu $O(1)$ dan langsung diterima tanpa perlu memeriksa aturan-aturan di bawahnya. `invalid drop` membuang paket cacat dan segmen TCP di luar jendela sebelum menghabiskan sumber daya firewall.
+
+5. **`tcp flags syn tcp option maxseg size set rt mtu`**
+   - **Apa yang dikontrol:** TCP Maximum Segment Size (MSS) Clamping.
+   - **Mekanisme kernel:** Menjepit nilai opsi MSS pada paket TCP SYN yang melintasi router agar sesuai dengan Path MTU dikurangi overhead header IP dan TCP.
+   - **Perangkap MTU VPN:** OpenVPN mengenkapsulasi paket IP di dalam UDP dan menambahkan header kripto, mengurangi MTU yang dapat digunakan menjadi sekitar 1400 byte. Tanpa MSS clamping, klien mencoba mengirim paket 1500 byte; router perantara membuangnya, menciptakan "lubang hitam MTU" di mana SSH berfungsi tetapi halaman web HTTPS yang besar hang tanpa batas waktu!
+
+6. **`iifname $IF_WAN tcp dport { 80, 443 } dnat to 10.0.2.10`**
+   - **Apa yang dikontrol:** Destination Network Address Translation (Port Forwarding).
+   - **Kait Eksekusi:** Berjalan di `hook prerouting` dengan `priority dstnat` (`-100`), yang dieksekusi **sebelum** keputusan perutean kernel.
+   - **Penulisan ulang header:** Mengubah alamat IP tujuan dari IP WAN publik (`200.200.200.254`) menjadi IP load balancer DMZ internal (`10.0.2.10`).
+   - **Saling Ketergantungan Routing & Filter:** Karena DNAT mengubah IP tujuan sebelum perutean, `chain forward` berikutnya melihat `ip daddr 10.0.2.10`, BUKAN alamat IP WAN eksternal!
+
+7. **`iifname { $IF_INT, $IF_DMZ } oifname $IF_WAN masquerade`**
+   - **Apa yang dikontrol:** Source NAT (SNAT) untuk akses keluar ke Internet.
+   - **Kait Eksekusi:** Berjalan di `hook postrouting` dengan `priority srcnat` (`100`), dieksekusi **setelah** keputusan perutean.
+   - **Penulisan ulang sumber dinamis:** Secara otomatis menulis ulang IP sumber dari paket yang keluar melalui `IF_WAN` agar cocok dengan IP yang sedang aktif pada antarmuka `eth0`.
+
+---
+
+#### Variasi Bermakna & Pemecahan Masalah
+
+- **`iif` (Indeks) vs `iifname` (String):** Gunakan `iif` untuk antarmuka statis yang sudah ada saat boot. Selalu gunakan `iifname` untuk antarmuka virtual dinamis seperti `tun0` karena `iif tun0` menyebabkan `nft -f` gagal jika OpenVPN belum membuat antarmuka tunnel tersebut.
+- **Mengaudit Paket yang Dibuang:** Tambahkan `log prefix "NFT_DROP: " limit rate 3/minute` sebelum pernyataan `drop` untuk memeriksa aliran yang diblokir melalui `dmesg`.
+
+| Pola Kesalahan Konfigurasi | Jenis Kegagalan | Error / Gejala Diagnostik yang Teramati | Akar Masalah & Perbaikan Tepat |
+| :--- | :--- | :--- | :--- |
+| DNAT dikonfigurasi tetapi forward chain memfilter IP WAN | Lubang Hitam Forwarding | `curl https://200.200.200.254` hang; `conntrack` menunjukkan SYN terkirim tetapi 0 balasan. | Aturan `forward` mencocokkan IP WAN alih-alih IP DMZ. Perbaikan: Izinkan `oifname $IF_DMZ ip daddr 10.0.2.10 tcp dport { 80, 443 } accept`. |
+| Aturan TCP MSS clamping tidak ada | Lubang Hitam MTU | Ping dan DNS berfungsi melalui OpenVPN, tetapi halaman web HTTPS hang pada tahap TLS Client Hello. | Path MTU terlampaui oleh enkapsulasi VPN. Perbaikan: Tambahkan `tcp flags syn tcp option maxseg size set rt mtu` di `chain forward`. |
+| Pencocokan antarmuka dengan `iif "tun0"` | Kegagalan Boot | `nftables.service: Main process exited, code=exited, status=1/FAILURE` | Antarmuka `tun0` belum ada saat firewall dimulai. Perbaikan: Ubah `iif "tun0"` menjadi `iifname "tun0"`. |
+| Kehilangan `flush ruleset` di baris pertama | Akumulasi Aturan | Aturan lama tetap ada setelah reload; aturan NAT yang berkonflik menghasilkan routing anomali. | Aturan ditambahkan ke rantai yang ada alih-alih menggantikannya. Perbaikan: Selalu tempatkan `flush ruleset` sebagai baris pertama `/etc/nftables.conf`. |
 
 ---
 

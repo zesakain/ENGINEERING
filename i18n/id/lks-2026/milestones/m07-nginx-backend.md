@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m07-nginx-backend.md
-  source_hash: 89a851c87670
+  source_hash: 940286e91bab
   status: translated
 ---
 
@@ -293,9 +293,61 @@ server {                                    # '{' opens a block context
 3. **Validasi & Muat Ulang/Mulai Ulang**:
    - Validasi dengan `sudo nginx -t` (atau `sudo nginx -T`).
    - Muat ulang dengan baik dengan `sudo systemctl reload nginx` (`SIGHUP`). Jika konfigurasi tidak valid, `reload` gagal dengan aman dan pekerja yang ada **terus menyajikan konfigurasi lama**.
-4.**Keamanan**:
+4. **Keamanan**:
    - Pekerja dijalankan sebagai `www-data` yang tidak memiliki hak istimewa (`user www-data;` di `nginx.conf`).
    - Menghapus `/etc/nginx/sites-enabled/default` memastikan port `80` tidak dibiarkan terbuka secara tidak sengaja pada node backend.
+
+##### Bedah Rekayasa Direktif Demi Direktif (`nusantara-backend.conf`)
+
+1. **`listen 8080 default_server;` / `listen [::]:8080 default_server;`**
+   - **Apa yang dikontrol:** Mengikat socket worker Nginx ke TCP port 8080 pada semua antarmuka IPv4 (`0.0.0.0`) dan IPv6 (`::`).
+   - **Makna operasional:** `default_server` menetapkan blok server ini sebagai virtual host penampung (catch-all) untuk setiap permintaan HTTP yang tiba pada port 8080 yang header `Host`-nya tidak cocok dengan `server_name` lain yang dikonfigurasi.
+   - **Konteks arsitektur:** Di LKS 2026, node backend (`web-01`, `web-02`) mendengarkan pada `8080` sehingga port `80` tetap tidak digunakan, mencegah bypass HTTP eksternal langsung dan menegakkan routing reverse-proxy melalui `web-lb`.
+   - **Efek kegagalan:** Jika proses lain (atau default site Nginx) sedang mendengarkan port 8080, `nginx -t` lolos tetapi `systemctl start nginx` gagal dengan error `[emerg] bind() to 0.0.0.0:8080 failed (98: Address already in use)`.
+
+2. **`server_name web-01.nusantara.id _;`**
+   - **Apa yang dikontrol:** Menentukan aturan pencocokan virtual host terhadap header permintaan HTTP `Host:` klien.
+   - **Urutan evaluasi pencocokan:** Kecocokan string tepat (`web-01.nusantara.id`) $\to$ Wildcard awalan (`*.nusantara.id`) $\to$ Wildcard akhiran $\to$ Regular expression $\to$ `default_server`.
+   - **Token dummy `_`:** Garis bawah adalah nama domain yang tidak valid menurut RFC 1034, digunakan sebagai placeholder yang disengaja untuk menjamin blok ini menangkap header Host arbitrer tanpa bertentangan dengan domain yang sah.
+
+3. **`root /var/www/nusantara/html;`**
+   - **Apa yang dikontrol:** Direktori basis absolut pada sistem file lokal tempat aset statis berada.
+   - **Resolusi jalur:** Nginx menghitung file target dengan langsung menambahkan `$uri` yang dinormalisasi ke `root` (misalnya, permintaan `GET /index.html` diselesaikan menjadi `/var/www/nusantara/html/index.html`).
+   - **Aturan sintaksis:** Garis miring penutup tidak boleh disertakan pada `root`.
+
+4. **`index index.html;`**
+   - **Apa yang dikontrol:** Menentukan daftar file yang diperiksa oleh Nginx ketika URI permintaan berakhiran garis miring (`/`).
+   - **Mekanisme internal:** Jika `/var/www/nusantara/html/index.html` ada, Nginx melakukan pengalihan internal ke `/index.html`. Jika dihilangkan dan daftar direktori (`autoindex`) nonaktif, permintaan ke `/` memicu HTTP `403 Forbidden`.
+
+5. **`access_log` & `error_log`**
+   - **Apa yang dikontrol:** Jalur tujuan dan tingkat keparahan pencatatan untuk log akses HTTP dan log diagnostik daemon.
+   - **Signifikansi operasional:** Mengisolasi log backend ke `/var/log/nginx/nusantara-access.log` memastikan permintaan pemeriksaan kesehatan berfrekuensi tinggi dan log lalu lintas tidak mencemari journal sistem global. Mengatur `error_log` ke `warn` menangkap anomali routing tanpa overhead disk yang berlebihan.
+
+6. **`location / { try_files $uri $uri/ =404; }`**
+   - **Apa yang dikontrol:** Perutean lokasi awalan dan perilaku fallback sistem file untuk semua URI umum.
+   - **Alur eksekusi:**
+     1. `$uri`: Memeriksa apakah ada file bernama `$uri` relatif terhadap `root`.
+     2. `$uri/`: Memeriksa apakah ada direktori bernama `$uri/` (dan memicu resolusi `index`).
+     3. `=404`: Jika keduanya tidak ada, segera hentikan pemrosesan permintaan dengan HTTP `404 Not Found`.
+
+7. **`location = /healthz { ... return 200 "OK\n"; }`**
+   - **Apa yang dikontrol:** Titik akhir khusus untuk pemantauan kesehatan Layer 7 HAProxy.
+   - **Optimasi performa:** Operator kecocokan tepat `=` menghentikan evaluasi pencarian seketika dengan kompleksitas $O(1)$. `access_log off;` mencegah pemeriksaan kesehatan dengan interval 2 detik memenuhi partisi disk.
+   - **Generasi dalam memori:** `return 200 "OK\n";` merespons langsung dari memori worker Nginx tanpa operasi I/O sistem file apa pun.
+
+---
+
+#### Variasi Bermakna & Pemecahan Masalah
+
+- **Mengikat secara ketat ke antarmuka DMZ:** Untuk mencegah listening pada MGMT `172.20.0.0/24`, konfigurasikan `listen 10.0.2.11:8080;` alih-alih `listen 8080;`.
+- **Halaman error kustom:** Menambahkan `error_page 404 /404.html;` memungkinkan rendering pesan kesalahan yang rapi dan terstandardisasi.
+
+| Pola Kesalahan Konfigurasi | Jenis Kegagalan | Error / Gejala Diagnostik yang Teramati | Akar Masalah & Perbaikan Tepat |
+| :--- | :--- | :--- | :--- |
+| Default site aktif pada port 80 | Konflik Port / Bypass | `curl http://10.0.2.11/` mengembalikan halaman selamat datang Debian. | `/etc/nginx/sites-enabled/default` masih tertaut symlink. Perbaikan: `rm /etc/nginx/sites-enabled/default && nginx -t && systemctl reload nginx`. |
+| Kehilangan tanda `;` pada direktif | Error Sintaksis | `nginx: [emerg] unexpected "}" in /etc/nginx/sites-available/...:18` | Titik koma dihilangkan pada baris sebelumnya. Perbaikan: Tambahkan `;` di setiap akhir direktif sederhana. |
+| Heredoc tanpa kutip memperluas `$uri` | Penghapusan Variabel | `try_files   =404;` dalam conf yang dihasilkan; setiap permintaan menghasilkan 404. | `cat <<EOF` memperluas `$uri` menjadi string kosong. Perbaikan: Gunakan `cat <<'EOF'` untuk menonaktifkan ekspansi shell. |
+| Izin document root yang salah | Akses Ditolak (403) | HTTP `403 Forbidden`, log error: `open() ... failed (13: Permission denied)` | `www-data` tidak dapat melintasi direktori. Perbaikan: `chmod 755 /var/www/nusantara/html` dan `chown -R www-data:www-data /var/www/nusantara`. |
 
 ---
 

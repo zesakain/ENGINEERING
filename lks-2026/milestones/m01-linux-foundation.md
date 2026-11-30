@@ -346,6 +346,48 @@ MaxAuthTries 3
 - **Runtime Effect**: `systemctl reload ssh.service` sends `SIGHUP` to the master listener PID so new connections use the hardened rules while existing admin SSH sessions stay alive.
 - **Security**: Disabling `PermitRootLogin` and `PasswordAuthentication` eliminates password brute-forcing and forces an accountable `lksadmin` -> `sudo` audit trail.
 
+##### Directive-by-Directive Engineering Breakdown (`10-lks-hardening.conf`)
+
+1. **`PermitRootLogin no`**
+   - **What it controls:** Prevents users from logging directly into the `root` administrative account over SSH.
+   - **Accepted values:** `yes`, `prohibit-password` (or `without-password`), `forced-commands-only`, `no`.
+   - **Why `no` is mandatory in competition:** Direct root logins destroy accountability—you cannot tell which engineer executed a command because the username is always `root`. Disabling root login forces engineers to log in with personal or dedicated admin accounts (e.g. `lksadmin`), generating an audit log in `/var/log/auth.log` before elevating privileges via `sudo`.
+
+2. **`PasswordAuthentication no`**
+   - **What it controls:** Disables cleartext password verification over the SSH channel.
+   - **Accepted values:** `yes` or `no`.
+   - **Default behavior:** `yes` on vanilla Debian installations.
+   - **CRITICAL LOCKOUT WARNING:** Never set `PasswordAuthentication no` before verifying that your public key (`~/.ssh/authorized_keys`) is installed and functional! If you reload `sshd` with password authentication disabled and no SSH key in place, you will be permanently locked out over the network and forced to recover via the physical hypervisor console.
+
+3. **`PubkeyAuthentication yes`**
+   - **What it controls:** Enables asymmetric cryptographic key authentication (RSA, ECDSA, Ed25519).
+   - **Accepted values:** `yes` or `no`.
+   - **Default behavior:** `yes`.
+   - **Security mechanism:** The client signs a session challenge using their private key; the server validates the signature against the public key in `~/.ssh/authorized_keys`. The private key never travels across the wire.
+
+4. **`AllowGroups adm sudo`**
+   - **What it controls:** Enforces a positive whitelist of UNIX groups permitted to initiate SSH sessions.
+   - **Accepted values:** Space-separated list of group names or group patterns (`*`).
+   - **Operational effect:** Any user whose primary or supplementary group list does not include `adm` or `sudo` is rejected immediately at the protocol handshake, even if they possess a valid cryptographic key or password.
+
+5. **`MaxAuthTries 3`**
+   - **What it controls:** Maximum number of failed authentication attempts allowed per SSH connection before `sshd` forcefully severs the TCP socket.
+   - **Accepted values:** An integer (default is `6`).
+   - **Security benefit:** Thwarts automated SSH dictionary scanners by disconnecting brute-force attacks after 3 attempts.
+
+---
+
+#### Meaningful Variations & Troubleshooting
+
+- **Effective Configuration Audit:** Run `sudo sshd -T | grep -E '(permitrootlogin|passwordauthentication|pubkeyauthentication)'` to see what values `sshd` actually applies after processing all include files.
+- **Syntax Validation:** Always test with `sudo sshd -t` before restarting `sshd`.
+
+| Bad Configuration Snippet | Exact Type of Failure | Observable Error / Diagnostic Symptom | Root Cause & Exact Fix |
+| :--- | :--- | :--- | :--- |
+| `PasswordAuthentication no` before copying key | Total Administrative Lockout | `Permission denied (publickey)` upon SSH attempt. | Public key not deployed. Fix: Access via Proxmox console (`qm terminal <vmid>`), deploy key with `ssh-copy-id`, then re-enable. |
+| `AllowGroups sudo` without adding `lksadmin` to group | Access Denied | `Permission denied` even with valid SSH key. | User is not a member of group `sudo`. Fix: Run `usermod -aG sudo lksadmin`. |
+| Placing config at the bottom of `/etc/ssh/sshd_config` | Directive Silently Ignored | Config changes appear not to take effect. | `sshd_config` is **First-Match-Wins**. Fix: Place drop-in files in `/etc/ssh/sshd_config.d/10-*.conf`. |
+
 ### 2. APT Package Sources: `/etc/apt/sources.list`
 
 #### Character-Level Anatomy

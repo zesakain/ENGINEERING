@@ -351,6 +351,82 @@ options {
 };
 ```
 
+##### Directive-by-Directive Engineering Breakdown (`named.conf.options`)
+
+Let us dissect every single directive inside this file so you understand exactly what the kernel and daemon do when parsing them:
+
+1. **`acl "internal-nets" { 127.0.0.0/8; 10.0.1.0/24; 10.0.2.0/24; };`**
+   - **What it controls:** Creates a named Access Control List (an in-memory IP address match list).
+   - **Accepted values:** An IP address, CIDR subnet prefix, another ACL name, or negated entries (`!10.0.1.5;`).
+   - **Why these values:** `127.0.0.0/8` covers local loopback processes on `int-mail`. `10.0.1.0/24` is `NET-INT` (core services). `10.0.2.0/24` is `NET-DMZ` (web backends and load balancer).
+   - **Mandatory or optional:** Optional, but defining an ACL eliminates copy-pasting subnets across multiple security directives.
+   - **Scope:** Global (declared outside `options { ... }`).
+   - **What happens if omitted or wrong:** If you omit this, you must hardcode subnets directly inside `allow-query` and `allow-recursion`. If you mistype `10.0.1.0/24` as `10.0.1.0` (missing prefix `/24`), BIND treats it as a single host IP `10.0.1.0/32`, silently blocking all internal servers from resolving DNS!
+
+2. **`directory "/var/cache/bind";`**
+   - **What it controls:** The working directory of the `named` process. Relative file paths in zone statements resolve relative to this path.
+   - **Accepted values:** An absolute filesystem path string enclosed in double quotes.
+   - **Default behavior:** Distribution-dependent. Debian defaults to `/var/cache/bind` (conforming to Debian FHS where variable cache data belongs); RHEL defaults to `/var/named`.
+   - **Mandatory or optional:** Mandatory in standard `named.conf`.
+   - **Failure effect:** If the directory does not exist or user `bind` has no write permissions, `named` crashes on startup with `isc_dir_chdir failed`.
+
+3. **`listen-on port 53 { 127.0.0.1; 10.0.1.10; };`**
+   - **What it controls:** Tells `named` which specific IPv4 network interfaces and UDP/TCP port to issue the `bind()` system call on.
+   - **Accepted values:** An optional `port <number>` (default `53`), followed by a brace-enclosed list of IPv4 addresses or `{ any; }`.
+   - **Default behavior:** `{ any; }` on port 53 across all active interfaces.
+   - **Engineering significance:** In our 6-VM topology, `int-mail` has an interface on MGMT (`172.20.0.11`) and INT (`10.0.1.10`). Binding explicitly to `127.0.0.1` and `10.0.1.10` enforces least privilege: management interfaces or unneeded sockets never listen for DNS queries.
+   - **Failure effect:** If set to an IP not assigned to any local interface, BIND logs `could not listen on 10.0.1.10#53: address not available` and skips that address. If port 53 is already taken by `systemd-resolved` or `dnsmasq`, `named` fails with `address already in use`.
+
+4. **`listen-on-v6 { none; };`**
+   - **What it controls:** IPv6 listening sockets.
+   - **Accepted values:** `{ any; }`, `{ none; }`, or a list of IPv6 addresses.
+   - **Default behavior:** `{ any; }` in upstream BIND.
+   - **Why set to `none;`:** In an IPv4-only lab or competition environment, disabling IPv6 prevents `named` from spawning unnecessary IPv6 listening sockets and logging noisy `socket(PF_INET6) failed: Address family not supported` warnings.
+
+5. **`allow-query { internal-nets; };`**
+   - **What it controls:** Who is permitted to send normal DNS queries to this server.
+   - **Accepted values:** An address match list or ACL name.
+   - **Default behavior:** `{ localhost; localnets; }` in modern BIND 9.
+   - **Relationship with zone declarations:** This is the *global* default. If an authoritative zone (like `nusantara.id`) specifies `allow-query { any; };`, the zone-level directive overrides this global restriction for that specific zone.
+   - **Failure effect:** If a client at `10.0.2.11` queries the server and is not matched here (and the zone has no override), `named` returns a `REFUSED` rcode header (`status: REFUSED`), dropping the query.
+
+6. **`recursion yes;`**
+   - **What it controls:** Enables or disables BIND's recursive resolution engine.
+   - **Accepted values:** `yes` or `no`.
+   - **Default behavior:** `yes`.
+   - **Mechanism:** When set to `yes`, if a client asks for `google.com` (a domain this server is not authoritative for), `named` will consult its forwarders or root hints, follow delegations iteratively, cache the answer, and return it. When set to `no`, `named` behaves purely as an authoritative nameserver; it immediately answers with an empty response or `REFUSED` for any domain outside its local zone files.
+
+7. **`allow-recursion { internal-nets; };`**
+   - **What it controls:** Restricts *which* clients are allowed to trigger the recursive engine.
+   - **Accepted values:** An address match list or ACL name.
+   - **CRITICAL SECURITY RELATIONSHIP (`recursion` vs. `allow-recursion`):**
+     - Having `recursion yes;` without restricting `allow-recursion` creates an **Open Resolver**. If port 53 is accessible from the public internet, attackers send 60-byte UDP packets with spoofed source IPs and abuse your server to reflect 4,000-byte DNS responses toward a DDoS victim (DNS Amplification Attack).
+     - By coupling `recursion yes;` with `allow-recursion { internal-nets; };`, only authorized internal nodes (`NET-INT`, `NET-DMZ`) can resolve external domains. External clients hitting the server can only query the authoritative zones exposed to them.
+
+8. **`allow-transfer { none; };`**
+   - **What it controls:** Governs who can issue DNS zone transfers (`AXFR` / `IXFR` over TCP port 53).
+   - **Accepted values:** `{ none; }`, `{ any; }`, a list of secondary nameserver IPs, or a TSIG key (`{ key "tsig-key"; }`).
+   - **Default behavior:** `{ any; }` in legacy BIND; `{ none; }` or restricted in modern packages.
+   - **Security risk:** An unrestricted zone transfer allows anyone to run `dig @10.0.1.10 nusantara.id AXFR` and download your entire internal network map, hostnames, IP allocations, and service roles in one command. Setting `{ none; }` completely blocks zone dumping.
+
+9. **`forwarders { 200.200.200.254; };`**
+   - **What it controls:** Upstream DNS servers to which recursive queries are delegated instead of querying internet root servers directly.
+   - **Accepted values:** A semicolon-separated list of IPv4/IPv6 addresses, with an optional port.
+   - **Role in LKS 2026:** In the competition environment, `int-mail` has no direct internet connection. All WAN traffic routes through the firewall `fw.nusantara.id` at `200.200.200.254`. Forwarding recursive queries to the firewall allows internal VMs to resolve simulation or internet domains without needing root hints reachability.
+   - **Failure effect:** If `forwarders` is unreachable and root servers are blocked by the firewall, recursive queries timeout after ~10–15 seconds, returning `SERVFAIL` to internal clients.
+
+10. **`dnssec-validation auto;`**
+    - **What it controls:** Cryptographic validation of DNS responses using DNSSEC root trust anchors (`/etc/bind/bind.keys`).
+    - **Accepted values:** `auto` (managed trust anchor, automatic update), `yes` (static key), or `no`.
+    - **Operational nuance:** In closed competition or offline lab environments without internet access, upstream forwarders or custom internal TLDs (`.id`, `.local`) will not have a valid cryptographic trust chain from the ICANN root. If queries fail with `SERVFAIL`, verifying whether `dnssec-validation` is rejecting unanchored responses is a key diagnostic step.
+
+11. **`version "not disclosed";`**
+    - **What it controls:** What string BIND returns when a client queries `version.bind` in the `CHAOS` class (`dig @10.0.1.10 version.bind txt chaos`).
+    - **Accepted values:** A custom text string in quotes, or `none`.
+    - **Security benefit:** Obscures the exact BIND package version from automated vulnerability scanners and recon probes.
+
+---
+
 #### `/etc/bind/named.conf.local` (Annotated)
 ```bind
 zone "nusantara.id" {
@@ -372,6 +448,62 @@ zone "2.0.10.in-addr.arpa" {
 };
 ```
 *(Note: In BIND 9.16+, `type primary;` is the modern alias for `type master;`.)*
+
+##### Directive-by-Directive Engineering Breakdown (`named.conf.local`)
+
+1. **`zone "nusantara.id" { ... };`**
+   - **What it controls:** Declares that this server maintains an authoritative zone database for the domain `nusantara.id`.
+   - **Name:** The exact domain name without a trailing dot (the parser adds it implicitly in `zone` declarations).
+   - **Scope:** Defines the boundary of authority. Any query ending in `.nusantara.id` will be resolved directly from the local file rather than forwarded.
+
+2. **`type primary;` (Legacy: `type master;`)**
+   - **What it controls:** The role of this server for this zone.
+   - **Accepted values:** `primary` (master), `secondary` (slave), `forward`, `hint`.
+   - **Operational meaning:** `primary` means this server holds the authoritative, editable source of truth on disk. It loads the zone from its local `file` directive and answers with the Authoritative Answer (`aa`) flag set. `secondary` would mean it transfers the zone over network socket from a primary.
+
+3. **`file "/etc/bind/zones/db.nusantara.id";`**
+   - **What it controls:** The absolute filesystem path to the RFC 1035 zone file.
+   - **Requirements:** Must be readable by user `bind`. On Debian 12 with AppArmor enabled, the path must be permitted by `/etc/apparmor.d/usr.sbin.named`.
+
+4. **`allow-query { any; };` vs `allow-query { internal-nets; };`**
+   - **Why `nusantara.id` uses `any;`:** The forward zone `nusantara.id` contains public services (like `www.nusantara.id` at `200.200.200.254`). External clients on WAN and VPN must be able to resolve `www.nusantara.id`. Overriding the global `allow-query` at the zone level allows open queries for our domain while keeping recursion locked down.
+   - **Why reverse zones use `internal-nets;`:** Reverse mapping for private RFC 1918 addresses (`10.0.1.0/24`, `10.0.2.0/24`) is strictly internal infrastructure data. External WAN entities have no legitimate reason to reverse-resolve internal DMZ server hostnames.
+
+5. **`zone "1.0.10.in-addr.arpa"` and `"2.0.10.in-addr.arpa"`**
+   - **Why the IP octets are reversed:** DNS namespaces are organized from broadest (right) to most specific (left). In an IP address like `10.0.1.10`, `10` is the broad network and `10` at the end is the individual host. To fit the hierarchical tree structure under the root domain `.arpa.`, the network octets are reversed: subnet `10.0.1.0/24` becomes `1.0.10.in-addr.arpa`.
+
+---
+
+#### Meaningful Configuration Variations & Operational Impacts
+
+To truly master BIND, you must understand what happens when you adjust the control knobs:
+
+1. **Variation A: Turning off recursion completely (`recursion no;`)**
+   - **Config:** Change `recursion yes;` to `recursion no;` in `named.conf.options`.
+   - **Operational test:** Run `dig @10.0.1.10 google.com A`.
+   - **Result:** Response status changes to `REFUSED` (or referral to root hints). Authoritative queries for `int-mail.nusantara.id` still work with status `NOERROR` and flag `aa`.
+   - **When to use:** On dedicated public authoritative nameservers that should never waste CPU or memory caching third-party domains.
+
+2. **Variation B: Restricting BIND to a single interface during maintenance**
+   - **Config:** Change `listen-on port 53 { 127.0.0.1; 10.0.1.10; };` to `listen-on port 53 { 127.0.0.1; };`.
+   - **Operational test:** Run `dig @10.0.1.10 www.nusantara.id` from `web-01`.
+   - **Result:** Connection times out (`;; connection timed out; no servers could be reached`). Run `sudo ss -tulnp | grep :53` on `int-mail` and observe socket `10.0.1.10:53` is gone.
+
+3. **Variation C: Split-Horizon Forwarding vs. Local Resolution**
+   - **Config:** Adding `forward only;` inside `options { ... }`.
+   - **Result:** BIND *only* queries the forwarder (`200.200.200.254`). If the forwarder fails or is offline, BIND does not attempt root hints fallback, returning `SERVFAIL` immediately.
+
+---
+
+#### Representative Configuration Mistakes and Runtime Diagnostics
+
+| Bad Configuration Snippet | Exact Type of Failure | Observable Error / Diagnostic Symptom | Root Cause & Exact Fix |
+| :--- | :--- | :--- | :--- |
+| `listen-on port 53 { 127.0.0.1; 10.0.1.10 }` *(missing semicolon before `}`)* | Syntax / Parser error | `sudo named-checkconf` outputs:<br>`/etc/bind/named.conf.options:8: missing ';' before '}'` | BIND requires a semicolon after every list item **and** after every closing brace. Fix: Add `;` before `}`. |
+| `allow-query { 10.0.1.0; };` *(missing CIDR `/24`)* | Semantic / Access Denial | `named` starts, but clients at `10.0.1.10` receive `status: REFUSED`. | `10.0.1.0` without prefix is parsed as `10.0.1.0/32` (a single host). Fix: Specify full subnet `10.0.1.0/24;`. |
+| `file "/etc/bind/zones/db.nusantara.id"` *(missing semicolon after path)* | Syntax error | `named-checkconf` outputs:<br>`named.conf.local:4: unexpected token near 'allow-query'` | Missing statement terminator causes parser to merge the next keyword as an argument. Fix: End line with `;`. |
+| `recursion no;` with internal clients needing web access | Operational Failure | Clients fail to resolve external hostnames with `status: REFUSED` or `SERVFAIL`. | `recursion no;` disables the resolution cache. Fix: Enable `recursion yes;` and guard with `allow-recursion { internal-nets; };`. |
+
 
 ### 2. RFC 1035 Zone File Grammar (`db.nusantara.id`, `db.10.0.1`, `db.10.0.2`)
 
@@ -397,6 +529,59 @@ zone "2.0.10.in-addr.arpa" {
               300 )       ; Minimum / Negative Cache TTL (RFC 2308)
   ```
   *(Note: In `RNAME`, `hostmaster.nusantara.id.` represents `hostmaster@nusantara.id` because `@` is reserved for `$ORIGIN`.)*
+
+##### Field-by-Field Engineering Breakdown (RFC 1035 Zone Records)
+
+Every record in a master zone file consists of four or five columns:  
+$$\text{[Name]}\quad\text{[TTL]}\quad\text{[Class]}\quad\text{Type}\quad\text{RDATA...}$$
+
+Let us inspect the exact operational meaning of every record in `db.nusantara.id`:
+
+1. **`$TTL 3600`**
+   - **What it controls:** Default Time-To-Live (in seconds) for all subsequent resource records that do not explicitly specify their own TTL.
+   - **Operational meaning:** 3600 seconds = 1 hour. Any downstream recursive resolver (like Google `8.8.8.8` or a client resolver) that caches our `A` or `MX` records will keep the answer in memory for at most 1 hour before re-querying our server.
+   - **Engineering trade-off:** Lower TTL (e.g. `300` / 5 minutes) allows rapid disaster recovery and DNS migration, but increases query load on the nameserver. Higher TTL (e.g. `86400` / 24 hours) reduces query load, but delays propagating IP address changes across the network.
+
+2. **`@ IN SOA int-mail.nusantara.id. hostmaster.nusantara.id. ( ... )`**
+   - **`@` (Name):** Expands to the zone origin (`nusantara.id.`).
+   - **`IN` (Class):** Internet class (RFC 1035). Always `IN` for IP networking.
+   - **`SOA` (Type):** Start of Authority. The mandatory first record of every DNS zone.
+   - **`MNAME` (`int-mail.nusantara.id.`):** The primary master nameserver for the zone. **Must end with a trailing dot (`.`)**, otherwise BIND appends `$ORIGIN`, producing `int-mail.nusantara.id.nusantara.id.`!
+   - **`RNAME` (`hostmaster.nusantara.id.`):** The email address of the administrator responsible for the zone. Because `@` is a macro in zone files, the `@` symbol in the email address `hostmaster@nusantara.id` is replaced by the first dot `.`.
+   - **`Serial` (`2026010101`):** A 32-bit unsigned integer formatted as `YYYYMMDDnn` (year 2026, month 01, day 01, revision 01). Secondary nameservers check this serial via `SOA` refresh queries. If the serial on the primary is strictly greater than the serial on the secondary, the secondary initiates an `AXFR`/`IXFR` transfer. If you edit a zone and forget to increment the serial, secondaries and caches will **never** load your changes!
+   - **`Refresh` (`3600`):** Number of seconds a secondary nameserver waits between checking the primary for serial number updates (1 hour).
+   - **`Retry` (`900`):** Number of seconds a secondary waits to retry after a failed refresh attempt (15 minutes).
+   - **`Expire` (`604800`):** Number of seconds a secondary will continue answering queries for this zone if the primary remains completely unreachable (7 days = 604,800 seconds). Once expired, the secondary stops answering with authoritative data and returns `SERVFAIL` to prevent serving dangerously stale records indefinitely.
+   - **`Negative Cache TTL` (`300`):** Defined by RFC 2308. When our server answers that a name does *not* exist (`NXDOMAIN`), downstream resolvers cache that *negative* answer for this duration (300 seconds = 5 minutes). This prevents broken clients from hammering the authoritative server in a tight loop looking for non-existent names.
+
+3. **`@ IN NS int-mail.nusantara.id.`**
+   - **What it controls:** Declares that `int-mail.nusantara.id.` is an authoritative nameserver for `nusantara.id`.
+   - **Why it matters:** Even if `int-mail` answers queries locally, parent delegations and child zone resolvers inspect the `NS` record set to determine who has authority.
+   - **Crucial rule:** The target must be a valid canonical hostname with its own `A` record, **never** a raw IP address and **never** a `CNAME` (RFC 2181 Section 10.3).
+
+4. **`@ IN MX 10 int-mail.nusantara.id.`**
+   - **What it controls:** Mail Exchanger for the `@` domain (`nusantara.id`).
+   - **Fields:** The integer `10` is the preference/priority (lower number = higher priority). The string `int-mail.nusantara.id.` is the mail host.
+   - **Mechanism:** When someone sends email to `boaz@nusantara.id`, Postfix queries `MX nusantara.id`. The answer directs incoming SMTP connections on port 25 to `int-mail.nusantara.id.` (`10.0.1.10`).
+   - **RFC violation trap:** Setting an `MX` record to an IP address (`@ IN MX 10 10.0.1.10`) or to a `CNAME` violates RFC 2181 and causes MTAs to reject mail delivery!
+
+5. **`www IN A 200.200.200.254`**
+   - **What it controls:** Maps hostname `www` (which expands to `www.nusantara.id.`) to the external public WAN IPv4 address on the firewall (`200.200.200.254`).
+   - **Why this address:** External clients access web services via the firewall's public interface, where nftables DNAT forwards ports 80 and 443 to the internal load balancer `web-lb` (`10.0.2.10`).
+
+6. **`int-mail IN A 10.0.1.10` and `web-lb IN A 10.0.2.10`**
+   - **What they control:** Direct IPv4 mappings for core servers.
+   - **Network mapping:** `int-mail` lives on `NET-INT` (`10.0.1.0/24`); `web-lb`, `web-01`, and `web-02` live on `NET-DMZ` (`10.0.2.0/24`).
+
+7. **`ldap IN CNAME int-mail.nusantara.id.` and `www.int IN CNAME web-lb.nusantara.id.`**
+   - **What it controls:** Canonical Name (alias). Maps an alias name to an existing canonical domain name.
+   - **How resolution works:** When a client queries `ldap.nusantara.id`, BIND returns the `CNAME` pointing to `int-mail.nusantara.id.`, followed immediately by the `A` record for `int-mail.nusantara.id.` in the Answer or Additional section.
+   - **THE FATAL CNAME TRAP:** RFC 1034 Section 3.6.2 dictates: **If a CNAME record exists for a name, no other data can exist for that name.** If you add `ldap IN CNAME int-mail.nusantara.id.` and then also add `ldap IN TXT "info"` or `ldap IN MX 10 ...`, BIND will refuse to load the zone with `CNAME and other data` error!
+
+8. **Reverse Pointer Records: `10 IN PTR int-mail.nusantara.id.`**
+   - **In zone `1.0.10.in-addr.arpa`:** The name `10` expands to `10.1.0.10.in-addr.arpa.`.
+   - **Operational meaning:** Maps the IP address `10.0.1.10` backward to its canonical hostname `int-mail.nusantara.id.`.
+   - **Why reverse DNS is required:** Mail servers (Postfix), logging tools, SSH daemons, and Kerberos/LDAP authentication rely on reverse DNS verification (`rDNS`). If reverse DNS is missing or doesn't match the forward `A` record (Forward-Confirmed reverse DNS / FCrDNS), mail servers treat outbound messages as spam and reject connections.
 - **Runtime Reload Behavior**: Editing a zone file on disk has **zero effect** until `sudo rndc reload` (or `sudo systemctl reload named`) is executed **and** the SOA `Serial` is incremented for cache/secondary consistency.
 
 ---

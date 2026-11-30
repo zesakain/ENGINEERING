@@ -302,6 +302,52 @@ verb 3
 | `username-as-common-name` | Uses the authenticated PAM username (`boaz`) as the client's Common Name in logs and `openvpn-status.log`. |
 | `push "route ..."` | Instructs the client OS to install routes to `10.0.1.0/24` (`vmbr3=INT`) and `10.0.2.0/24` (`vmbr4=DMZ`) via `tun0`. |
 
+##### Directive-by-Directive Engineering Breakdown (`server.conf`)
+
+1. **`port 1194` & `proto udp`**
+   - **What it controls:** Listening transport protocol and socket port.
+   - **Protocol mechanics:** OpenVPN defaults to UDP. Using UDP eliminates the "TCP-over-TCP meltdown" phenomenon, where packet loss in the encrypted stream triggers cascading retransmissions in both the tunnel TCP layer and the payload TCP connection, causing severe throughput collapse.
+
+2. **`dev tun`**
+   - **What it controls:** Creates a virtual Layer 3 (TUN) point-to-point network adapter.
+   - **Contrast with `dev tap`:** `tun` operates purely at the IP layer (no Ethernet header overhead, no broadcast forwarding). `tap` creates a virtual Layer 2 Ethernet bridge (passes ARP and broadcasts, but introduces massive framing overhead). For enterprise subnet-to-subnet routing, `tun` is strictly required.
+
+3. **`topology subnet` & `server 10.0.10.0 255.255.255.0`**
+   - **What it controls:** Subnet IP allocation architecture for VPN clients.
+   - **Operational meaning:** The VPN server assigns `10.0.10.1` to its own `tun0` interface and leases client addresses sequentially (`10.0.10.2`, `10.0.10.3`).
+   - **Legacy comparison:** Older OpenVPN setups defaulted to `topology net30`, carving out artificial `/30` subnets (4 IPs each) per connected client, wasting addresses and confusing routing tables.
+
+4. **`tls-crypt /etc/openvpn/server/ta.key`**
+   - **What it controls:** Pre-shared cryptographic wrapper around the TLS control channel.
+   - **Security mechanism:** Encrypts and HMAC-signs all TLS handshake packets. If an external scanner or DoS attacker probes port 1194, packets lacking a valid HMAC are dropped immediately in user space without allocating memory or invoking OpenSSL TLS handshake routines.
+
+5. **`push "route 10.0.1.0 255.255.255.0"` & `push "route 10.0.2.0 255.255.255.0"`**
+   - **What it controls:** Dynamic routing instruction delivered to the client during tunnel negotiation.
+   - **Split-Tunnel Architecture:** Directs traffic for internal corporate subnets (INT `10.0.1.0/24` and DMZ `10.0.2.0/24`) through the `tun0` tunnel, while all client Internet traffic continues through the client's local physical default gateway.
+   - **Syntax requirement:** The entire argument must be enclosed in double quotes so the push-list parser treats it as a single directive payload.
+
+6. **`push "dhcp-option DNS 10.0.1.10"` & `push "dhcp-option DOMAIN nusantara.id"`**
+   - **What it controls:** Injects company DNS nameservers and domain search suffixes into client network managers (`systemd-resolved` or `resolvconf`), allowing instant resolution of internal records like `int-mail.nusantara.id`.
+
+7. **`persist-key` & `persist-tun`**
+   - **What it controls:** State persistence across SIGUSR1 soft reconnects.
+   - **Operational significance:** Prevents OpenVPN from re-opening the `/dev/net/tun` interface or re-reading private key files from disk when a connection resets, enabling OpenVPN to drop root privileges safely.
+
+---
+
+#### Meaningful Variations & Troubleshooting
+
+- **Full-Tunnel Mode:** To route 100% of client Internet traffic through Nusantara firewall, replace split-tunnel routes with `push "redirect-gateway def1 bypass-dhcp"`.
+- **Pre-flight Configuration Verification:** Test configuration validity before launching systemd:
+  `sudo openvpn --config /etc/openvpn/server/server.conf --verb 3`
+
+| Misconfiguration Pattern | Failure Type | Observable Error / Diagnostic Symptom | Root Cause & Exact Fix |
+| :--- | :--- | :--- | :--- |
+| Missing quotes on push route (`push route 10.0.1.0 ...`) | Syntax Parsing Error | Client ignores route; internal subnets unreachable over VPN. | Parameter split on whitespace. Fix: Enclose in double quotes: `push "route 10.0.1.0 255.255.255.0"`. |
+| Protocol mismatch (`proto tcp` on server, `udp` on client) | Handshake Timeout | Client log: `TLS Error: TLS key negotiation failed to occur within 60 seconds`. | Mismatched transport protocol. Fix: Match `proto udp` on both server and client profiles. |
+| Missing or mismatched `ta.key` | Cryptographic Drop | Server log: `Authenticate/Decrypt packet error: packet HMAC authentication failed`. | `tls-crypt` key does not match or client used `tls-auth`. Fix: Ensure exact `ta.key` is shared and configured with `tls-crypt` on both sides. |
+| Inadequate key file permissions | Security Warning / Abort | `private key ... has group or others access; openvpn may refuse to start`. | Private key file world-readable. Fix: Restrict permissions: `chmod 600 /etc/openvpn/server/fw.key /etc/openvpn/server/ta.key`. |
+
 ---
 
 ## I. Guided Implementation

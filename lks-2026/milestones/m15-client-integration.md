@@ -560,6 +560,53 @@ Skill39!\n
 #### Semantic-Level Anatomy
 - **Permissions:** `0600` (`-rw-------`), owned by `root:root`, inside `/etc/openvpn/auth` (`0750`). OpenVPN warns or refuses world-readable auth files.
 
+##### Directive-by-Directive Engineering Breakdown (`client.ovpn` & `/etc/sudoers.d/boaz`)
+
+1. **`boaz ALL=(ALL) NOPASSWD: ALL` (in `/etc/sudoers.d/boaz`)**
+   - **What it controls:** Administrative privilege delegation for the client user account.
+   - **Grammar breakdown:**
+     - `boaz`: The local Linux user account granted sudo authority.
+     - `ALL`: Permitted hostnames where this rule applies (any host).
+     - `(ALL)`: Target user identities that `boaz` can impersonate.
+     - `NOPASSWD:`: Disables interactive sudo password verification for this rule.
+     - `ALL`: The command list permitted (unrestricted access to all binary executables).
+   - **Strict Parser Rule:** The file must end with a single Unix LF newline (`\n`), must not contain a period (`.`) in its filename (`boaz`, never `boaz.conf`), and must have file mode `0440` owned by `root:root`.
+
+2. **`client` & `dev tun` & `proto udp` (in `client.ovpn`)**
+   - **What it controls:** Tunnel role, interface driver, and transport protocol.
+   - **The `client` macro:** Expands to `tls-client` and `pull`, signaling that this node operates as a client and will request pushed routing and DNS options from the gateway.
+   - **`proto udp`:** UDP eliminates nested TCP retransmission death spirals (TCP-over-TCP meltdown) when tunneling TCP applications over the VPN.
+
+3. **`remote 200.200.200.254 1194`**
+   - **What it controls:** Target IP address and port of the Nusantara VPN gateway (`fw.nusantara.id`).
+   - **Routing requirement:** The client must reach `200.200.200.254` via its physical WAN interface (`vmbr2`), NOT through the tunnel itself.
+
+4. **`ca /usr/local/share/ca-certificates/nusantara-ca.crt` & `remote-cert-tls server`**
+   - **What it controls:** Cryptographic authentication of the gateway.
+   - **The MITM defense:** `remote-cert-tls server` strictly enforces RFC 3280 TLS Web Server Authentication extended key usage (`serverAuth`) on the remote certificate. If another client tries to stage a man-in-the-middle attack using their valid client certificate, the handshake is rejected immediately!
+
+5. **`auth-user-pass /etc/openvpn/auth/user.txt` & `auth-nocache`**
+   - **What it controls:** Automated credentials for PAM/LDAP directory authentication.
+   - **Security mechanism:** OpenVPN reads the username and password on startup. `auth-nocache` immediately wipes the cleartext password from memory after authentication completes.
+
+6. **`script-security 2` & `up /etc/openvpn/update-resolv-conf`**
+   - **What it controls:** Automatic internal DNS nameserver injection.
+   - **Operational mechanics:** When the tunnel comes UP, OpenVPN runs the script to parse pushed `dhcp-option DNS 10.0.1.10` and `dhcp-option DOMAIN nusantara.id`, prepending them to `/etc/resolv.conf`. When the tunnel goes DOWN, the script restores the original nameservers.
+
+---
+
+#### Meaningful Variations & Troubleshooting
+
+- **Testing Interactive Authentication:** If `user.txt` fails, run OpenVPN with `auth-user-pass` alone to prompt interactively on stdin.
+- **Validating Sudoers Syntax:** Always test with `visudo -c -f /etc/sudoers.d/boaz`.
+
+| Misconfiguration Pattern | Failure Type | Observable Error / Diagnostic Symptom | Root Cause & Exact Fix |
+| :--- | :--- | :--- | :--- |
+| Sudoers file with dot (`boaz.conf`) | Rule Ignored | `boaz is not in the sudoers file. This incident will be reported.` | Sudo ignores filenames containing dots in `/etc/sudoers.d/`. Fix: Rename to `/etc/sudoers.d/boaz`. |
+| Sudoers file permissions writable (`0644`) | Sudo Lockout | `sudo: /etc/sudoers.d/boaz is world writable; no valid sudoers sources found` | Insecure permissions cause sudo to fail closed. Fix: `chmod 0440 /etc/sudoers.d/boaz`. |
+| Windows CRLF in `user.txt` | Auth Failure | `AUTH_FAILED` in client logs despite typing correct password. | Hidden `\r` (carriage return) parsed as part of username/password. Fix: `dos2unix /etc/openvpn/auth/user.txt`. |
+| Gateway cert lacks `serverAuth` | TLS Verification Drop | `Certificate does not have key usage extension required for serverAuth` | Leaf certificate generated without server profile. Fix: Re-issue gateway cert with `extendedKeyUsage = serverAuth`. |
+
 ---
 
 ## I. Verification Matrix

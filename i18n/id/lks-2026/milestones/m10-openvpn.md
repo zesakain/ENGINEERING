@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m10-openvpn.md
-  source_hash: 2f0548fc21df
+  source_hash: a8dd15f3f156
   status: translated
 ---
 
@@ -320,6 +320,52 @@ verb 3
 | `verify-client-cert none` | Memungkinkan klien untuk terhubung dengan verifikasi sertifikat server + nama pengguna/kata sandi PAM tanpa memerlukan sertifikat X.509 klien per pengguna. |
 | `username-as-common-name` | Menggunakan nama pengguna PAM yang diautentikasi (`boaz`) sebagai Nama Umum klien di log dan `openvpn-status.log`. |
 | `push "route ..."` | Menginstruksikan OS klien untuk menginstal rute ke `10.0.1.0/24` (`vmbr3=INT`) dan `10.0.2.0/24` (`vmbr4=DMZ`) melalui `tun0`. |
+
+##### Bedah Rekayasa Direktif Demi Direktif (`server.conf`)
+
+1. **`port 1194` & `proto udp`**
+   - **Apa yang dikontrol:** Protokol transport yang didengarkan dan port socket.
+   - **Mekanika protokol:** OpenVPN secara default menggunakan UDP. Menggunakan UDP mengeliminasi fenomena "TCP-over-TCP meltdown", di mana kehilangan paket dalam aliran terenkripsi memicu transmisi ulang bertingkat (cascading retransmissions) pada lapisan TCP tunnel dan koneksi TCP payload, menyebabkan penurunan drastis pada throughput.
+
+2. **`dev tun`**
+   - **Apa yang dikontrol:** Membuat adaptor jaringan virtual titik-ke-titik Layer 3 (TUN).
+   - **Perbedaan dengan `dev tap`:** `tun` beroperasi murni pada lapisan IP (tanpa overhead header Ethernet, tanpa penerusan paket broadcast). Sebaliknya, `tap` membuat bridge Ethernet virtual Layer 2 (meneruskan ARP dan broadcast, tetapi membawa overhead framing yang besar). Untuk perutean subnet-ke-subnet perusahaan, `tun` adalah persyaratan wajib.
+
+3. **`topology subnet` & `server 10.0.10.0 255.255.255.0`**
+   - **Apa yang dikontrol:** Arsitektur alokasi IP subnet untuk klien VPN.
+   - **Makna operasional:** Server VPN menetapkan `10.0.10.1` ke antarmuka `tun0`-nya sendiri dan menyewakan alamat klien secara berurutan (`10.0.10.2`, `10.0.10.3`).
+   - **Perbandingan dengan konfigurasi lama:** Pengaturan OpenVPN versi lawas menggunakan default `topology net30`, yang membagi subnet `/30` buatan (masing-masing 4 IP) per klien yang terhubung, membuang-buang alamat dan membingungkan tabel routing.
+
+4. **`tls-crypt /etc/openvpn/server/ta.key`**
+   - **Apa yang dikontrol:** Pembungkus kriptografis kunci bersama (pre-shared key) di sekitar saluran kontrol TLS.
+   - **Mekanisme keamanan:** Mengenkripsi dan menandatangani HMAC semua paket TLS handshake. Jika pemindai eksternal atau penyerang DoS menguji port 1194, paket yang tidak memiliki HMAC valid akan langsung dibuang di ruang pengguna tanpa mengalokasikan memori atau memanggil fungsi jabat tangan TLS OpenSSL.
+
+5. **`push "route 10.0.1.0 255.255.255.0"` & `push "route 10.0.2.0 255.255.255.0"`**
+   - **Apa yang dikontrol:** Instruksi perutean dinamis yang dikirimkan ke klien selama negosiasi tunnel.
+   - **Arsitektur Split-Tunnel:** Mengarahkan lalu lintas untuk subnet perusahaan internal (INT `10.0.1.0/24` dan DMZ `10.0.2.0/24`) melalui tunnel `tun0`, sementara semua lalu lintas Internet klien tetap melalui default gateway fisik lokal klien.
+   - **Persyaratan sintaksis:** Seluruh argumen harus diapit oleh tanda kutip ganda sehingga parser daftar-push memperlakukannya sebagai satu muatan direktif tunggal.
+
+6. **`push "dhcp-option DNS 10.0.1.10"` & `push "dhcp-option DOMAIN nusantara.id"`**
+   - **Apa yang dikontrol:** Menyuntikkan server nama DNS perusahaan dan sufiks pencarian domain ke dalam manajer jaringan klien (`systemd-resolved` atau `resolvconf`), memungkinkan resolusi instan untuk rekaman internal seperti `int-mail.nusantara.id`.
+
+7. **`persist-key` & `persist-tun`**
+   - **Apa yang dikontrol:** Persistensi status saat koneksi ulang lunak (soft reconnect) melalui sinyal SIGUSR1.
+   - **Signifikansi operasional:** Mencegah OpenVPN membuka kembali antarmuka `/dev/net/tun` atau membaca ulang file kunci privat dari disk saat koneksi direset, memungkinkan OpenVPN melepaskan hak istimewa root secara aman.
+
+---
+
+#### Variasi Bermakna & Pemecahan Masalah
+
+- **Mode Full-Tunnel:** Untuk merutekan 100% lalu lintas Internet klien melalui firewall Nusantara, ganti rute split-tunnel dengan `push "redirect-gateway def1 bypass-dhcp"`.
+- **Verifikasi Konfigurasi Pra-Peluncuran:** Uji validitas konfigurasi sebelum menjalankan systemd:
+  `sudo openvpn --config /etc/openvpn/server/server.conf --verb 3`
+
+| Pola Kesalahan Konfigurasi | Jenis Kegagalan | Error / Gejala Diagnostik yang Teramati | Akar Masalah & Perbaikan Tepat |
+| :--- | :--- | :--- | :--- |
+| Tanda kutip hilang pada rute push (`push route 10.0.1.0 ...`) | Error Parsing Sintaksis | Klien mengabaikan rute; subnet internal tidak dapat dijangkau melalui VPN. | Parameter terpecah oleh spasi. Perbaikan: Apit dengan tanda kutip ganda: `push "route 10.0.1.0 255.255.255.0"`. |
+| Ketidakcocokan protokol (`proto tcp` di server, `udp` di klien) | Batas Waktu Handshake Habis | Log klien: `TLS Error: TLS key negotiation failed to occur within 60 seconds`. | Ketidakcocokan protokol transport. Perbaikan: Samakan `proto udp` pada kedua profil server dan klien. |
+| `ta.key` hilang atau tidak cocok | Pembuangan Kriptografis | Log server: `Authenticate/Decrypt packet error: packet HMAC authentication failed`. | Kunci `tls-crypt` tidak cocok atau klien menggunakan `tls-auth`. Perbaikan: Pastikan `ta.key` yang tepat dibagikan dan dikonfigurasi dengan `tls-crypt` di kedua sisi. |
+| Izin file kunci tidak memadai | Peringatan / Penghentian Keamanan | `private key ... has group or others access; openvpn may refuse to start`. | File kunci privat dapat dibaca publik. Perbaikan: Batasi izin akses: `chmod 600 /etc/openvpn/server/fw.key /etc/openvpn/server/ta.key`. |
 
 ---
 

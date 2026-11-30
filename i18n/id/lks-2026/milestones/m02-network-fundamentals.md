@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m02-network-fundamentals.md
-  source_hash: d9e1b670cfc5
+  source_hash: 34b0af4deca7
   status: translated
 ---
 
@@ -479,6 +479,37 @@ iface ens19 inet static
 - **Cakupan & Prioritas**: Setiap bait `iface` mengonfigurasi satu antarmuka. **Aturan penting**: Hanya **satu** perintah `gateway` yang boleh ada di seluruh file (`ens19`, jangan pernah `ens18` `INT-MGMT`).
 - **Validasi & Waktu Proses**: Uji sintaksis dengan `sudo ifup --no-act ens19`; terapkan perubahan dengan `sudo ifdown ens19 && sudo ifup ens19` (hindari `systemctl restart networking` melalui SSH jika `ens18` sedang digunakan).
 - **Keamanan**: Menjaga `ens18` (`INT-MGMT`) tanpa gateway mencegah kebocoran lalu lintas data plane ke jaringan manajemen/penilaian.
+
+##### Bedah Rekayasa Petunjuk demi Petunjuk (`/etc/network/interfaces`)
+
+1. **`auto ens18` dan `auto ens19`**
+   - **Apa yang dikontrol:** Memberi tahu `ifup -a` untuk mengaktifkan kedua antarmuka secara otomatis saat boot.
+   - **Mengapa dua antarmuka:** Pada arsitektur 6-VM kita, setiap VM memisahkan lalu lintas manajemen dari data plane. `ens18` tersambung ke `vmbr1` (`172.20.0.0/24`), sedangkan `ens19` tersambung ke data plane `vmbr3` (`10.0.1.0/24`) atau `vmbr4` (`10.0.2.0/24`).
+
+2. **`address 172.20.0.11/24` (ens18) vs `address 10.0.1.10/24` (ens19)**
+   - **Apa yang dikontrol:** Menetapkan alamat IP statis dan panjang prefiks jaringan.
+   - **Perhitungan subnet:** `/24` menghasilkan netmask `255.255.255.0` (256 alamat IP total, 254 alamat host yang dapat dipakai).
+   - **Batas subnet:** Pada `172.20.0.0/24`, alamat jaringan adalah `172.20.0.0`, broadcast adalah `172.20.0.255`. Pada `10.0.1.0/24`, alamat jaringan adalah `10.0.1.0`, broadcast adalah `10.0.1.255`.
+
+3. **`gateway 10.0.1.254` (hanya di ens19!)**
+   - **Apa yang dikontrol:** Memasang rute default `0.0.0.0/0 via 10.0.1.254 dev ens19` ke dalam kernel.
+   - **ATURAN ROUTING ASIMETRIS KRITIS:** Jangan pernah menaruh `gateway` pada `ens18`! Jika Anda menulis `gateway 172.20.0.1` di `ens18` dan `gateway 10.0.1.254` di `ens19`, kernel akan membuat dua rute default yang bertentangan. Lalu lintas menuju WAN atau kembali ke klien eksternal akan keluar lewat `ens18` ke jaringan manajemen, merusak pelacakan status koneksi TCP di firewall `fw.nusantara.id`!
+
+4. **`dns-nameservers 10.0.1.10` dan `dns-search nusantara.id`**
+   - **Apa yang dikontrol:** Saat hook `resolvconf` atau `ifupdown` dijalankan, nilai-nilai ini mengisi berkas `/etc/resolv.conf`.
+   - **Makna operasional:** Semua kueri DNS diarahkan ke server DNS lokal `int-mail` di `10.0.1.10`. Pengaturan `search nusantara.id` memungkinkan resolusi nama pendek (misalnya, `ping web-lb` otomatis mencari `web-lb.nusantara.id`).
+
+---
+
+#### Variasi Bermakna & Pemecahan Masalah
+
+- **Pengujian tanpa memutus koneksi:** Jalankan `sudo ip addr add 10.0.1.99/24 dev ens19` untuk menguji alamat IP sekunder alternatif tanpa mengedit `/etc/network/interfaces`.
+- **Verifikasi Default Gateway:** Jalankan `ip route show | grep default` untuk memastikan hanya ada satu rute default dan rute tersebut mengarah ke `10.0.1.254` atau `10.0.2.254`.
+
+| Cuplikan Konfigurasi Rusak | Jenis Kegagalan Persis | Gejala Diagnostik / Pesan Galat yang Teramati | Akar Masalah & Perbaikan Tepat |
+| :--- | :--- | :--- | :--- |
+| `gateway 172.20.0.1` pada `ens18` | Routing Asimetris / Pembuangan Paket | Paket balasan ke WAN atau DMZ gagal; firewall membuang paket sebagai `ct state invalid`. | Adanya dual default gateway. Solusi: Hapus baris `gateway` dari `ens18`. |
+| Awalan `/24` hilang pada `address 10.0.1.10` | Netmask Menjadi Bawaan `/32` | Tidak dapat menjangkau gateway `10.0.1.254` (`Network is unreachable`). | Perintah `iproute2` modern menganggap IP tanpa CIDR sebagai host tunggal `/32`. Solusi: Selalu sertakan `/24`. |
 
 ### 2. Pemetaan Nama Host Statis: `/etc/hosts`
 

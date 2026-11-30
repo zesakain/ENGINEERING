@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m14-ansible-automation.md
-  source_hash: 1c2a0141ec05
+  source_hash: b68424090dc6
   status: translated
 ---
 
@@ -281,6 +281,56 @@ Kemungkinan penggunaan **INI** untuk `inventory.ini` / `ansible.cfg` dan **YAML 
 2. **Prioritas Variabel (Sederhana):** Var tambahan (`-e`) > Tugas `vars:` > Mainkan `vars:` > Inventaris `[group:vars]` > Default peran.
 3. **Cakupan Penangan:** `handlers:` dijalankan **sekali di akhir pemutaran**, dan **hanya** jika setidaknya satu tugas dengan string `notify: Reload nginx` yang cocok melaporkan `changed`.
 4. **Validasi:** `ansible-playbook --syntax-check` memvalidasi Tahap 1 (YAML + Kata kunci yang memungkinkan) secara offline tanpa menyentuh `web-02`.
+
+##### Bedah Rekayasa Direktif Demi Direktif (Otomasi Ansible)
+
+1. **`inventory.ini`: `[web]`, `web-02 ansible_host=10.0.2.12`, `[web:vars]`**
+   - **Apa yang dikontrol:** Registri host target dan parameter koneksi.
+   - **Rincian parameter:**
+     - `[web]`: Pengidentifikasi grup yang menggabungkan server web backend.
+     - `ansible_host=10.0.2.12`: Alamat IP tujuan yang digunakan oleh lapisan transport SSH, dipisahkan dari alias inventaris logis `web-02`.
+     - `[web:vars]`: Variabel yang diwarisi oleh semua anggota grup `[web]`. Menetapkan `ansible_user=root` dan `ansible_ssh_private_key_file=...` memberlakukan autentikasi kunci SSH otomatis non-interaktif.
+
+2. **`ansible.cfg`: `host_key_checking = False`**
+   - **Apa yang dikontrol:** Verifikasi known-hosts SSH.
+   - **Makna operasional:** Dalam lingkungan kompetisi di mana mesin virtual sering diprovisi ulang secara dinamis dengan kunci host SSH baru, menyetel `host_key_checking = False` mencegah playbook berhenti tanpa batas waktu karena menunggu konfirmasi interaktif `(yes/no)`.
+
+3. **`ansible.builtin.user` (`01-users.yaml`)**
+   - **Parameter:**
+     - `name: lksuser`: Akun pengguna UNIX target.
+     - `groups: sudo` & `append: yes`: Opsi `append: yes` bersifat **wajib** demi idempotensi. Tanpa `append: yes`, Ansible menghapus grup tambahan yang sudah ada pada pengguna, secara tidak sengaja mencabut hak akses yang diperlukan!
+     - `password: "{{ 'Skill39!' | password_hash('sha512', 'Lks2026Salt') }}"`: Meneruskan hash kripto SHA-512 bersalt sesuai standar RFC 5114.
+     - `update_password: on_create`: **KUNCI IDEMPOTENSI UTAMA:** Jika dibiarkan pada default `update_password: always`, Ansible akan menghitung ulang hash pada setiap eksekusi, membandingkannya dengan database shadow, dan memicu `changed: true` setiap kali playbook dijalankan! Menyetel `update_password: on_create` memastikan bahwa eksekusi playbook berikutnya melaporkan `changed: 0`, menjamin nilai sempurna pada penilaian idempotensi.
+
+4. **`ansible.builtin.apt` (`02-web.yaml`)**
+   - **Apa yang dikontrol:** Penegakan status paket Debian.
+   - **Parameter:**
+     - `name: nginx`: Pengidentifikasi paket.
+     - `state: present`: Menginstal Nginx jika belum ada; jika sudah terinstal pada versi yang tepat, keluar dengan status `changed: false`.
+     - `update_cache: yes`: Menyinkronkan daftar repositori APT sebelum memverifikasi paket.
+
+5. **`ansible.builtin.copy` & `notify: Reload nginx`**
+   - **Apa yang dikontrol:** Penerapan file atomik dan pensinyalan peristiwa (event).
+   - **Mekanisme transfer atomik:** Menulis ke file sementara di `web-02` terlebih dahulu, menghitung checksum MD5/SHA, dan mengganti `/var/www/html/index.html` hanya jika isinya berbeda.
+   - **Pemisahan handler:** Jika file sudah mutakhir, modul mengembalikan `changed: false` dan handler `Reload nginx` tidak pernah dipanggil, mencegah gangguan restart daemon yang tidak perlu.
+
+6. **`handlers:` & `ansible.builtin.systemd`**
+   - **Apa yang dikontrol:** Tindakan layanan pasca-eksekusi yang ditangguhkan.
+   - **Semantik eksekusi:** Handlers dijalankan **tepat satu kali** di akhir play, terlepas dari berapa banyak tugas individu yang memicunya. Menggunakan `state: reloaded` mengirimkan sinyal `SIGHUP` untuk memuat ulang konfigurasi tanpa memutuskan koneksi TCP klien yang sedang berjalan.
+
+---
+
+#### Variasi Bermakna & Pemecahan Masalah
+
+- **Mode Uji Coba (`--check`):** Jalankan `ansible-playbook -i inventory.ini playbook.yaml --check` untuk mensimulasikan perubahan tanpa mengubah sistem file target.
+- **Membatasi Cakupan Playbook:** Targetkan node tertentu menggunakan `--limit web-02`.
+
+| Pola Kesalahan Konfigurasi | Jenis Kegagalan | Error / Gejala Diagnostik yang Teramati | Akar Masalah & Perbaikan Tepat |
+| :--- | :--- | :--- | :--- |
+| Karakter Tab di dalam file YAML | Error Parsing YAML | `yaml.scanner.ScannerError: while scanning for the next token found character '\t' that cannot start any token` | Tombol Tab digunakan untuk indentasi. Perbaikan: Ganti semua karakter `\t` dengan tepat 2 atau 4 spasi. |
+| Menghilangkan `update_password: on_create` | Kegagalan Idempotensi | Playbook melaporkan `changed=1` pada setiap eksekusi; skor 0 pada uji idempotensi otomatis. | Nilai default `always` menghitung ulang hash password shadow. Perbaikan: Tambahkan `update_password: on_create` pada modul `ansible.builtin.user`. |
+| Kurung kurawal awal Jinja2 tanpa tanda kutip | Error Sintaksis | `yaml.parser.ParserError: while parsing a block mapping ... did not find expected key` | Nilai dimulai dengan `{{` tanpa kutip. Perbaikan: Bungkus seluruh nilai dengan tanda kutip ganda: `"{{ ... }}"`. |
+| Izin Kunci SSH terlalu terbuka | Penolakan Izin SSH | `Load key "/opt/ansible/.ssh/id_rsa": bad permissions` | File kunci privat dapat dibaca publik. Perbaikan: `chmod 600 /opt/ansible/.ssh/id_rsa`. |
 
 ---
 

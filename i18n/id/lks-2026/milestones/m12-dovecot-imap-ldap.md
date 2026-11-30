@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m12-dovecot-imap-ldap.md
-  source_hash: 7f871681c4aa
+  source_hash: 2e4017977c54
   status: translated
 ---
 
@@ -335,6 +335,49 @@ Dovecot membagi konfigurasi menjadi `/etc/dovecot/dovecot.conf`, `/etc/dovecot/c
 | `10-auth.conf` | `auth_default_realm` | `nusantara.id` | Menambahkan `@nusantara.id` ketika pengguna masuk sebagai `boaz` |
 | `dovecot-ldap.conf.ext` | `auth_bind` | `yes` | Dovecot mengikat LDAP sebagai pengguna untuk memverifikasi kata sandi |
 | `dovecot-ldap.conf.ext` | `pass_filter` | `(&(objectClass=inetOrgPerson)(|(uid=%n)(mail=%u))(memberOf=cn=mail,ou=groups,dc=nusantara,dc=id))` | Memungkinkan login `uid` atau `mail`, terbatas pada grup `mail` |
+
+##### Bedah Rekayasa Direktif Demi Direktif (Stack Dovecot)
+
+1. **`mail_location = maildir:/var/mail/vhosts/%d/%n/Maildir`**
+   - **Apa yang dikontrol:** Menetapkan format mesin penyimpanan dan templat jalur untuk mailbox virtual.
+   - **Mekanika format:** `maildir:` membuat struktur direktori yang sesuai dengan standar RFC yang berisi subdirektori `cur/`, `new/`, dan `tmp/`. Berbeda dengan file monolitik `mbox` warisan di mana pembacaan/penulisan bersamaan berisiko merusak file dan mengalami perebutan kunci (lock contention), Maildir menyimpan setiap pesan sebagai file independen yang tidak dapat diubah (immutable).
+   - **Parameter templat:** `%d` diperluas secara dinamis ke domain (`nusantara.id`) dan `%n` diperluas ke nama pengguna lokal (`boaz`).
+
+2. **`mail_uid = 5000` & `mail_gid = 5000` & `first_valid_uid = 5000`**
+   - **Apa yang dikontrol:** Menegakkan identitas pengguna dan grup OS statis untuk pembuatan file kotak surat virtual.
+   - **Mekanisme keamanan:** Memetakan semua I/O penyimpanan surat virtual ke akun sistem tanpa hak istimewa `vmail:vmail` (UID/GID 5000).
+   - **Ambang batas keamanan:** Dovecot menolak untuk menjalankan operasi penyimpanan surat di bawah UID sistem yang lebih rendah dari `first_valid_uid` (default `1000`), mencegah proses email yang disusupi menulis ke file sistem penting.
+
+3. **`ssl = required` & `ssl_cert = </etc/ssl/mail/mail.pem`**
+   - **Apa yang dikontrol:** Penegakan TLS wajib dan pemuatan sertifikat.
+   - **Perangkap Operator `<`:** Dovecot membedakan antara string PEM inline dan jalur sistem file menggunakan awalan `<`. Jika tanda `<` tidak sengaja dihilangkan (`ssl_cert = /etc/ssl/...`), Dovecot mencoba menguraikan string jalur itu sendiri sebagai data ASN.1 yang dikodekan base64 dan mengalami crash dengan pesan `Can't parse certificate`.
+
+4. **`auth_bind = yes` (dalam `dovecot-ldap.conf.ext`)**
+   - **Apa yang dikontrol:** Strategi autentikasi direct bind terhadap OpenLDAP.
+   - **Keuntungan operasional:** Dovecot mengautentikasi pengguna dengan mencoba simple bind langsung (`ldap_bind`) menggunakan DN yang ditemukan oleh `pass_filter` dan kata sandi yang diberikan oleh klien. OpenLDAP memverifikasi kata sandi terhadap salted hash (`{SSHA}`) secara internal. Dovecot tidak pernah memerlukan izin baca administratif untuk melihat hash kata sandi pengguna.
+
+5. **`pass_filter` & `user_attrs`**
+   - **Gerbang Keanggotaan Grup:** Filter LDAP `(&(objectClass=inetOrgPerson)(|(uid=%n)(mail=%u))(memberOf=cn=mail,ou=groups,dc=nusantara,dc=id))` memastikan hanya pengguna yang ditugaskan ke grup `mail` yang dapat diautentikasi.
+   - **Pemetaan Literal:** Pada `user_attrs`, tanda awal `=` (`=home=/var/mail/vhosts/%d/%n`) menetapkan jalur statis tanpa perlu menanyakan atribut LDAP.
+
+6. **Listener Domain UNIX `service auth` & `service lmtp`**
+   - **Apa yang dikontrol:** Soket komunikasi antar-proses lokal (IPC) untuk Postfix.
+   - **Integrasi SASL Postfix:** `unix_listener /var/spool/postfix/private/auth { mode = 0660; user = postfix; group = postfix; }` menyediakan autentikasi pengiriman SMTP.
+   - **Pengiriman LMTP Postfix:** `unix_listener /var/spool/postfix/private/dovecot-lmtp { mode = 0600; user = postfix; group = postfix; }` menerima surat langsung dari antrean pengiriman virtual Postfix.
+
+---
+
+#### Variasi Bermakna & Pemecahan Masalah
+
+- **Menonaktifkan Autentikasi Sistem:** Pastikan `!include auth-system.conf.ext` dikomentari di `10-auth.conf`; jika tidak, Dovecot akan kembali ke PAM dan gagal saat pengguna virtual LDAP mencoba melakukan autentikasi.
+- **Memvalidasi Konfigurasi Gabungan:** Selalu periksa konfigurasi efektif Dovecot dengan `doveconf -n` (menampilkan pengaturan non-default) atau `doveconf -a` (menampilkan semua pengaturan).
+
+| Pola Kesalahan Konfigurasi | Jenis Kegagalan | Error / Gejala Diagnostik yang Teramati | Akar Masalah & Perbaikan Tepat |
+| :--- | :--- | :--- | :--- |
+| Menghilangkan tanda `<` pada `ssl_cert` | Daemon Crash | `dovecot: fatal: Can't parse certificate: ...` | Operator pembaca file `<` dihilangkan. Perbaikan: Tuliskan `ssl_cert = </etc/ssl/mail/mail.pem`. |
+| `auth-system.conf.ext` tetap aktif | Error Fallback PAM | `dovecot: auth: passwd-file(boaz): unknown user` | Dovecot mencoba auth PAM/sistem untuk pengguna virtual. Perbaikan: Beri komentar `#!include auth-system.conf.ext` di `10-auth.conf`. |
+| `first_valid_uid` lebih tinggi dari `5000` | Penghentian Izin | `Mail access for user boaz denied: user UID 5000 is lower than first_valid_uid 10000` | Ambang keamanan UID memblokir pembuatan kotak surat. Perbaikan: Setel `first_valid_uid = 5000` di `10-mail.conf`. |
+| Kehilangan izin pada `/var/mail/vhosts` | Pengabaian Pengiriman LMTP | Log Postfix: `status=deferred (temporary failure. Command output: lmtp(...): Maildir ... Permission denied)` | Direktori dimiliki oleh root alih-alih vmail. Perbaikan: `chown -R vmail:vmail /var/mail/vhosts && chmod 770 /var/mail/vhosts`. |
 
 ---
 

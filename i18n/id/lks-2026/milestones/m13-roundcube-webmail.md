@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m13-roundcube-webmail.md
-  source_hash: ff9ce902dd05
+  source_hash: a00e56011025
   status: translated
 ---
 
@@ -271,6 +271,51 @@ Pencapaian ini menggabungkan dua bahasa konfigurasi yang berbeda: **PHP** (`/etc
 | `$config['mail_domain']` | Tali | `'nusantara.id'` | Ditambahkan ketika pengguna login sebagai `boaz` tanpa `@nusantara.id` |
 | `$config['des_key']` | String (24 byte) | Rahasia acak 24 karakter | Mengenkripsi kata sandi IMAP di dalam sesi pengguna |
 | `$config['username_domain']` | Tali | `'nusantara.id'` | Menormalkan `boaz` $\rightarrow$ `boaz@nusantara.id` jika diperlukan |
+
+##### Bedah Rekayasa Direktif Demi Direktif (`config.inc.php` & `roundcube.conf`)
+
+1. **`$config['imap_host'] = 'ssl://int-mail.nusantara.id:993';`**
+   - **Apa yang dikontrol:** Menetapkan endpoint penyimpanan IMAP Dovecot upstream.
+   - **Mekanika protokol:** Awalan `ssl://` menginstruksikan pembungkus stream PHP untuk segera memulai jabat tangan TLS saat koneksi soket TCP ke port 993 (IMAPS) terbentuk.
+   - **Aturan Validasi Host:** Menggunakan nama host `int-mail.nusantara.id` (alih-alih `localhost` atau `127.0.0.1`) memastikan bahwa verifikasi sertifikat dan OpenSSL SNI PHP cocok dengan Subject Alternative Name (SAN) di dalam `/etc/ssl/mail/mail.pem`.
+   - **Perubahan Roundcube 1.6:** Diubah dari parameter warisan `$config['default_host']`.
+
+2. **`$config['smtp_host'] = 'tls://int-mail.nusantara.id:587';`**
+   - **Apa yang dikontrol:** Menentukan gateway pengiriman email keluar (submission).
+   - **Mekanika protokol:** Awalan `tls://` menginstruksikan Roundcube untuk terhubung pada port 587, menerbitkan banner `EHLO`, dan mengirim perintah `STARTTLS` untuk meningkatkan koneksi teks biasa ke TLS sebelum mengirimkan kredensial.
+   - **Perubahan Roundcube 1.6:** Diubah dari parameter warisan `$config['smtp_server']`.
+
+3. **`$config['smtp_user'] = '%u';` & `$config['smtp_pass'] = '%p';`**
+   - **Apa yang dikontrol:** Penerusan kredensial otomatis untuk autentikasi SMTP keluar.
+   - **Makna operasional:** Roundcube mengganti `%u` dengan nama pengguna IMAP yang diautentikasi dan `%p` dengan kata sandi sesi yang didekripsi, memastikan bahwa semua email keluar dikirimkan di bawah identitas SASL autentik pengguna.
+
+4. **`$config['des_key'] = 'rcmail-Lks2026!SecretKey';`**
+   - **Apa yang dikontrol:** Kunci enkripsi simetris (harus tepat 24 byte).
+   - **Peran kriptografis:** Klien webmail harus mempertahankan kata sandi IMAP pengguna di seluruh pemuatan halaman HTTP untuk melakukan polling folder dan pengambilan pesan. Roundcube mengenkripsi kata sandi dengan 3DES/AES menggunakan `des_key` sebelum menyimpannya di `$_SESSION`.
+   - **Persyaratan keamanan:** Harus berupa string rahasia yang acak secara kriptografis. Mengekspos kunci ini memungkinkan penyerang dengan akses database sesi mendekripsi semua kata sandi pengguna yang tersimpan!
+
+5. **Integrasi FastCGI Nginx: `fastcgi_pass unix:/run/php/php8.2-fpm.sock;`**
+   - **Apa yang dikontrol:** Meneruskan permintaan HTTP masuk untuk skrip `.php` ke soket domain UNIX PHP-FPM.
+   - **Model hak istimewa:** Soket dimiliki oleh `www-data:www-data`, cocok dengan identitas proses worker tanpa hak istimewa milik Nginx.
+
+6. **Perlindungan Direktori Nginx: `location ~ ^/(config|temp|logs)/ { deny all; }`**
+   - **Apa yang dikontrol:** Membatasi akses browser web langsung ke direktori aplikasi yang sensitif.
+   - **Mekanisme pertahanan:** Mencegah pengunjung jahat mengunduh cadangan konfigurasi atau membaca jejak log aplikasi melalui permintaan HTTP `GET /config/config.inc.php` langsung.
+
+---
+
+#### Variasi Bermakna & Pemecahan Masalah
+
+- **Mengaktifkan Plugin Inti:** Untuk mengaktifkan pengunduhan zip lampiran dan pengarsipan folder, tambahkan `$config['plugins'] = ['archive', 'zipdownload'];` di `config.inc.php`.
+- **Pemeriksaan Sintaksis PHP Pra-Peluncuran:** Selalu periksa sintaksis konfigurasi sebelum me-restart daemon:
+  `sudo php -l /etc/roundcube/config.inc.php`
+
+| Pola Kesalahan Konfigurasi | Jenis Kegagalan | Error / Gejala Diagnostik yang Teramati | Akar Masalah & Perbaikan Tepat |
+| :--- | :--- | :--- | :--- |
+| Menggunakan `default_host` yang sudah usang | Kegagalan Koneksi | Halaman login Roundcube menampilkan input server kosong; log melaporkan error koneksi IMAP. | Roundcube 1.6 mengabaikan parameter konfigurasi versi 1.4 lama. Perbaikan: Gunakan `$config['imap_host']`. |
+| Ketidakcocokan nama host di `imap_host` | Kegagalan Validasi TLS | Error Webmail: `Connection to storage server failed`; Log PHP: `peer certificate CN does not match`. | Terhubung melalui `localhost` alih-alih FQDN. Perbaikan: Setel `$config['imap_host'] = 'ssl://int-mail.nusantara.id:993'`. |
+| Jalur soket PHP-FPM salah | 502 Bad Gateway | Browser mengembalikan `502 Bad Gateway`; Log error Nginx: `connect() to unix:/... failed (2: No such file or directory)`. | Ketidakcocokan versi PHP pada `fastcgi_pass`. Perbaikan: Verifikasi jalur soket yang tepat: `ls -la /run/php/php*-fpm.sock`. |
+| Error sintaksis (titik koma `;` hilang) di `config.inc.php` | 500 Internal Server Error | Halaman kosong atau HTTP 500; Log error PHP: `Parse error: syntax error, unexpected ...`. | Pelanggaran sintaksis parser PHP. Perbaikan: Jalankan `php -l /etc/roundcube/config.inc.php` dan tambahkan titik koma yang hilang. |
 
 ---
 
