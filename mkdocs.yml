@@ -194,6 +194,7 @@ nav:
   - LKS 2026:
       - Overview: lks-2026/index.md
       - Proxmox Lab: lks-2026/proxmox-lab.md
+      - "Module A Independent Guide": lks-2026/module-a-proxmox-independent.md
       - Milestones 00–17:
           - "M00: Proxmox & Virtual Infrastructure": lks-2026/milestones/m00-proxmox-virtual-infra.md
           - "M01: Linux Systems Foundation": lks-2026/milestones/m01-linux-foundation.md

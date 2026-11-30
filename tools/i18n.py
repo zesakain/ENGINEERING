@@ -195,6 +195,7 @@ NAV_TRANSLATIONS = {
     "M15: Client Integration": "M15: Integrasi Client",
     "M16: Full Integration": "M16: Integrasi Sistem Penuh",
     "M17: Failure Engineering": "M17: Failure Engineering",
+    "Module A Independent Guide": "Modul A: Panduan Mandiri",
     "Requirement Traceability": "Ketertelusuran Persyaratan",
     "Final Assessment": "Penilaian Akhir & Ujian",
     "Troubleshooting Index": "Indeks Pemecahan Masalah",
