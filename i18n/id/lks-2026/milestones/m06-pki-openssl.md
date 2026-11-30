@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m06-pki-openssl.md
-  source_hash: e26a32816526
+  source_hash: 2181ac008405
   status: translated
 ---
 
@@ -35,17 +35,16 @@ Pada akhir pencapaian ini, Anda akan dapat merancang dan mengoperasikan **Infras
 ### Sejarah Singkat
 Infrastruktur Kunci Publik berevolusi dari terobosan kriptografi kunci publik Whitfield Diffie dan Martin Hellman pada tahun 1976 dan standar **ITU-T X.509** (1988) untuk mengikat kunci publik ke identitas melalui tanda tangan digital. Di internet, **RFC 5280** mendefinisikan profil sertifikat dan CRL X.509 v3, sedangkan **OpenSSL** (bercabang dari SSLeay pada tahun 1998) adalah pustaka TLS/kripto dasar dan toolkit CLI di Linux.
 
-### Terminologi Penting
-| Istilah | Definisi |
-| :--- | :--- |
-| **X.509 v3** | Ekstensi pendukung format sertifikat standar (`basicConstraints`, `keyUsage`, `subjectAltName`). |
-| **CA (Otoritas Sertifikat)** | Entitas tepercaya yang kunci pribadinya menandatangani sertifikat entitas akhir (daun); diidentifikasi oleh `Basic Constraints: CA:TRUE`. |
-| **CSR (Permintaan Penandatanganan Sertifikat)** | Permintaan PKCS #10 berisi kunci publik, DN Subjek, dan ekstensi yang diminta, ditandatangani oleh kunci pribadi pemohon. |
-| **SAN (Nama Alternatif Subjek)** | Ekstensi X.509 v3 mencantumkan nama host/IP DNS yang valid. Klien TLS modern (Forum RFC 2818 / CA/B) **abaikan `CN`** dan validasi **hanya SAN**. |
-| **PEM (Surat yang Ditingkatkan Privasi)** | Biner DER berkode Base64 yang dibungkus dengan header ASCII `-----BEGIN ...-----` / `-----END ...-----`. |
-| **Kendala Dasar** | Ekstensi yang menyatakan apakah suatu sertifikat adalah CA (`CA:TRUE`) atau daun (`CA:FALSE`). Ditandai `critical` di CA. |
-| **Penggunaan Kunci (`keyUsage`)** | Bitmask membatasi operasi kunci kriptografi (misalnya, `keyCertSign`, `cRLSign` untuk CA; `digitalSignature`, `keyEncipherment` untuk server TLS). |
-| **Toko Percaya** | Bundel sertifikat Root CA tepercaya yang dikelola OS (`/etc/ssl/certs/ca-certificates.crt` di Debian). |
+### Identitas Kriptografi dan Ekstensi X.509
+Mengamankan saluran transport di seluruh layanan enterprise menuntut penguasaan infrastruktur kunci publik dan validasi sertifikat X.509:
+- **Arsitektur Sertifikat Standar X.509 v3**: Profil data ASN.1 terstruktur (`RFC 5280`) yang mengikat kunci publik subjek ke identitas otoritatif melalui tanda tangan digital kriptografi, diverifikasi melalui batasan ekstensi kritis.
+- **Otoritas Sertifikat (`CA`)**: Otoritas penandatangan tepercaya yang kunci privatnya mengesahkan intermediate tingkat bawah atau sertifikat daun (leaf) entitas akhir. Sertifikat CA secara eksplisit ditandai oleh ekstensi kritis `Basic Constraints: CA:TRUE`.
+- **Permintaan Penandatanganan Sertifikat (`CSR`)**: Dokumen standar PKCS #10 (`RFC 2986`) yang menggabungkan kunci publik pemohon, Subject DN, dan ekstensi yang diminta, ditandatangani dengan kunci privat pemohon untuk membuktikan bukti kepemilikan (proof-of-possession).
+- **Subject Alternative Names (`SAN`)**: Ekstensi wajib X.509 (`subjectAltName`) yang menentukan nama host DNS dan alamat IP yang valid. Dalam TLS modern (diatur oleh RFC 6125 dan CA/Browser Forum), mesin klien **sepenuhnya mengabaikan** bidang lama `Common Name` (`CN`) dan memvalidasi identitas secara eksklusif terhadap entri SAN.
+- **Privacy-Enhanced Mail (`PEM`)**: Format kontainer ASCII standar yang membungkus struktur ASN.1 biner DER mentah dalam string Base64 yang dibatasi oleh pembatas enkapsulasi eksplisit (`-----BEGIN CERTIFICATE-----`).
+- **Batasan Basic Constraints**: Ekstensi X.509 kritis yang menyatakan apakah suatu sertifikat milik Otoritas Sertifikat (`CA:TRUE`) atau server daun (`CA:FALSE`), mencegah pelaku berbahaya menggunakan sertifikat server untuk menandatangani sertifikat palsu.
+- **Bendera Penggunaan Kunci (`keyUsage`)**: Bitmask kriptografi yang memberlakukan operasi yang diizinkan untuk pasangan kunci (misalnya, membatasi CA ke `keyCertSign` dan `cRLSign`, sementara server TLS menerima `digitalSignature` dan `keyEncipherment`).
+- **Penyimpanan Kepercayaan Sistem Operasi (Trust Store)**: Repositori terpusat dari sertifikat jangkar (`/etc/ssl/certs/ca-certificates.crt` di Debian) di mana semua utilitas sistem (`curl`, `openssl`, Postfix, Dovecot, Nginx) mengevaluasi jalur sertifikasi X.509.
 
 ### Standar yang Mengatur
 - **RFC 5280**: Sertifikat Infrastruktur Kunci Publik Internet X.509 dan Profil Daftar Pencabutan Sertifikat (CRL).

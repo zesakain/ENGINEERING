@@ -50,18 +50,16 @@ All internal hosts in `NET-INT` (`10.0.1.0/24`) and `NET-DMZ` (`10.0.2.0/24`) qu
 ### Brief History
 The Domain Name System (DNS) was designed by Paul Mockapetris in 1983 (RFC 882, RFC 883) and standardized in 1987 in **RFC 1034** (concepts/facilities) and **RFC 1035** (implementation/specification) to replace the monolithic, centrally distributed `HOSTS.TXT` file maintained by SRI-NIC. **BIND** (Berkeley Internet Name Domain) originated at UC Berkeley in the early 1980s and is now maintained by the Internet Systems Consortium (ISC). BIND 9 (released in 2000) was a complete architectural rewrite supporting DNSSEC, IPv6, views, and multithreaded I/O.
 
-### Essential Terminology
-| Term | Definition |
-| :--- | :--- |
-| **Zone** | An administrative portion of the DNS namespace delegated to an authoritative nameserver, stored in a zone file. |
-| **FQDN** | Fully Qualified Domain Name ending with an implicit or explicit root dot (`.`), e.g., `int-mail.nusantara.id.`. |
-| **RR (Resource Record)** | A single DNS database entry with structure: `owner TTL class type RDATA`. |
-| **Authoritative Answer (`aa`)** | A response from a server that holds the zone data directly, rather than from a cache. |
-| **Recursive Query (`rd`)** | A query where the client asks the server to do all the work and return a final answer or error. |
-| **Iterative Query** | A query between resolvers/nameservers where the server returns the best referral (`NS` + glue) it knows. |
-| **Glue Record** | An `A`/`AAAA` record for a nameserver that resides inside the very zone it serves (prevents circular dependency). |
-| **Reverse DNS (`in-addr.arpa`)** | Special hierarchy mapping IPv4 octets in reverse order (`10.1.0.10.in-addr.arpa`) to hostnames via `PTR` records. |
-| **Negative Caching** | Caching of `NXDOMAIN` or `NODATA` responses for the duration specified by the SOA `MINIMUM` field (RFC 2308). |
+### Architectural Primitives and Hierarchy
+Resolving network identities reliably requires understanding how BIND 9 navigates the global distributed DNS namespace:
+- **Delegated Authority (`Zone`)**: An administratively bounded branch of the global domain tree whose records are authoritatively stored and managed on designated primary and secondary nameservers.
+- **Fully Qualified Domain Names (`FQDN`)**: Unambiguous domain identifiers terminating with a trailing root dot (`int-mail.nusantara.id.`). The trailing dot instructs resolvers that the query is absolute, bypassing local resolver search lists (`/etc/resolv.conf`).
+- **Resource Records (`RR`)**: The atomic data tuples of the DNS database, strictly formatted as: `owner TTL class type RDATA`.
+- **Authoritative Answer Flag (`aa`)**: A binary flag returned in the DNS response header confirming that the answering nameserver directly hosts the zone file rather than returning cached or guessed responses.
+- **Recursive vs. Iterative Query Modes**: In **Recursive** mode (`rd` flag), a stub client delegates full resolution responsibility to a local caching resolver. In **Iterative** mode, the resolver queries root, TLD, and authoritative nameservers step-by-step, following delegation referrals (`NS` records) until reaching an authoritative answer.
+- **Glue Records**: Essential bootstrap `A` or `AAAA` address records for nameservers that reside within the exact domain zone they administer, preventing unresolvable circular dependency loops during delegation lookups.
+- **Reverse Mapping Hierarchy (`in-addr.arpa`)**: A specialized domain tree reversing IPv4 octets (`10.1.0.10.in-addr.arpa`) to map raw network addresses back to FQDN hostnames via `PTR` records.
+- **Negative Caching (`RFC 2308`)**: The caching of negative resolution failures (`NXDOMAIN` or `NODATA`) by resolvers for the interval dictated by the zone SOA record's minimum TTL field.
 
 ### Governing Standards
 - **RFC 1034 / RFC 1035**: Core DNS architecture, wire format, and master zone file format.

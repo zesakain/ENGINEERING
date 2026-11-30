@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m01-linux-foundation.md
-  source_hash: f4498dfe7971
+  source_hash: 7ace971f3fc9
   status: translated
 ---
 
@@ -118,17 +118,15 @@ flowchart TB
 
 ---
 
-## F. Terminologi
-
-| Istilah | Definisi |
-| :--- | :--- |
-| **Syscall** | Perangkap terkontrol dari ruang pengguna Ring 3 ke ruang kernel Ring 0 untuk melakukan operasi I/O, proses, atau jaringan yang memiliki hak istimewa. |
-| **PID 1** | Proses ruang pengguna awal (`systemd`) bertanggung jawab atas inisialisasi sistem, pengawasan layanan, dan pengumpulan anak yatim. |
-| **Inode** | Struktur metadata sistem file yang menyimpan kepemilikan, izin, stempel waktu, dan penunjuk blok untuk file atau direktori. |
-| **Deskriptor File (FD)** | Pegangan bilangan bulat per proses (`0`=stdin, `1`=stdout, `2`=stderr) merujuk pada deskripsi file/soket kernel yang terbuka. |
-| **Berkas Satuan** | Konfigurasi gaya deklaratif `systemd` INI (`/lib/systemd/system/*.service` atau `/etc/systemd/system/*.service`). |
-| **Jurnal** | Daemon logging terstruktur biner `systemd` menyimpan log yang diindeks di `/var/log/journal/` atau `/run/log/journal/`. |
-| **D-Bus** | Bus pesan komunikasi antar-proses (IPC) yang digunakan oleh `hostnamectl` dan `timedatectl` untuk berbicara dengan `systemd-hostnamed` dan `systemd-timedated`. |
+## F. Primitif Sistem Operasi dan Proses
+Mengadministrasikan armada server produksi menuntut pemahaman mendalam tentang bagaimana kernel Linux memediasi eksekusi userspace dan akses perangkat keras:
+- **Gerbang Panggilan Sistem (`Syscall`)**: Trap CPU yang diberlakukan perangkat keras yang mentransisikan eksekusi kode dari userspace Ring 3 tanpa hak istimewa ke mode supervisor Ring 0 dengan hak istimewa penuh. Setiap akses file, pembuatan proses, operasi soket jaringan, dan pemetaan memori wajib melewati gerbang syscall (`read`, `write`, `clone`, `execve`).
+- **Init dan Pengawasan Proses (`PID 1`)**: Proses userspace primordial yang dilahirkan langsung oleh kernel setelah me-mount root filesystem (`systemd`). PID 1 menginisialisasi daemon sistem, mengadopsi dan membersihkan (reap) proses yatim (orphan) untuk mencegah kehabisan tabel proses akibat zombie, dan mengawasi layanan yang crash.
+- **Inode Sistem File (`Inode`)**: Struktur indeks metadata tingkat rendah pada disk (`ext4`, `xfs`). Inode menyimpan tipe file, kepemilikan UID/GID, izin akses, triplet stempel waktu (`atime`, `mtime`, `ctime`), dan pointer extent blok data, yang sepenuhnya terpisah dari nama file direktori yang dibaca manusia.
+- **Deskriptor File (`FD`)**: Handle integer per proses yang dialokasikan secara monoton dan dikelola dalam tabel proses kernel (`0` untuk `stdin`, `1` untuk `stdout`, `2` untuk `stderr`). Deskriptor mengindeks representasi file terbuka, soket domain Unix, pipa (pipe), dan aliran jaringan TCP/UDP.
+- **Berkas Unit Deklaratif (`Unit File`)**: File konfigurasi deklaratif bergaya INI yang berlokasi di `/lib/systemd/system/` (default vendor) dan `/etc/systemd/system/` (penimpaan admin) yang menentukan ketergantungan daemon, batas cgroup, perilaku restart, dan pemicu soket.
+- **Logging Biner Terstruktur (`Journald`)**: Subsistem logging (`systemd-journald`) yang mencegat aliran stdout/stderr dari unit terkelola, ring buffer log kernel, dan soket syslog, menyimpannya ke dalam file biner terindeks yang tahan manipulasi di `/var/log/journal/`.
+- **System Message Bus (`D-Bus`)**: Bus komunikasi antar-proses yang menghubungkan alat administrasi (`hostnamectl`, `timedatectl`, `systemctl`) ke daemon sistem berhak istimewa (`systemd-hostnamed`, `systemd-timedated`) melalui soket domain Unix.
 
 ---
 

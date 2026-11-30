@@ -143,18 +143,16 @@ flowchart TB
 
 ---
 
-## F. Terminology
-
-| Term | Definition |
-| :--- | :--- |
-| **KVM** | Kernel-based Virtual Machine; Linux kernel module (`kvm.ko`) turning Linux into a Type 1 hypervisor using Intel VT-x or AMD-V. |
-| **QEMU** | Quick Emulator; userspace process that spawns KVM vCPU threads and emulates PCIe buses, BIOS/UEFI, and VirtIO devices. |
-| **qm** | QEMU/KVM Virtual Machine Manager; Proxmox VE's primary CLI tool for creating, configuring, snapshotting, and controlling VMs. |
-| **pvesh** | Proxmox VE API Shell; CLI client that invokes the Proxmox REST API (`pvedaemon` / `pveproxy`) directly from the terminal. |
-| **Linux Bridge** | In-kernel Layer 2 software switch (`bridge.ko`) that forwards Ethernet frames based on a MAC address learning table (`FDB`). |
-| **TAP Device** | Virtual kernel network interface (`tap<vmid>i<nic>`) simulating a Layer 2 Ethernet link between a QEMU VM and a host bridge. |
-| **VirtIO** | Standardized paravirtualization interface (`virtio-net`, `virtio-scsi`) enabling high-throughput ring-buffer I/O between guest and host. |
-| **VMID** | Unique integer identifier (`100`–`999999999`) assigned to each VM or container in Proxmox VE. |
+## F. Virtualization and Network Primitives
+Building an enterprise multi-tier lab on Proxmox VE requires mastering how Linux coordinates hypervisor modules with virtualized network fabrics:
+- **Kernel-based Virtual Machine (`KVM`)**: The core Linux hypervisor module (`kvm.ko`). By leveraging hardware CPU virtualization extensions (`Intel VT-x` or `AMD-V`), KVM enables the kernel to execute guest virtual machine code directly at native processor speed without software binary interpretation.
+- **Quick Emulator (`QEMU`)**: The userspace process paired with KVM. While KVM schedules vCPU instructions, QEMU emulates motherboard chipsets, PCI buses, firmware (`BIOS`/`UEFI`), and virtualized peripheral devices, exposing management sockets for orchestration.
+- **Virtual Machine Manager CLI (`qm`)**: Proxmox VE's authoritative CLI utility for orchestrating virtual machine lifecycles (`qm create`, `qm set`, `qm start`, `qm snapshot`), directly updating `/etc/pve/qemu-server/<vmid>.conf` cluster configuration files.
+- **Proxmox API Shell (`pvesh`)**: Direct terminal interface querying and mutating Proxmox's internal REST API endpoints (`/nodes/{node}/qemu`, `/storage`), enabling automated provisioning scripts without needing raw HTTP curl calls.
+- **In-Kernel Software Bridges (`Linux Bridge` / `vmbr`)**: Layer 2 Ethernet switching instances created by the kernel `bridge.ko` driver. Each `vmbrX` maintains an in-memory Forwarding Database (`FDB`), learning source MAC addresses and switching frames cleanly between physical uplinks and virtual machine endpoints.
+- **Virtual Network Taps (`TAP Device`)**: Dynamic software network interfaces (`tap<vmid>i<nic>`) created by the kernel when a VM boots. A TAP device acts as an unbuffered Layer 2 patch cord binding QEMU's virtual NIC to the designated Linux bridge.
+- **Paravirtualized I/O (`VirtIO`)**: The open industry standard for high-performance virtual devices (`virtio-net`, `virtio-scsi`). By using shared-memory ring buffers between host and guest kernel drivers, VirtIO completely bypasses sluggish hardware register emulation.
+- **Virtual Machine Identifier (`VMID`)**: The cluster-unique integer (`100`–`999999999`) assigned to each VM. The VMID anchors configuration filenames, firewall rule namespaces, disk volume tags, and TAP interface naming conventions.
 
 ---
 

@@ -42,18 +42,16 @@ dc=nusantara,dc=id
 ### Brief History
 LDAP (Lightweight Directory Access Protocol) was developed at the University of Michigan in 1993 (RFC 1487) as a lightweight TCP/IP frontend to the heavyweight OSI **X.500** Directory Access Protocol (DAP). LDAPv3 (standardized in 1997, updated in RFC 4510–4519) introduced UTF-8, SASL authentication, StartTLS, and extensible schemas. **OpenLDAP** (`slapd`, Standalone LDAP Daemon) is the standard open-source reference implementation on Linux.
 
-### Essential Terminology
-| Term | Definition |
-| :--- | :--- |
-| **DIT** | Directory Information Tree — the hierarchical tree of directory entries. |
-| **DN (Distinguished Name)** | The globally unique path to an entry from leaf to root, e.g., `uid=boaz,ou=users,dc=nusantara,dc=id`. |
-| **RDN (Relative Distinguished Name)** | The leftmost `attribute=value` component of a DN (e.g., `uid=boaz`). |
-| **Base DN (Suffix)** | The root of a directory database, here `dc=nusantara,dc=id` (`dc` = Domain Component). |
-| **Schema** | Ruleset defining `objectClass`es (which attributes an entry must/may have) and `attributeType`s (syntax, matching rules). |
-| **Structural `objectClass`** | Defines the core identity of an entry (e.g., `inetOrgPerson`, `organizationalUnit`, `groupOfNames`). Every entry **must** have exactly one structural objectClass chain. |
-| **Auxiliary `objectClass`** | Mixin class adding extra attributes to an existing structural entry (e.g., `posixAccount`, `shadowAccount`). |
-| **OLC (`cn=config`)** | On-Line Configuration — OpenLDAP's dynamic, LDAP-stored configuration backend under `/etc/ldap/slapd.d/`. |
-| **Bind** | The LDAP operation that authenticates a connection (Anonymous, Simple DN+password, or SASL `EXTERNAL`). |
+### Directory Information Architecture and Schema Primitives
+Centralizing authentication across Linux daemons requires understanding OpenLDAP's hierarchical identity data model:
+- **Directory Information Tree (`DIT`)**: The inverted tree data structure storing LDAP objects, rooted at the Base DN (`dc=nusantara,dc=id`).
+- **Distinguished Name (`DN`)**: The globally unique path identifying a single directory entry, evaluated strictly from leaf to root (`uid=boaz,ou=users,dc=nusantara,dc=id`).
+- **Relative Distinguished Name (`RDN`)**: The initial, leftmost `attribute=value` component of a DN (`uid=boaz`), acting as the node's local relative key within its parent organizational container (`ou=users`).
+- **Directory Schema & Class Definitions**: Rulesets defining valid directory entries. Schema files govern allowed `attributeType` syntax and enforce `objectClass` membership.
+- **Structural `objectClass` Chain**: The foundational classification determining what an entry represents (`inetOrgPerson`, `organizationalUnit`, `groupOfNames`). Every directory entry must belong to exactly one structural inheritance hierarchy.
+- **Auxiliary `objectClass` Extensions**: Flexible class mixins augmenting an existing structural entry with supplemental attributes (e.g., adding `posixAccount` and `shadowAccount` to grant a corporate identity POSIX shell access and UID/GID numbers).
+- **On-Line Configuration (`OLC` / `cn=config`)**: OpenLDAP's dynamic configuration engine. Slapd stores its runtime configuration as an internal LDAP directory tree in `/etc/ldap/slapd.d/`, permitting live, atomic updates via LDIF transactions without service restarts.
+- **Bind Authentication Protocol**: The initial LDAP operation validating client identity and establishing access privileges (such as Anonymous read, Simple DN-and-password verification, or SASL `EXTERNAL` Unix socket authentication).
 
 ### Governing Standards
 - **RFC 4510–4519**: LDAPv3 Technical Specification, Protocol, Schema, String Representation of DNs (RFC 4514), Search Filters (RFC 4515).

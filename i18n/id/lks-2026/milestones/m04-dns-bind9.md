@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m04-dns-bind9.md
-  source_hash: e481c08fa121
+  source_hash: d573a9e7bed5
   status: translated
 ---
 
@@ -58,18 +58,16 @@ Semua host internal di `NET-INT` (`10.0.1.0/24`) dan `NET-DMZ` (`10.0.2.0/24`) m
 ### Sejarah Singkat
 Sistem Nama Domain (DNS) dirancang oleh Paul Mockapetris pada tahun 1983 (RFC 882, RFC 883) dan distandarisasi pada tahun 1987 dalam **RFC 1034** (konsep/fasilitas) dan **RFC 1035** (implementasi/spesifikasi) untuk menggantikan file `HOSTS.TXT` monolitik yang didistribusikan secara terpusat yang dikelola oleh SRI-NIC. **BIND** (Berkeley Internet Name Domain) berasal dari UC Berkeley pada awal tahun 1980an dan sekarang dikelola oleh Internet Systems Consortium (ISC). BIND 9 (dirilis pada tahun 2000) adalah penulisan ulang arsitektur lengkap yang mendukung DNSSEC, IPv6, tampilan, dan I/O multithread.
 
-### Terminologi Penting
-| Istilah | Definisi |
-| :--- | :--- |
-| **Zona** | Bagian administratif dari namespace DNS yang didelegasikan ke server nama otoritatif, disimpan dalam file zona. |
-| **FQDN** | Nama Domain yang Sepenuhnya Memenuhi Syarat yang diakhiri dengan titik akar implisit atau eksplisit (`.`), misalnya `int-mail.nusantara.id.`. |
-| **RR (Catatan Sumber Daya)** | Entri database DNS tunggal dengan struktur: `owner TTL class type RDATA`. |
-| **Jawaban Resmi (`aa`)** | Respons dari server yang menyimpan data zona secara langsung, bukan dari cache. |
-| **Kueri Rekursif (`rd`)** | Kueri di mana klien meminta server melakukan semua pekerjaan dan mengembalikan jawaban akhir atau kesalahan. |
-| **Kueri Berulang** | Kueri antara penyelesai/server nama di mana server mengembalikan rujukan terbaik (`NS` + lem) yang diketahuinya. |
-| **Rekaman Lem** | Catatan `A`/`AAAA` untuk server nama yang berada di dalam zona yang dilayaninya (mencegah ketergantungan melingkar). |
-| **DNS Terbalik (`in-addr.arpa`)** | Hierarki khusus memetakan oktet IPv4 dalam urutan terbalik (`10.1.0.10.in-addr.arpa`) ke nama host melalui catatan `PTR`. |
-| **Caching Negatif** | Caching respons `NXDOMAIN` atau `NODATA` selama durasi yang ditentukan oleh bidang SOA `MINIMUM` (RFC 2308). |
+### Primitif Arsitektur dan Hierarki
+Menyelesaikan identitas jaringan secara andal menuntut pemahaman tentang bagaimana BIND 9 menavigasi namespace DNS terdistribusi global:
+- **Otoritas Terdelegasi (`Zone`)**: Cabang dari pohon domain global yang dibatasi secara administratif yang catatannya disimpan dan dikelola secara otoritatif pada server nama primer dan sekunder yang ditunjuk.
+- **Fully Qualified Domain Names (`FQDN`)**: Pengidentifikasi domain yang jelas dan tegas yang diakhiri dengan titik akar (`int-mail.nusantara.id.`). Titik di akhir memberi tahu penyelesai bahwa kueri bersifat absolut, melewati daftar pencarian penyelesai lokal (`/etc/resolv.conf`).
+- **Resource Records (`RR`)**: Tupel data atom dari basis data DNS, yang diformat secara ketat sebagai: `owner TTL class type RDATA`.
+- **Flag Jawaban Otoritatif (`aa`)**: Flag biner yang dikembalikan dalam header respons DNS yang mengonfirmasi bahwa server nama yang menjawab secara langsung meng-host file zona alih-alih mengembalikan respons yang di-cache atau ditebak.
+- **Mode Kueri Rekursif vs. Iteratif**: Dalam mode **Rekursif** (flag `rd`), klien stub mendelegasikan tanggung jawab resolusi penuh ke penyelesai caching lokal. Dalam mode **Iteratif**, penyelesai menanyakan server nama root, TLD, dan otoritatif langkah demi langkah, mengikuti rujukan delegasi (catatan `NS`) hingga mencapai jawaban otoritatif.
+- **Glue Records**: Catatan alamat `A` atau `AAAA` bootstrap yang sangat penting untuk server nama yang berada di dalam zona domain yang sama dengan yang dikelolanya, mencegah loop ketergantungan melingkar yang tidak dapat diselesaikan selama pencarian delegasi.
+- **Hierarki Pemetaan Terbalik (`in-addr.arpa`)**: Pohon domain khusus yang membalik oktet IPv4 (`10.1.0.10.in-addr.arpa`) untuk memetakan alamat jaringan mentah kembali ke nama host FQDN melalui catatan `PTR`.
+- **Caching Negatif (`RFC 2308`)**: Caching kegagalan resolusi negatif (`NXDOMAIN` atau `NODATA`) oleh resolver selama interval yang ditentukan oleh bidang TTL minimum catatan SOA zona.
 
 ### Standar yang Mengatur
 - **RFC 1034 / RFC 1035**: Arsitektur DNS inti, format kabel, dan format file zona master.

@@ -109,16 +109,14 @@ sequenceDiagram
 
 ---
 
-## F. Terminology
-
-| Term | Definition |
-| :--- | :--- |
-| **MAC Address** | 48-bit Layer 2 hardware identifier (e.g., `52:54:00:12:34:56`) burned into or assigned to a NIC. |
-| **CIDR** | Classless Inter-Domain Routing; `/` notation (e.g., `/24`) defining network prefix length. |
-| **ARP** | Address Resolution Protocol (RFC 826); maps IPv4 addresses to Layer 2 MAC addresses on a broadcast domain. |
-| **ICMP** | Internet Control Message Protocol (RFC 792); carries diagnostics (`Echo Request/Reply`, `Time Exceeded`, `Destination Unreachable`). |
-| **Socket** | Kernel communication endpoint (`ss` / `netstat`) binding an IP, protocol, and port to a process FD. |
-| **Ephemeral Port** | Dynamically allocated client source port (`32768–60999` on Linux via `/proc/sys/net/ipv4/ip_local_port_range`). |
+## F. Packet Processing and Transport Primitives
+Diagnosing network communication failures requires understanding the precise mechanisms governing frame headers and kernel socket tables:
+- **Hardware Link Addressing (`MAC Address`)**: The 48-bit IEEE 802 Layer 2 hardware identifier (`52:54:00:12:34:56`). MAC addresses govern frame delivery exclusively within a single local broadcast domain (such as an Ethernet bridge or VLAN), and are replaced at every Layer 3 router hop.
+- **Classless Inter-Domain Routing (`CIDR`)**: Standardized prefix notation (`/24`, `/28`) replacing rigid historical IPv4 classes. CIDR masks define the precise boundary between network routing prefixes and host identifier bits within an IP address.
+- **Address Resolution Protocol (`ARP`)**: The link-layer protocol (`RFC 826`) resolving Layer 3 IPv4 addresses to Layer 2 physical MAC addresses. The kernel caches resolved pairings inside its Neighbor Table (`ip neighbor`), aging out stale entries automatically.
+- **Internet Control Message Protocol (`ICMP`)**: The control and diagnostic protocol (`RFC 792`) layered above IP. ICMP delivers feedback including network reachability (`Echo Request/Reply`), hop-limit expiration (`Time Exceeded`), and MTU path discovery (`Destination Unreachable: Fragmentation Needed`).
+- **Kernel Socket Endpoints (`Socket`)**: The in-kernel communication endpoint binding a 5-tuple flow key (protocol, source IP, source port, destination IP, destination port) to an allocated process file descriptor, inspected via `ss -tulpn`.
+- **Ephemeral Port Allocation**: Dynamic outbound source ports assigned by the kernel IP stack (`32768`–`60999` governed by `/proc/sys/net/ipv4/ip_local_port_range`) ensuring concurrent client connections to the same remote service port avoid socket collision.
 
 ---
 

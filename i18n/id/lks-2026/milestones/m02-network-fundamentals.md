@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m02-network-fundamentals.md
-  source_hash: 272ea66d06c9
+  source_hash: d9e1b670cfc5
   status: translated
 ---
 
@@ -118,16 +118,14 @@ sequenceDiagram
 
 ---
 
-## F. Terminologi
-
-| Istilah | Definisi |
-| :--- | :--- |
-| **Alamat MAC** | Pengidentifikasi perangkat keras Lapisan 2 48-bit (mis., `52:54:00:12:34:56`) dibakar atau ditetapkan ke NIC. |
-| **CIDR** | Perutean Antar-Domain Tanpa Kelas; Notasi `/` (mis., `/24`) yang menentukan panjang awalan jaringan. |
-| **ARP** | Protokol Resolusi Alamat (RFC 826); memetakan alamat IPv4 ke alamat MAC Layer 2 pada domain siaran. |
-| **ICMP** | Protokol Pesan Kontrol Internet (RFC 792); membawa diagnostik (`Echo Request/Reply`, `Time Exceeded`, `Destination Unreachable`). |
-| **Soket** | Titik akhir komunikasi kernel (`ss` / `netstat`) mengikat IP, protokol, dan port ke proses FD. |
-| **Pelabuhan Singkat** | Port sumber klien yang dialokasikan secara dinamis (`32768–60999` di Linux melalui `/proc/sys/net/ipv4/ip_local_port_range`). |
+## F. Primitif Pemrosesan Paket dan Transport
+Mendiagnosis kegagalan komunikasi jaringan menuntut pemahaman mekanisme yang mengatur header frame dan tabel soket kernel:
+- **Pengalamatan Link Perangkat Keras (`MAC Address`)**: Pengidentifikasi perangkat keras Layer 2 IEEE 802 48-bit (`52:54:00:12:34:56`). Alamat MAC mengatur pengiriman frame secara eksklusif di dalam satu domain siaran lokal (seperti bridge Ethernet atau VLAN), dan diganti pada setiap lompatan router Layer 3.
+- **Classless Inter-Domain Routing (`CIDR`)**: Notasi awalan standar (`/24`, `/28`) yang menggantikan kelas IPv4 historis yang kaku. Mask CIDR menentukan batas yang tepat antara awalan perutean jaringan dan bit pengidentifikasi host di dalam alamat IP.
+- **Address Resolution Protocol (`ARP`)**: Protokol link-layer (`RFC 826`) yang menyelesaikan alamat IPv4 Layer 3 menjadi alamat MAC fisik Layer 2. Kernel menyimpan cache pasangan yang diselesaikan di dalam Tabel Tetangga (`ip neighbor`), membuang entri basi secara otomatis.
+- **Internet Control Message Protocol (`ICMP`)**: Protokol kontrol dan diagnostik (`RFC 792`) yang berlapis di atas IP. ICMP menyampaikan umpan balik termasuk keterjangkauan jaringan (`Echo Request/Reply`), batas hop habis (`Time Exceeded`), dan penemuan jalur MTU (`Destination Unreachable: Fragmentation Needed`).
+- **Endpoint Soket Kernel (`Socket`)**: Titik akhir komunikasi dalam kernel yang mengikat kunci aliran 5-tuple (protokol, IP sumber, port sumber, IP tujuan, port tujuan) ke deskriptor file proses yang dialokasikan, diperiksa via `ss -tulpn`.
+- **Alokasi Port Ephemeral**: Port sumber keluar dinamis yang ditetapkan oleh stack IP kernel (`32768`–`60999` yang diatur oleh `/proc/sys/net/ipv4/ip_local_port_range`) memastikan koneksi klien simultan ke port layanan jarak jauh yang sama tidak mengalami tabrakan soket.
 
 ---
 

@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m03-topology-and-routing.md
-  source_hash: f36a487c8767
+  source_hash: 425ffce8d83e
   status: translated
 ---
 
@@ -109,16 +109,14 @@ flowchart LR
 
 ---
 
-## F. Terminologi
-
-| Istilah | Definisi |
-| :--- | :--- |
-| **Host Multi-Rumah** | Sebuah sistem dengan beberapa antarmuka jaringan aktif yang terhubung ke subnet/zona berbeda. |
-| **ip_forward** | Kernel sysctl (`net.ipv4.ip_forward`) mengaktifkan penerusan paket Layer 3 antar antarmuka. |
-| **FIB** | Basis Informasi Penerusan; tabel perutean berbasis trie kernel (`LC-trie`) untuk pencarian awalan terpanjang yang cepat. |
-| **Perutean Asimetris** | Kondisi ketika lalu lintas maju dan kembali antara dua titik akhir melintasi jalur jaringan yang berbeda. |
-| **rp_filter** | Penyaringan Jalur Terbalik (`net.ipv4.conf.*.rp_filter`); menjatuhkan paket yang IP sumbernya tidak dapat dijangkau kembali dari antarmuka masuknya. |
-| **Rute Statis** | Rute yang dikonfigurasi secara manual (`ip route add <prefix> via <nexthop>`) digunakan ketika tidak ada protokol perutean dinamis (OSPF/BGP) yang berjalan. |
+## F. Mekanisme Perutean dan Penerusan
+Mengoperasikan router Linux multi-homed menuntut pemahaman bagaimana stack jaringan kernel menengahi lalu lintas transit melintasi antarmuka yang terisolasi:
+- **Arsitektur Host Multi-Homed**: Sistem (seperti gateway `fw`) yang dikonfigurasi dengan beberapa antarmuka jaringan fisik atau virtual yang terhubung ke domain siaran dan subnet IP yang berbeda, bertindak sebagai choke point lalu lintas yang disengaja.
+- **Penerusan Paket Kernel (`ip_forward`)**: Diatur oleh sysctl `net.ipv4.ip_forward`. Secara default, Linux beroperasi secara ketat sebagai end-host, menjatuhkan paket yang IP tujuannya tidak cocok dengan alamat antarmuka lokal; menyetel nilai boolean ini ke `1` memerintahkan lapisan IP kernel untuk meneruskan paket transit antar antarmuka.
+- **Forwarding Information Base (`FIB`)**: Mesin pencarian perutean berkecepatan tinggi milik kernel Linux yang terstruktur sebagai level-compressed trie (`LC-trie`). Untuk setiap paket yang melintasi sistem, FIB mengeksekusi evaluasi Longest Prefix Match (`LPM`) untuk menentukan antarmuka keluar dan gateway lompatan berikutnya (next-hop).
+- **Dinamika Perutean Asimetris**: Kondisi operasional di mana paket keluar klien melintasi satu jalur jaringan sementara paket kembali server melintasi antarmuka atau gateway yang sama sekali berbeda. Meskipun perutean IP mengizinkan ini, firewall stateful akan menjatuhkan paket kembali asimetris karena paket tersebut melewati tabel sesi conntrack.
+- **Penyaringan Jalur Balik (`rp_filter`)**: Mekanisme keamanan kernel yang dikonfigurasi melalui `net.ipv4.conf.*.rp_filter`. Dalam mode ketat (`1`), kernel menjatuhkan paket masuk jika pencarian IP sumber paket dalam FIB menghasilkan antarmuka keluar yang berbeda dari antarmuka tempat paket tiba, memitigasi serangan pemalsuan IP (spoofing).
+- **Entri Tabel Rute Statis**: Entri perutean deterministik yang diprogram secara manual melalui `ip route add <prefix> via <nexthop>`, menetapkan kebijakan penerusan lompatan demi lompatan yang dapat diprediksi tanpa overhead daemon protokol perutean dinamis.
 
 ---
 

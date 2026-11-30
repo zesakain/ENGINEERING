@@ -28,17 +28,16 @@ By the end of this milestone, you will be able to design and operate an internal
 ### Brief History
 Public Key Infrastructure evolved from Whitfield Diffie and Martin Hellman's 1976 public-key cryptography breakthrough and the **ITU-T X.509** standard (1988) for binding public keys to identities via digital signatures. On the internet, **RFC 5280** defines the X.509 v3 certificate profile and CRLs, while **OpenSSL** (forked from SSLeay in 1998) is the foundational TLS/crypto library and CLI toolkit on Linux.
 
-### Essential Terminology
-| Term | Definition |
-| :--- | :--- |
-| **X.509 v3** | Standard certificate format supporting extensions (`basicConstraints`, `keyUsage`, `subjectAltName`). |
-| **CA (Certificate Authority)** | Trusted entity whose private key signs end-entity (leaf) certificates; identified by `Basic Constraints: CA:TRUE`. |
-| **CSR (Certificate Signing Request)** | PKCS #10 request containing a public key, Subject DN, and requested extensions, signed by the applicant's private key. |
-| **SAN (Subject Alternative Name)** | X.509 v3 extension listing valid DNS hostnames/IPs. Modern TLS clients (RFC 2818 / CA/B Forum) **ignore `CN`** and validate **only SAN**. |
-| **PEM (Privacy-Enhanced Mail)** | Base64-encoded DER binary wrapped in `-----BEGIN ...-----` / `-----END ...-----` ASCII headers. |
-| **Basic Constraints** | Extension declaring whether a certificate is a CA (`CA:TRUE`) or a leaf (`CA:FALSE`). Marked `critical` on CAs. |
-| **Key Usage (`keyUsage`)** | Bitmask restricting cryptographic key operations (e.g., `keyCertSign`, `cRLSign` for CAs; `digitalSignature`, `keyEncipherment` for TLS servers). |
-| **Trust Store** | OS-maintained bundle of trusted Root CA certificates (`/etc/ssl/certs/ca-certificates.crt` on Debian). |
+### Cryptographic Identity and X.509 Extensions
+Securing transport channels across enterprise services requires mastering public key infrastructure and X.509 certificate validation:
+- **X.509 v3 Standard Certificate Architecture**: The structured ASN.1 data profile (`RFC 5280`) binding a subject's public key to an authoritative identity through cryptographic digital signatures, verified via critical extension constraints.
+- **Certificate Authority (`CA`)**: A trusted signing authority whose private key certifies lower-tier intermediates or end-entity leaf certificates. A CA certificate is explicitly demarcated by the critical extension `Basic Constraints: CA:TRUE`.
+- **Certificate Signing Request (`CSR`)**: A PKCS #10 standardized document (`RFC 2986`) bundling an applicant's public key, Subject DN, and requested extensions, signed with the applicant's private key to prove proof-of-possession.
+- **Subject Alternative Names (`SAN`)**: The mandatory X.509 extension (`subjectAltName`) specifying valid DNS hostnames and IP addresses. In modern TLS (governed by RFC 6125 and the CA/Browser Forum), client engines **completely ignore** the legacy `Common Name` (`CN`) field and validate identity exclusively against SAN entries.
+- **Privacy-Enhanced Mail (`PEM`)**: The standard ASCII container format wrapping raw DER binary ASN.1 structures in Base64 strings bordered by explicit encapsulation delimiters (`-----BEGIN CERTIFICATE-----`).
+- **Basic Constraints Constraint**: The critical X.509 extension asserting whether a certificate belongs to a Certificate Authority (`CA:TRUE`) or a leaf server (`CA:FALSE`), preventing malicious actors from using server certificates to sign spoofed certificates.
+- **Key Usage (`keyUsage`) Flags**: Cryptographic bitmasks enforcing permissible operations for a key pair (e.g., restricting CAs to `keyCertSign` and `cRLSign`, while TLS servers receive `digitalSignature` and `keyEncipherment`).
+- **Operating System Trust Store**: The centralized repository of anchor certificates (`/etc/ssl/certs/ca-certificates.crt` on Debian) against which all system utilities (`curl`, `openssl`, Postfix, Dovecot, Nginx) evaluate X.509 certification paths.
 
 ### Governing Standards
 - **RFC 5280**: Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile.

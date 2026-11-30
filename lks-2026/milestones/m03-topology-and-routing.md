@@ -101,16 +101,14 @@ flowchart LR
 
 ---
 
-## F. Terminology
-
-| Term | Definition |
-| :--- | :--- |
-| **Multi-Homed Host** | A system with multiple active network interfaces connected to distinct subnets/zones. |
-| **ip_forward** | Kernel sysctl (`net.ipv4.ip_forward`) enabling Layer 3 packet forwarding between interfaces. |
-| **FIB** | Forwarding Information Base; the kernel's trie-based routing table (`LC-trie`) for fast longest-prefix lookups. |
-| **Asymmetric Routing** | Condition where forward and return traffic between two endpoints traverse different network paths. |
-| **rp_filter** | Reverse Path Filtering (`net.ipv4.conf.*.rp_filter`); drops packets whose source IP is not reachable back out the ingress interface. |
-| **Static Route** | Manually configured route (`ip route add <prefix> via <nexthop>`) used when no dynamic routing protocol (OSPF/BGP) is running. |
+## F. Routing and Forwarding Mechanics
+Operating a multi-homed Linux router requires understanding how the kernel's network stack arbitrates transit traffic across isolated interfaces:
+- **Multi-Homed Host Architecture**: A system (such as the `fw` gateway) configured with multiple physical or virtual network interfaces attached to distinct broadcast domains and IP subnets, acting as an intentional traffic choke point.
+- **Kernel Packet Forwarding (`ip_forward`)**: Governed by the `net.ipv4.ip_forward` sysctl. By default, Linux operates strictly as an end-host, dropping packets whose destination IP does not match a locally bound interface address; setting this boolean to `1` instructs the kernel IP layer to forward transit packets across interfaces.
+- **Forwarding Information Base (`FIB`)**: The Linux kernel's high-speed routing lookup engine structured as a level-compressed trie (`LC-trie`). For every packet traversing the system, the FIB executes Longest Prefix Match (`LPM`) evaluation to determine the outgoing interface and next-hop gateway.
+- **Asymmetric Routing Dynamics**: An operational condition where outgoing client packets traverse one network path while return server packets traverse a completely different interface or gateway. While IP routing permits this, stateful firewalls drop asymmetric return packets because they bypass the conntrack session table.
+- **Reverse Path Filtering (`rp_filter`)**: A kernel security mechanism configured via `net.ipv4.conf.*.rp_filter`. In strict mode (`1`), the kernel drops incoming packets if looking up the packet's source IP in the FIB yields an outgoing interface different from the interface where the packet arrived, mitigating spoofing attacks.
+- **Static Route Table Entries**: Deterministic routing entries programmed manually via `ip route add <prefix> via <nexthop>`, establishing predictable hop-by-hop forwarding policies without dynamic routing protocol daemon overhead.
 
 ---
 

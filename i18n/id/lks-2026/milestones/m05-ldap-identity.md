@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m05-ldap-identity.md
-  source_hash: 5e157f84b599
+  source_hash: a67a4cca0b64
   status: translated
 ---
 
@@ -50,18 +50,16 @@ dc=nusantara,dc=id
 ### Sejarah Singkat
 LDAP (Lightweight Directory Access Protocol) dikembangkan di Universitas Michigan pada tahun 1993 (RFC 1487) sebagai antarmuka TCP/IP ringan untuk OSI **X.500** kelas berat Directory Access Protocol (DAP). LDAPv3 (distandarisasi pada tahun 1997, diperbarui di RFC 4510–4519) memperkenalkan UTF-8, autentikasi SASL, StartTLS, dan skema yang dapat diperluas. **OpenLDAP** (`slapd`, Standalone LDAP Daemon) adalah implementasi referensi sumber terbuka standar di Linux.
 
-### Terminologi Penting
-| Istilah | Definisi |
-| :--- | :--- |
-| **DIT** | Pohon Informasi Direktori — pohon hierarki entri direktori. |
-| **DN (Nama Terhormat)** | Jalur unik global menuju entri dari daun ke akar, misalnya `uid=boaz,ou=users,dc=nusantara,dc=id`. |
-| **RDN (Nama Yang Dibedakan Relatif)** | Komponen `attribute=value` paling kiri dari DN (mis., `uid=boaz`). |
-| **DN Dasar (Akhiran)** | Akar database direktori, di sini `dc=nusantara,dc=id` (`dc` = Komponen Domain). |
-| **Skema** | Aturan yang mendefinisikan `objectClass`es (yang atributnya harus/mungkin dimiliki suatu entri) dan `attributeType`s (sintaks, aturan pencocokan). |
-| **`objectClass` Struktural** | Mendefinisikan identitas inti sebuah entri (misalnya, `inetOrgPerson`, `organizationalUnit`, `groupOfNames`). Setiap entri **harus** memiliki tepat satu rantai struktur objectClass. |
-| **`objectClass` Tambahan** | Kelas mixin menambahkan atribut tambahan ke entri struktural yang ada (misalnya, `posixAccount`, `shadowAccount`). |
-| **OLC (`cn=config`)** | Konfigurasi On-Line — backend konfigurasi dinamis OpenLDAP yang disimpan LDAP di bawah `/etc/ldap/slapd.d/`. |
-| **Mengikat** | Operasi LDAP yang mengautentikasi koneksi (Anonim, Kata Sandi DN+ Sederhana, atau SASL `EXTERNAL`). |
+### Arsitektur Informasi Direktori dan Primitif Skema
+Memusatkan autentikasi di seluruh daemon Linux menuntut pemahaman mendalam tentang model data identitas hierarkis OpenLDAP:
+- **Directory Information Tree (`DIT`)**: Struktur data pohon terbalik yang menyimpan objek LDAP, berakar pada Base DN (`dc=nusantara,dc=id`).
+- **Distinguished Name (`DN`)**: Jalur unik global yang mengidentifikasi satu entri direktori, dievaluasi secara ketat dari daun ke akar (`uid=boaz,ou=users,dc=nusantara,dc=id`).
+- **Relative Distinguished Name (`RDN`)**: Komponen `attribute=value` paling kiri dari sebuah DN (`uid=boaz`), bertindak sebagai kunci relatif lokal node di dalam kontainer organisasinya (`ou=users`).
+- **Skema Direktori & Definisi Kelas**: Kumpulan aturan yang mendefinisikan entri direktori yang valid. File skema mengatur sintaks `attributeType` yang diizinkan dan memberlakukan keanggotaan `objectClass`.
+- **Rantai `objectClass` Struktural**: Klasifikasi fundamental yang menentukan apa yang diwakili oleh suatu entri (`inetOrgPerson`, `organizationalUnit`, `groupOfNames`). Setiap entri direktori harus memiliki tepat satu hierarki pewarisan struktural.
+- **Ekstensi `objectClass` Tambahan (Auxiliary)**: Mixin kelas fleksibel yang menambah entri struktural yang ada dengan atribut tambahan (misalnya, menambahkan `posixAccount` dan `shadowAccount` untuk memberikan akses shell POSIX dan nomor UID/GID ke identitas perusahaan).
+- **On-Line Configuration (`OLC` / `cn=config`)**: Mesin konfigurasi dinamis OpenLDAP. Slapd menyimpan konfigurasi runtime-nya sebagai pohon direktori LDAP internal di `/etc/ldap/slapd.d/`, memungkinkan pembaruan langsung dan atomik via transaksi LDIF tanpa restart layanan.
+- **Protokol Autentikasi Bind**: Operasi awal LDAP yang memvalidasi identitas klien dan menetapkan hak akses (seperti baca Anonim, verifikasi DN-dan-kata-sandi Sederhana, atau autentikasi soket Unix SASL `EXTERNAL`).
 
 ### Standar yang Mengatur
 - **RFC 4510–4519**: Spesifikasi Teknis LDAPv3, Protokol, Skema, Representasi String DN (RFC 4514), Filter Pencarian (RFC 4515).

@@ -1,7 +1,7 @@
 ---
 i18n:
   source: lks-2026/milestones/m00-proxmox-virtual-infra.md
-  source_hash: be2f21f388b3
+  source_hash: bd6293e6adac
   status: translated
 ---
 
@@ -151,18 +151,16 @@ flowchart TB
 
 ---
 
-## F. Terminologi
-
-| Istilah | Definisi |
-| :--- | :--- |
-| **KVM** | Mesin Virtual berbasis kernel; Modul kernel Linux (`kvm.ko`) mengubah Linux menjadi hypervisor Tipe 1 menggunakan Intel VT-x atau AMD-V. |
-| **QEMU** | Emulator Cepat; proses ruang pengguna yang menghasilkan thread KVM vCPU dan mengemulasi bus PCIe, BIOS/UEFI, dan perangkat VirtIO. |
-| **qm** | Manajer Mesin Virtual QEMU/KVM; Alat CLI utama Proxmox VE untuk membuat, mengonfigurasi, memotret, dan mengendalikan VM. |
-| **pvesh** | Cangkang API Proxmox VE; Klien CLI yang memanggil Proxmox REST API (`pvedaemon` / `pveproxy`) langsung dari terminal. |
-| **Jembatan Linux** | Sakelar perangkat lunak Lapisan 2 dalam kernel (`bridge.ko`) yang meneruskan frame Ethernet berdasarkan tabel pembelajaran alamat MAC (`FDB`). |
-| **TAP Perangkat** | Antarmuka jaringan kernel virtual (`tap<vmid>i<nic>`) yang menyimulasikan tautan Ethernet Lapisan 2 antara VM QEMU dan jembatan host. |
-| **Kebajikan** | Antarmuka paravirtualisasi standar (`virtio-net`, `virtio-scsi`) memungkinkan I/O ring-buffer throughput tinggi antara tamu dan host. |
-| **VMID** | Pengidentifikasi bilangan bulat unik (`100`–`999999999`) yang ditetapkan ke setiap VM atau kontainer di Proxmox VE. |
+## F. Primitif Virtualisasi dan Jaringan
+Membangun lab multi-tier skala enterprise di Proxmox VE menuntut penguasaan bagaimana Linux mengoordinasikan modul hypervisor dengan fabric jaringan tervirtualisasi:
+- **Kernel-based Virtual Machine (`KVM`)**: Modul hypervisor Linux inti (`kvm.ko`). Dengan memanfaatkan ekstensi virtualisasi CPU perangkat keras (`Intel VT-x` atau `AMD-V`), KVM memungkinkan kernel mengeksekusi kode mesin virtual tamu langsung pada kecepatan prosesor asli tanpa interpretasi biner perangkat lunak.
+- **Quick Emulator (`QEMU`)**: Proses userspace yang dipasangkan dengan KVM. Saat KVM menjadwalkan instruksi vCPU, QEMU mengemulasikan chipset motherboard, bus PCI, firmware (`BIOS`/`UEFI`), dan perangkat periferal tervirtualisasi, mengekspos soket manajemen untuk orkestrasi.
+- **Virtual Machine Manager CLI (`qm`)**: Utilitas CLI otoritatif Proxmox VE untuk mengorkestrasi siklus hidup mesin virtual (`qm create`, `qm set`, `qm start`, `qm snapshot`), yang secara langsung memperbarui file konfigurasi kluster `/etc/pve/qemu-server/<vmid>.conf`.
+- **Proxmox API Shell (`pvesh`)**: Antarmuka terminal langsung untuk menanyakan dan mengubah endpoint REST API internal Proxmox (`/nodes/{node}/qemu`, `/storage`), memungkinkan skrip provisioning otomatis tanpa memerlukan panggilan curl HTTP mentah.
+- **Bridge Perangkat Lunak In-Kernel (`Linux Bridge` / `vmbr`)**: Instans switching Ethernet Layer 2 yang dibuat oleh driver kernel `bridge.ko`. Setiap `vmbrX` memelihara Forwarding Database (`FDB`) dalam memori, mempelajari alamat MAC sumber dan mengalihkan frame dengan bersih antara uplink fisik dan endpoint mesin virtual.
+- **Virtual Network Taps (`TAP Device`)**: Antarmuka jaringan perangkat lunak dinamis (`tap<vmid>i<nic>`) yang dibuat oleh kernel saat VM melakukan boot. Perangkat TAP bertindak sebagai kabel patch Layer 2 tanpa buffer yang mengikat NIC virtual QEMU ke bridge Linux yang ditentukan.
+- **Paravirtualized I/O (`VirtIO`)**: Standar industri terbuka untuk perangkat virtual berkinerja tinggi (`virtio-net`, `virtio-scsi`). Dengan menggunakan ring buffer memori bersama antara driver kernel host dan tamu, VirtIO sepenuhnya melewati emulasi register perangkat keras yang lambat.
+- **Virtual Machine Identifier (`VMID`)**: Bilangan bulat unik kluster (`100`–`999999999`) yang ditetapkan ke setiap VM. VMID menjadi jangkar untuk nama file konfigurasi, namespace aturan firewall, tag volume disk, dan konvensi penamaan antarmuka TAP.
 
 ---
 

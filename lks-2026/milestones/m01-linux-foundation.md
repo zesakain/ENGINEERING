@@ -110,17 +110,15 @@ flowchart TB
 
 ---
 
-## F. Terminology
-
-| Term | Definition |
-| :--- | :--- |
-| **Syscall** | Controlled trap from Ring 3 userspace into Ring 0 kernel space to perform privileged I/O, process, or network operations. |
-| **PID 1** | The initial userspace process (`systemd`) responsible for system initialization, service supervision, and orphan reaping. |
-| **Inode** | Filesystem metadata structure storing ownership, permissions, timestamps, and block pointers for a file or directory. |
-| **File Descriptor (FD)** | Per-process integer handle (`0`=stdin, `1`=stdout, `2`=stderr) referencing an open kernel file/socket description. |
-| **Unit File** | Declarative `systemd` INI-style configuration (`/lib/systemd/system/*.service` or `/etc/systemd/system/*.service`). |
-| **Journald** | `systemd`'s binary structured logging daemon storing indexed logs in `/var/log/journal/` or `/run/log/journal/`. |
-| **D-Bus** | Inter-process communication (IPC) message bus used by `hostnamectl` and `timedatectl` to talk to `systemd-hostnamed` and `systemd-timedated`. |
+## F. Operating System and Process Primitives
+Administering a production fleet requires understanding how the Linux kernel mediates userspace execution and hardware access:
+- **System Call Gateway (`Syscall`)**: The hardware-enforced CPU trap transitioning code execution from unprivileged Ring 3 userspace to privileged Ring 0 supervisor mode. Every file access, process spawn, network socket operation, and memory mapping must pass through a syscall gate (`read`, `write`, `clone`, `execve`).
+- **Init and Process Supervision (`PID 1`)**: The primordial userspace process spawned directly by the kernel after mounting root (`systemd`). PID 1 initializes system daemons, adopts and reaps orphaned processes to prevent zombie table exhaustion, and supervises crashed services.
+- **Filesystem Inodes (`Inode`)**: The low-level metadata index structure on disk (`ext4`, `xfs`). Inodes store file type, ownership UIDs/GIDs, access permissions, timestamp triplets (`atime`, `mtime`, `ctime`), and data block extent pointers, strictly decoupled from human-readable directory filenames.
+- **File Descriptors (`FD`)**: Monotonically allocated per-process integer handles maintained within the kernel process table (`0` for `stdin`, `1` for `stdout`, `2` for `stderr`). Descriptors index into open file representations, Unix domain sockets, pipes, and network TCP/UDP streams.
+- **Declarative Units (`Unit File`)**: INI-style declarative configuration files located in `/lib/systemd/system/` (vendor defaults) and `/etc/systemd/system/` (admin overrides) defining daemon dependencies, cgroup limits, restart behaviors, and socket triggers.
+- **Structured Binary Logging (`Journald`)**: The logging subsystem (`systemd-journald`) that intercepts stdout/stderr streams from managed units, kernel log rings, and syslog sockets, persisting them into tamper-evident indexed binary files in `/var/log/journal/`.
+- **System Message Bus (`D-Bus`)**: An inter-process communication bus connecting administration tools (`hostnamectl`, `timedatectl`, `systemctl`) to privileged system daemons (`systemd-hostnamed`, `systemd-timedated`) over Unix domain sockets.
 
 ---
 
