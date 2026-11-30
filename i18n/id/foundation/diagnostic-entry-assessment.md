@@ -232,7 +232,7 @@ flowchart TD
 
 ### Pemula Mutlak (Tanpa Latar Belakang Teknologi)
 - Mulai dengan **[Stage 0](stage-00-digital-computer-literacy.md)**.
-- Jangan lewati latihan praktik di **[Progressive Labs Level 1](progressive-labs-levels-1-to-10.md#level-1-observing-your-workstation-zero-risk-read-only-lab)**.
+- Jangan lewati latihan praktik di **[Progressive Labs Level 1](progressive-labs-levels-1-to-10.md#level-1-mengamati-workstation-anda-lab-read-only-tanpa-risiko)**.
 - Gunakan **[Progressive Technical Glossary](progressive-glossary.md)** setiap kali menemui istilah baru.
 
 ### Pengguna Windows / Mac yang Pindah ke Linux
